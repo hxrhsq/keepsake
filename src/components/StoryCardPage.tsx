@@ -1,0 +1,387 @@
+import { useState } from 'react';
+import {
+  ArrowLeft,
+  BookmarkCheck,
+  BookOpen,
+  Check,
+  Pencil,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { formatEditorialDate } from '../services/storage';
+import type { KeepsakeStory } from '../types/keepsake';
+
+interface StoryCardPageProps {
+  story: KeepsakeStory;
+  isSavedInCollection: boolean;
+  onUpdateStory: (updated: KeepsakeStory) => void;
+  onSaveToCollection: (storyToSave: KeepsakeStory) => void;
+  onDeleteFromCollection: (storyId: string) => void;
+  onReturnToConversation: () => void;
+  onGoToCollection: () => void;
+}
+
+export function StoryCardPage({
+  story,
+  isSavedInCollection,
+  onUpdateStory,
+  onSaveToCollection,
+  onDeleteFromCollection,
+  onReturnToConversation,
+  onGoToCollection,
+}: StoryCardPageProps) {
+  const [isEditing, setIsEditing] = useState(false);
+  const [editTitle, setEditTitle] = useState(story.title);
+  const [editObjectName, setEditObjectName] = useState(story.objectName);
+  const [editIntro, setEditIntro] = useState(story.introduction);
+  const [editBody, setEditBody] = useState(story.body);
+  const [editPeopleInput, setEditPeopleInput] = useState(story.people.join(', '));
+  const [editPlacesInput, setEditPlacesInput] = useState(story.places.join(', '));
+  const [justSavedFeedback, setJustSavedFeedback] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+
+  const beginEditing = () => {
+    setEditTitle(story.title);
+    setEditObjectName(story.objectName);
+    setEditIntro(story.introduction);
+    setEditBody(story.body);
+    setEditPeopleInput(story.people.join(', '));
+    setEditPlacesInput(story.places.join(', '));
+    setIsEditing(true);
+  };
+
+  const parseCommaList = (raw: string): string[] =>
+    raw
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean);
+
+  const buildUpdatedStoryObject = (): KeepsakeStory => ({
+    ...story,
+    title: editTitle.trim() || story.title,
+    objectName: editObjectName.trim() || story.objectName,
+    introduction: editIntro.trim(),
+    body: editBody.trim() || story.body,
+    people: parseCommaList(editPeopleInput),
+    places: parseCommaList(editPlacesInput),
+    updatedAt: new Date().toISOString(),
+  });
+
+  const handleApplyEdits = (e: React.FormEvent) => {
+    e.preventDefault();
+    const updated = buildUpdatedStoryObject();
+    onUpdateStory(updated);
+    if (isSavedInCollection) {
+      onSaveToCollection(updated);
+    }
+    setIsEditing(false);
+  };
+
+  const handleSaveClick = () => {
+    const storyToSave = isEditing ? buildUpdatedStoryObject() : story;
+    if (isEditing) {
+      onUpdateStory(storyToSave);
+      setIsEditing(false);
+    }
+    onSaveToCollection(storyToSave);
+    setJustSavedFeedback(true);
+    setTimeout(() => setJustSavedFeedback(false), 3200);
+  };
+
+  const paragraphs = story.body
+    .split(/\n{2,}/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  return (
+    <main className="story-page-container page-transition">
+      <div className="story-top-bar">
+        <button
+          id="return-to-conversation-btn"
+          type="button"
+          className="btn-ghost"
+          onClick={onReturnToConversation}
+        >
+          <ArrowLeft size={15} />
+          <span>Return to Conversation</span>
+        </button>
+
+        {isSavedInCollection && (
+          <span className="saved-status-pill">
+            <BookmarkCheck size={15} />
+            <span>{justSavedFeedback ? 'Saved to My Keepsakes' : 'In My Keepsakes'}</span>
+          </span>
+        )}
+      </div>
+
+      <article className="story-archival-card">
+        <div className="story-photo-header">
+          <div className="story-photo-mat">
+            <img src={story.imageUrl} alt={story.objectName} />
+          </div>
+        </div>
+
+        <div className="story-content-body">
+          {!isEditing ? (
+            <>
+              <div className="story-meta-kicker">
+                <span>{story.objectName}</span>
+                <span className="meta-dot">·</span>
+                <span>{formatEditorialDate(story.createdAt)}</span>
+              </div>
+
+              <h1 className="story-card-title">{story.title}</h1>
+
+              {story.introduction && (
+                <p className="story-card-intro">{story.introduction}</p>
+              )}
+
+              <div className="story-prose">
+                {paragraphs.map((para, idx) => (
+                  <p key={idx}>{para}</p>
+                ))}
+              </div>
+
+              <footer className="story-index-footer" aria-label="Story details">
+                <div>
+                  <div className="index-cell-label">People Mentioned</div>
+                  {story.people.length > 0 ? (
+                    <div className="tag-list">
+                      {story.people.map((person) => (
+                        <span key={person} className="archival-tag">
+                          {person}
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="index-cell-value" style={{ color: 'var(--ink-muted)' }}>
+                      None mentioned
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <div className="index-cell-label">Places Mentioned</div>
+                  {story.places.length > 0 ? (
+                    <div className="tag-list">
+                      {story.places.map((place) => (
+                        <span key={place} className="archival-tag">
+                          {place}
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="index-cell-value" style={{ color: 'var(--ink-muted)' }}>
+                      None mentioned
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <div className="index-cell-label">Date Created</div>
+                  <div className="index-cell-value">
+                    {formatEditorialDate(story.createdAt)}
+                  </div>
+                </div>
+              </footer>
+            </>
+          ) : (
+            <form onSubmit={handleApplyEdits} className="story-edit-stack">
+              <div className="eyebrow" style={{ marginBottom: 0 }}>
+                Editing Your Story · Every word belongs to you
+              </div>
+
+              <div className="edit-row-two">
+                <div>
+                  <label htmlFor="edit-story-title-input" className="field-label">
+                    Story Title
+                  </label>
+                  <input
+                    id="edit-story-title-input"
+                    type="text"
+                    className="text-input"
+                    value={editTitle}
+                    onChange={(e) => setEditTitle(e.target.value)}
+                    required
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="edit-object-name-input" className="field-label">
+                    Object Name
+                  </label>
+                  <input
+                    id="edit-object-name-input"
+                    type="text"
+                    className="text-input"
+                    value={editObjectName}
+                    onChange={(e) => setEditObjectName(e.target.value)}
+                    required
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="edit-story-intro-input" className="field-label">
+                  Short Introduction
+                </label>
+                <input
+                  id="edit-story-intro-input"
+                  type="text"
+                  className="text-input"
+                  value={editIntro}
+                  onChange={(e) => setEditIntro(e.target.value)}
+                />
+              </div>
+
+              <div>
+                <label htmlFor="edit-story-body-input" className="field-label">
+                  Story Text (separate paragraphs with a blank line)
+                </label>
+                <textarea
+                  id="edit-story-body-input"
+                  className="textarea-input story-body-textarea"
+                  value={editBody}
+                  onChange={(e) => setEditBody(e.target.value)}
+                  required
+                />
+              </div>
+
+              <div className="edit-row-two">
+                <div>
+                  <label htmlFor="edit-people-input" className="field-label">
+                    Important People (comma-separated)
+                  </label>
+                  <input
+                    id="edit-people-input"
+                    type="text"
+                    className="text-input"
+                    placeholder="e.g., My dad, My best friend"
+                    value={editPeopleInput}
+                    onChange={(e) => setEditPeopleInput(e.target.value)}
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="edit-places-input" className="field-label">
+                    Places Mentioned (comma-separated)
+                  </label>
+                  <input
+                    id="edit-places-input"
+                    type="text"
+                    className="text-input"
+                    placeholder="e.g., California, Big Sur"
+                    value={editPlacesInput}
+                    onChange={(e) => setEditPlacesInput(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.65rem', marginTop: '0.35rem' }}>
+                <button id="apply-story-edits-btn" type="submit" className="btn-primary">
+                  <Check size={16} />
+                  <span>Done Editing</span>
+                </button>
+                <button
+                  id="cancel-story-edits-btn"
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => {
+                    setEditTitle(story.title);
+                    setEditObjectName(story.objectName);
+                    setEditIntro(story.introduction);
+                    setEditBody(story.body);
+                    setEditPeopleInput(story.people.join(', '));
+                    setEditPlacesInput(story.places.join(', '));
+                    setIsEditing(false);
+                  }}
+                >
+                  <X size={15} />
+                  <span>Cancel</span>
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+      </article>
+
+      <div className="story-action-bar">
+        <div className="story-action-group">
+          {!isEditing && (
+            <button
+              id="edit-story-btn"
+              type="button"
+              className="btn-secondary"
+              onClick={beginEditing}
+            >
+              <Pencil size={15} />
+              <span>Edit Story</span>
+            </button>
+          )}
+
+          <button
+            id="save-story-btn"
+            type="button"
+            className="btn-primary"
+            onClick={handleSaveClick}
+          >
+            <BookmarkCheck size={16} />
+            <span>{isSavedInCollection ? 'Save Changes' : 'Save Story'}</span>
+          </button>
+
+          {isSavedInCollection && (
+            <button
+              id="view-in-collection-btn"
+              type="button"
+              className="btn-secondary"
+              onClick={onGoToCollection}
+            >
+              <BookOpen size={15} />
+              <span>Open My Keepsakes</span>
+            </button>
+          )}
+        </div>
+
+        {isSavedInCollection && (
+          <div>
+            {!confirmDelete ? (
+              <button
+                id="remove-story-trigger-btn"
+                type="button"
+                className="btn-ghost"
+                onClick={() => setConfirmDelete(true)}
+              >
+                <Trash2 size={14} />
+                <span>Remove from Archive</span>
+              </button>
+            ) : (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                <button
+                  id="confirm-remove-story-btn"
+                  type="button"
+                  className="btn-terracotta"
+                  style={{ padding: '0.45rem 0.85rem', fontSize: '0.82rem' }}
+                  onClick={() => onDeleteFromCollection(story.id)}
+                >
+                  Confirm Remove
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={() => setConfirmDelete(false)}
+                >
+                  Keep
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      <p className="grounding-note">
+        Composed strictly from details you shared during your conversation. You can edit any line
+        before or after saving.
+      </p>
+    </main>
+  );
+}

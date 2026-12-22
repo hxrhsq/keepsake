@@ -1,0 +1,255 @@
+import { useRef, useState } from 'react';
+import { ArrowRight, Camera, Upload, X } from 'lucide-react';
+import {
+  CUSTOM_OBJECT_FALLBACK_IMAGE,
+  inferArchetypeFromName,
+  SAMPLE_OBJECTS,
+  WESTERN_OBJECT_SUGGESTIONS,
+} from '../data/sampleObjects';
+import type { KeepsakeObject } from '../types/keepsake';
+import { processUploadedObjectImage } from '../utils/imageUpload';
+
+interface ChooseObjectPageProps {
+  onSelectObject: (object: KeepsakeObject) => void;
+}
+
+export function ChooseObjectPage({ onSelectObject }: ChooseObjectPageProps) {
+  const [customName, setCustomName] = useState('');
+  const [uploadedPhoto, setUploadedPhoto] = useState<string | null>(null);
+  const [isUploading, setIsUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const nameInputRef = useRef<HTMLInputElement | null>(null);
+
+  const handleFileChange = async (file: File | undefined) => {
+    if (!file) return;
+    setUploadError(null);
+    setIsUploading(true);
+    try {
+      const processedDataUrl = await processUploadedObjectImage(file);
+      setUploadedPhoto(processedDataUrl);
+      if (!customName.trim()) {
+        nameInputRef.current?.focus();
+      }
+    } catch (err) {
+      setUploadError(
+        err instanceof Error ? err.message : 'Unable to preview that photograph.'
+      );
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
+  const handleCustomSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = customName.trim();
+    if (!trimmed) {
+      nameInputRef.current?.focus();
+      return;
+    }
+
+    const archetype = inferArchetypeFromName(trimmed);
+    const customObject: KeepsakeObject = {
+      id: `custom-${Date.now()}`,
+      name: trimmed,
+      subtitle: uploadedPhoto
+        ? 'Personal photograph from your shelf'
+        : 'From your personal memory',
+      archetype,
+      imageUrl: uploadedPhoto || CUSTOM_OBJECT_FALLBACK_IMAGE,
+      editorialCaption: 'A personal object with a history of its own.',
+      isUploadedImage: Boolean(uploadedPhoto),
+      isCustom: true,
+    };
+
+    onSelectObject(customObject);
+  };
+
+  return (
+    <main className="choose-container page-transition">
+      <div className="page-intro">
+        <p className="eyebrow">Step 1 · Choose an Object</p>
+        <h1 className="page-title">What object holds a piece of your story?</h1>
+        <p className="page-subtitle">
+          Upload a photograph of something from your own home, name an object manually, or begin
+          with one of the familiar objects below.
+        </p>
+      </div>
+
+      <section
+        className="personal-object-panel"
+        aria-labelledby="bring-your-own-heading"
+      >
+        <form onSubmit={handleCustomSubmit} className="personal-object-grid">
+          <div>
+            <input
+              ref={fileInputRef}
+              id="object-photo-upload-input"
+              type="file"
+              accept="image/*"
+              style={{ display: 'none' }}
+              onChange={(e) => handleFileChange(e.target.files?.[0])}
+            />
+
+            <div
+              id="object-upload-dropzone"
+              role="button"
+              tabIndex={0}
+              aria-label="Upload a photograph of your object"
+              className={`upload-dropzone ${uploadedPhoto ? 'has-image' : ''}`}
+              onClick={() => fileInputRef.current?.click()}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  fileInputRef.current?.click();
+                }
+              }}
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                e.preventDefault();
+                handleFileChange(e.dataTransfer.files?.[0]);
+              }}
+            >
+              {uploadedPhoto ? (
+                <>
+                  <img
+                    src={uploadedPhoto}
+                    alt="Uploaded object preview"
+                    className="upload-preview-img"
+                  />
+                  <button
+                    id="clear-uploaded-photo-btn"
+                    type="button"
+                    className="upload-clear-btn"
+                    aria-label="Remove uploaded photograph"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setUploadedPhoto(null);
+                      if (fileInputRef.current) {
+                        fileInputRef.current.value = '';
+                      }
+                    }}
+                  >
+                    <X size={14} />
+                  </button>
+                </>
+              ) : (
+                <>
+                  {isUploading ? (
+                    <span className="upload-label-title">Developing preview...</span>
+                  ) : (
+                    <>
+                      <Camera size={22} strokeWidth={1.6} color="var(--accent-terracotta)" />
+                      <span className="upload-label-title">Upload a photograph</span>
+                      <span className="upload-label-hint">
+                        Optional · JPG, PNG, or WebP
+                      </span>
+                    </>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+
+          <div className="manual-form-fields">
+            <div>
+              <label
+                id="bring-your-own-heading"
+                htmlFor="custom-object-name-input"
+                className="field-label"
+              >
+                {uploadedPhoto
+                  ? 'What is this object called? (No automatic image recognition is used)'
+                  : 'Bring your own object — enter a name manually'}
+              </label>
+              <input
+                ref={nameInputRef}
+                id="custom-object-name-input"
+                type="text"
+                className="text-input"
+                placeholder="e.g., My grandfather's wristwatch, a 1998 concert ticket, first apartment key..."
+                value={customName}
+                onChange={(e) => setCustomName(e.target.value)}
+                maxLength={80}
+              />
+            </div>
+
+            <div>
+              <div className="suggestion-chips" aria-label="Object ideas">
+                {WESTERN_OBJECT_SUGGESTIONS.slice(0, 6).map((suggestion) => (
+                  <button
+                    key={suggestion}
+                    type="button"
+                    className="suggestion-chip"
+                    onClick={() => setCustomName(suggestion)}
+                  >
+                    {suggestion}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {uploadError && <div className="error-banner">{uploadError}</div>}
+
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.65rem', marginTop: '0.25rem' }}>
+              {!uploadedPhoto && (
+                <button
+                  id="trigger-photo-upload-btn"
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  <Upload size={15} />
+                  <span>Add Photo</span>
+                </button>
+              )}
+
+              <button
+                id="meet-custom-object-btn"
+                type="submit"
+                className="btn-primary"
+                disabled={!customName.trim()}
+              >
+                <span>Meet This Object</span>
+                <ArrowRight size={16} />
+              </button>
+            </div>
+          </div>
+        </form>
+      </section>
+
+      <section aria-labelledby="sample-collection-heading">
+        <div className="section-divider-header">
+          <h2 id="sample-collection-heading" className="section-heading-serif">
+            Or start with a familiar object
+          </h2>
+          <span style={{ fontSize: '0.82rem', color: 'var(--ink-muted)' }}>
+            Select one to hear it speak
+          </span>
+        </div>
+
+        <div className="sample-objects-grid">
+          {SAMPLE_OBJECTS.map((obj) => (
+            <button
+              key={obj.id}
+              id={`select-sample-${obj.id}`}
+              type="button"
+              className="object-card"
+              onClick={() => onSelectObject(obj)}
+            >
+              <div className="object-card-img-frame">
+                <img src={obj.imageUrl} alt={obj.name} loading="lazy" />
+              </div>
+              <h3 className="object-card-name">{obj.name}</h3>
+              <p className="object-card-caption">{obj.editorialCaption}</p>
+              <span className="object-card-cta">
+                <span>Begin conversation</span>
+                <ArrowRight size={13} />
+              </span>
+            </button>
+          ))}
+        </div>
+      </section>
+    </main>
+  );
+}
