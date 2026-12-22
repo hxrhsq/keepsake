@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ChooseObjectPage } from './components/ChooseObjectPage';
 import { CollectionPage } from './components/CollectionPage';
 import { ConversationPage } from './components/ConversationPage';
@@ -6,7 +6,8 @@ import { LandingPage } from './components/LandingPage';
 import { SiteHeader } from './components/SiteHeader';
 import { StoryCardPage } from './components/StoryCardPage';
 import { inferArchetypeFromName, SAMPLE_OBJECTS } from './data/sampleObjects';
-import { storyEngine } from './services/aiEngine';
+import { CALM_FALLBACK_NOTICE, storyEngine } from './services/aiEngine';
+import { buildConversationMemoryState } from './services/memoryExtractor';
 import {
   deleteStoryFromCollection,
   loadSavedStories,
@@ -15,6 +16,7 @@ import {
 import type {
   AppView,
   ConversationMessage,
+  EngineExecutionMode,
   KeepsakeObject,
   KeepsakeStory,
 } from './types/keepsake';
@@ -34,6 +36,14 @@ export function App() {
   const [isObjectThinking, setIsObjectThinking] = useState(false);
   const [isSynthesizing, setIsSynthesizing] = useState(false);
   const [activeStory, setActiveStory] = useState<KeepsakeStory | null>(null);
+  const [activeEngineMode, setActiveEngineMode] = useState<EngineExecutionMode>(
+    storyEngine.configuredMode
+  );
+  const [calmNotice, setCalmNotice] = useState<string | null>(null);
+  const [storageError, setStorageError] = useState<string | null>(null);
+
+  // Prevents accidental duplicate message submissions or overlapping async requests
+  const requestInFlightRef = useRef(false);
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -64,32 +74,50 @@ export function App() {
   }, [view, activeObject, activeStory]);
 
   const handleStartWithObject = async (selected: KeepsakeObject) => {
+    if (requestInFlightRef.current) return;
+    requestInFlightRef.current = true;
+
     setActiveObject(selected);
     setActiveStory(null);
     setMessages([]);
+    setCalmNotice(null);
+    setStorageError(null);
     setIsObjectThinking(true);
     setView('conversation');
 
     try {
-      const openingText = await storyEngine.getOpeningGreeting(selected);
+      const result = await storyEngine.getOpeningGreeting(selected);
+      setActiveEngineMode(result.activeMode);
+      if (result.fallbackNotice) {
+        setCalmNotice(result.fallbackNotice);
+      }
+
       const openingMsg: ConversationMessage = {
         id: makeId('msg'),
         sender: 'object',
-        text: openingText,
+        text: result.data.reply,
         timestamp: new Date().toISOString(),
       };
       setMessages([openingMsg]);
+    } catch {
+      setCalmNotice(CALM_FALLBACK_NOTICE);
     } finally {
       setIsObjectThinking(false);
+      requestInFlightRef.current = false;
     }
   };
 
   const handleSendUserMessage = async (text: string) => {
-    if (!activeObject) return;
+    const cleaned = text.trim();
+    if (!activeObject || !cleaned || requestInFlightRef.current) return;
+
+    requestInFlightRef.current = true;
+    setCalmNotice(null);
+
     const userMsg: ConversationMessage = {
       id: makeId('msg'),
       sender: 'person',
-      text,
+      text: cleaned,
       timestamp: new Date().toISOString(),
     };
 
@@ -98,41 +126,69 @@ export function App() {
     setIsObjectThinking(true);
 
     try {
-      const replyText = await storyEngine.generateNextReply({
+      const memoryState = buildConversationMemoryState(updatedHistory);
+      const result = await storyEngine.generateNextReply({
         object: activeObject,
         messages: updatedHistory,
+        memoryState,
       });
+
+      setActiveEngineMode(result.activeMode);
+      if (result.fallbackNotice) {
+        setCalmNotice(result.fallbackNotice);
+      }
+
       const objectReply: ConversationMessage = {
         id: makeId('msg'),
         sender: 'object',
-        text: replyText,
+        text: result.data.reply,
         timestamp: new Date().toISOString(),
       };
       setMessages((prev) => [...prev, objectReply]);
+    } catch {
+      setCalmNotice(CALM_FALLBACK_NOTICE);
     } finally {
       setIsObjectThinking(false);
+      requestInFlightRef.current = false;
     }
   };
 
-  const handleGenerateStory = async () => {
-    if (!activeObject) return;
+  const handleGenerateStory = async (allowOverwriteManualEdits = false) => {
+    if (!activeObject || requestInFlightRef.current) return;
+    requestInFlightRef.current = true;
     setIsSynthesizing(true);
+    setCalmNotice(null);
+
     try {
-      const synthesized = await storyEngine.synthesizeStory({
+      const result = await storyEngine.synthesizeStory({
         object: activeObject,
         messages,
+        existingStory: activeStory,
+        allowOverwriteManualEdits,
       });
+
+      setActiveEngineMode(result.activeMode);
+      if (result.fallbackNotice) {
+        setCalmNotice(result.fallbackNotice);
+      }
+
       const nowIso = new Date().toISOString();
       const nextStory: KeepsakeStory = {
-        ...synthesized,
+        ...result.data,
         id: activeStory ? activeStory.id : makeId('story'),
         createdAt: activeStory ? activeStory.createdAt : nowIso,
         updatedAt: nowIso,
+        hasManualEdits: allowOverwriteManualEdits
+          ? false
+          : activeStory?.hasManualEdits ?? false,
       };
       setActiveStory(nextStory);
       setView('story-card');
+    } catch {
+      setCalmNotice(CALM_FALLBACK_NOTICE);
     } finally {
       setIsSynthesizing(false);
+      requestInFlightRef.current = false;
     }
   };
 
@@ -148,22 +204,24 @@ export function App() {
   };
 
   const handleSaveStoryToCollection = (storyToSave: KeepsakeStory) => {
-    const nextCollection = upsertStoryInCollection(storyToSave);
-    setSavedStories(nextCollection);
+    const mutation = upsertStoryInCollection(storyToSave);
+    setSavedStories(mutation.stories);
     setActiveStory(storyToSave);
+    setStorageError(mutation.persisted ? null : mutation.error ?? null);
   };
 
   const handleDeleteStoryFromCollection = (storyId: string) => {
-    const nextCollection = deleteStoryFromCollection(storyId);
-    setSavedStories(nextCollection);
+    const mutation = deleteStoryFromCollection(storyId);
+    setSavedStories(mutation.stories);
+    setStorageError(mutation.persisted ? null : mutation.error ?? null);
     setActiveStory(null);
     setView('collection');
   };
 
   const handleOpenSavedStory = (story: KeepsakeStory) => {
     setActiveStory(story);
+    setStorageError(null);
 
-    // Restore object & conversation context so "Return to Conversation" works seamlessly
     const matchedSample = SAMPLE_OBJECTS.find((s) => s.id === story.objectId);
     const restoredObject: KeepsakeObject = matchedSample
       ? { ...matchedSample, name: story.objectName, imageUrl: story.imageUrl }
@@ -181,12 +239,12 @@ export function App() {
     if (story.conversation && story.conversation.length > 0) {
       setMessages(story.conversation);
     } else {
-      storyEngine.getOpeningGreeting(restoredObject).then((greeting) => {
+      storyEngine.getOpeningGreeting(restoredObject).then((res) => {
         setMessages([
           {
             id: makeId('msg'),
             sender: 'object',
-            text: greeting,
+            text: res.data.reply,
             timestamp: story.createdAt,
           },
         ]);
@@ -238,9 +296,11 @@ export function App() {
             messages={messages}
             isObjectThinking={isObjectThinking}
             isSynthesizing={isSynthesizing}
-            engineLabel={storyEngine.providerLabel}
-            isSimulatedMode={storyEngine.mode === 'contextual-simulation'}
+            activeEngineMode={activeEngineMode}
+            calmNotice={calmNotice}
             hasExistingDraft={Boolean(activeStory)}
+            hasManualEditsOnDraft={Boolean(activeStory?.hasManualEdits)}
+            onDismissNotice={() => setCalmNotice(null)}
             onSendMessage={handleSendUserMessage}
             onGenerateStory={handleGenerateStory}
             onViewExistingDraft={() => {
@@ -255,6 +315,7 @@ export function App() {
             key={activeStory.id}
             story={activeStory}
             isSavedInCollection={isCurrentStorySaved}
+            storageError={storageError}
             onUpdateStory={handleUpdateActiveStory}
             onSaveToCollection={handleSaveStoryToCollection}
             onDeleteFromCollection={handleDeleteStoryFromCollection}

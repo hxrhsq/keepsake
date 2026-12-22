@@ -1,8 +1,11 @@
 import type {
-  ConversationDimension,
+  ConfirmedMemoryRecord,
+  ConversationMemoryState,
   ConversationMessage,
+  ConversationTopic,
   EmotionalRegister,
-  ExtractedMemoryContext,
+  TraceableFact,
+  UserCorrection,
 } from '../types/keepsake';
 
 const KNOWN_PLACES = [
@@ -134,40 +137,45 @@ const NON_PLACE_PROPER_WORDS = new Set([
   'Honestly',
   'Actually',
   'Maybe',
+  'Sorry',
+  'Wait',
+  'Not',
+  'Nothing',
 ]);
 
-const RELATIONSHIP_PATTERNS: Array<{ regex: RegExp; normalize?: (match: string) => string }> = [
-  {
-    regex: /\bmy\s+(?:late\s+)?(?:grandmother|grandma|nan|nana|oma)(?:\s+[A-Z][a-z]+)?\b/gi,
-  },
-  {
-    regex: /\bmy\s+(?:late\s+)?(?:grandfather|grandpa|granddad|opa)(?:\s+[A-Z][a-z]+)?\b/gi,
-  },
-  {
-    regex: /\bmy\s+(?:late\s+)?(?:dad|father|pop|pops)\b/gi,
-  },
-  {
-    regex: /\bmy\s+(?:late\s+)?(?:mom|mum|mother)\b/gi,
-  },
-  {
-    regex: /\bmy\s+(?:older\s+|younger\s+|twin\s+|little\s+|big\s+)?(?:sister|brother)(?:\s+[A-Z][a-z]+)?\b/gi,
-  },
-  {
-    regex: /\bmy\s+(?:best\s+friend|childhood\s+friend|close\s+friend|college\s+roommate|roommate|flatmate|housemate)(?:\s+[A-Z][a-z]+)?\b/gi,
-  },
-  {
-    regex: /\bmy\s+friend\s+[A-Z][a-z]+\b/g,
-  },
-  {
-    regex: /\bmy\s+(?:partner|wife|husband|spouse|fianc[eé]e?|girlfriend|boyfriend|ex-partner|ex-boyfriend|ex-girlfriend|ex)\b/gi,
-  },
-  {
-    regex: /\bmy\s+(?:aunt|uncle|cousin|niece|nephew|daughter|son|parents|grandparents)(?:\s+[A-Z][a-z]+)?\b/gi,
-  },
-  {
-    regex: /\b(?:Aunt|Uncle|Grandma|Grandpa)\s+[A-Z][a-z]+\b/g,
-  },
+const RELATIONSHIP_PATTERNS: RegExp[] = [
+  /\b[Mm]y\s+(?:late\s+)?(?:grandmother|grandma|nan|nana|oma)(?:\s+[A-Z][a-z]+)?\b/g,
+  /\b[Mm]y\s+(?:late\s+)?(?:grandfather|grandpa|granddad|opa)(?:\s+[A-Z][a-z]+)?\b/g,
+  /\b[Mm]y\s+(?:late\s+)?(?:dad|father|pop|pops)\b/g,
+  /\b[Mm]y\s+(?:late\s+)?(?:mom|mum|mother)\b/g,
+  /\b[Mm]y\s+(?:older\s+|younger\s+|twin\s+|little\s+|big\s+)?(?:sister|brother)(?:\s+[A-Z][a-z]+)?\b/g,
+  /\b[Mm]y\s+(?:best\s+friend|childhood\s+friend|close\s+friend|college\s+roommate|roommate|flatmate|housemate)(?:\s+[A-Z][a-z]+)?\b/g,
+  /\b[Mm]y\s+friend\s+[A-Z][a-z]+\b/g,
+  /\b[Mm]y\s+(?:partner|wife|husband|spouse|fianc[eé]e?|girlfriend|boyfriend|ex-partner|ex-boyfriend|ex-girlfriend|ex)\b/g,
+  /\b[Mm]y\s+(?:aunt|uncle|cousin|niece|nephew|daughter|son|parents|grandparents)(?:\s+[A-Z][a-z]+)?\b/g,
+  /\b(?:Aunt|Uncle|Grandma|Grandpa)\s+[A-Z][a-z]+\b/g,
 ];
+
+const EVENT_PATTERNS: Array<{ regex: RegExp; label?: string }> = [
+  { regex: /\bgraduat(?:ed|ion)(?:\s+from\s+(?:college|university|high\s+school))?\b/gi },
+  { regex: /\broad\s+trip\b/gi },
+  { regex: /\bmoved\s+(?:to|into|out)\b/gi },
+  { regex: /\bwedding\b/gi },
+  { regex: /\bconcert\b/gi },
+  { regex: /\bfestival\b/gi },
+  { regex: /\bfirst\s+apartment\b/gi },
+  { regex: /\bcollege\s+years?\b/gi },
+  { regex: /\bsummer\s+(?:vacation|trip|holiday)\b/gi },
+  { regex: /\bbirthday\b/gi },
+  { regex: /\bChristmas\b/g },
+  { regex: /\bThanksgiving\b/g },
+];
+
+const UNCERTAINTY_CUE_REGEX =
+  /\b(maybe|perhaps|probably|possibly|i\s+think|i\s+believe|not\s+(?:really\s+)?sure|might\s+have\s+been|could\s+have\s+been|around\s+\d{4}|roughly|i\s+guess|can't\s+(?:really\s+)?remember|don't\s+(?:really\s+)?remember)\b/i;
+
+const NON_ANSWER_REGEX =
+  /^(?:honestly\s*,?\s*)?(?:i\s+)?(?:don'?t\s+(?:really\s+)?(?:remember|know|recall)|can'?t\s+(?:really\s+)?(?:remember|recall|say)|not\s+(?:really\s+)?sure|no\s+idea|hard\s+to\s+say|nothing\s+(?:specific|comes\s+to\s+mind)|i\s+forgot|skip|pass)[.!?]*$/i;
 
 function formatLabel(raw: string): string {
   const trimmed = raw.trim().replace(/[.,!?;:]+$/, '');
@@ -175,31 +183,84 @@ function formatLabel(raw: string): string {
   return trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
 }
 
-function addUniqueCaseInsensitive(target: string[], candidate: string): void {
-  const cleaned = formatLabel(candidate);
-  if (!cleaned) return;
-  const lower = cleaned.toLowerCase();
+function splitIntoClauses(text: string): string[] {
+  return text
+    .split(/(?<=[.!?])\s+|;\s+|\s+—\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
 
-  // If a more specific label exists or replaces a generic one (e.g. "My friend Clara" vs "My friend")
-  const existingIdx = target.findIndex((item) => item.toLowerCase() === lower);
-  if (existingIdx === -1) {
-    target.push(cleaned);
+function isClauseUncertain(clause: string, value: string): boolean {
+  if (UNCERTAINTY_CUE_REGEX.test(clause)) {
+    // Check if the clause explicitly says "not sure about X" or prefixes X with uncertainty
+    const lowerClause = clause.toLowerCase();
+    const lowerVal = value.toLowerCase();
+    if (lowerClause.includes(lowerVal)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function isNonAnswerOrDecline(text: string): boolean {
+  const cleaned = text.trim();
+  if (!cleaned) return true;
+  if (NON_ANSWER_REGEX.test(cleaned)) return true;
+
+  // Short answers expressing inability to remember without adding new details
+  const words = cleaned.split(/\s+/);
+  if (
+    words.length <= 10 &&
+    /\b(don'?t\s+remember|can'?t\s+remember|not\s+sure|no\s+idea|can'?t\s+recall|forgot)\b/i.test(
+      cleaned
+    ) &&
+    !/\b(but|though|except|only\s+that)\b/i.test(cleaned)
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+function addUniqueFact(target: TraceableFact[], fact: TraceableFact): void {
+  const key = fact.value.toLowerCase();
+  const existing = target.findIndex((f) => f.value.toLowerCase() === key);
+  if (existing === -1) {
+    target.push(fact);
+  }
+}
+
+function removeSupersededFact(target: TraceableFact[], replacedValue: string): void {
+  const targetLower = replacedValue.trim().toLowerCase();
+  if (!targetLower) return;
+  for (let i = target.length - 1; i >= 0; i--) {
+    const val = target[i].value.toLowerCase();
+    if (
+      val === targetLower ||
+      val === `my ${targetLower}` ||
+      val.replace(/^my\s+/, '') === targetLower.replace(/^my\s+/, '')
+    ) {
+      target.splice(i, 1);
+    }
   }
 }
 
 export function extractPeopleFromText(text: string): string[] {
   const found: string[] = [];
+  const pushUnique = (val: string) => {
+    const formatted = formatLabel(val);
+    if (formatted && !found.some((x) => x.toLowerCase() === formatted.toLowerCase())) {
+      found.push(formatted);
+    }
+  };
 
-  for (const { regex } of RELATIONSHIP_PATTERNS) {
+  for (const regex of RELATIONSHIP_PATTERNS) {
     const matches = text.match(regex);
     if (matches) {
-      for (const m of matches) {
-        addUniqueCaseInsensitive(found, m);
-      }
+      for (const m of matches) pushUnique(m);
     }
   }
 
-  // Named people introduced via "with Sarah", "from Julian", "named Clara"
   const namedPersonRegex =
     /\b(?:with|from|named|called)\s+([A-Z][a-z]{2,18})(?:\s+and\s+([A-Z][a-z]{2,18}))?\b/g;
   let match: RegExpExecArray | null;
@@ -211,7 +272,7 @@ export function extractPeopleFromText(text: string): string[] {
         !KNOWN_PLACES.some((p) => p.toLowerCase() === candidate.toLowerCase()) &&
         !found.some((existing) => existing.toLowerCase().includes(candidate.toLowerCase()))
       ) {
-        addUniqueCaseInsensitive(found, candidate);
+        pushUnique(candidate);
       }
     }
   }
@@ -221,17 +282,22 @@ export function extractPeopleFromText(text: string): string[] {
 
 export function extractPlacesFromText(text: string, knownPeople: string[] = []): string[] {
   const found: string[] = [];
+  const pushUnique = (val: string) => {
+    const formatted = formatLabel(val);
+    if (formatted && !found.some((x) => x.toLowerCase() === formatted.toLowerCase())) {
+      found.push(formatted);
+    }
+  };
 
   for (const place of KNOWN_PLACES) {
     const escaped = place.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const re = new RegExp(`\\b${escaped}\\b`, 'i');
-    if (re.test(text)) {
-      const exactMatch = text.match(re);
-      addUniqueCaseInsensitive(found, exactMatch ? exactMatch[0] : place);
+    const match = text.match(re);
+    if (match) {
+      pushUnique(match[0]);
     }
   }
 
-  // Preposition-anchored proper place names: "in Lisbon", "across Montana", "near Lake Como", "to Brighton"
   const prepPlaceRegex =
     /\b(?:in|to|across|around|near|outside|through|visit(?:ed|ing)?|left)\s+([A-Z][a-z]{2,18}(?:\s+[A-Z][a-z]{2,18})?)\b/g;
   let match: RegExpExecArray | null;
@@ -242,18 +308,15 @@ export function extractPlacesFromText(text: string, knownPeople: string[] = []):
       p.toLowerCase().includes(candidate.toLowerCase())
     );
     if (!NON_PLACE_PROPER_WORDS.has(firstWord) && !isPerson) {
-      addUniqueCaseInsensitive(found, candidate);
+      pushUnique(candidate);
     }
   }
 
-  // Explicit everyday settings mentioned by the user ("my first apartment", "a flea market", "a garage sale")
   const settingRegex =
     /\b(?:my\s+first\s+apartment|our\s+first\s+apartment|a\s+flea\s+market|a\s+thrift\s+(?:shop|store)|a\s+garage\s+sale|a\s+record\s+(?:shop|store)|my\s+childhood\s+bedroom)\b/gi;
   const settings = text.match(settingRegex);
   if (settings) {
-    for (const s of settings) {
-      addUniqueCaseInsensitive(found, s);
-    }
+    for (const s of settings) pushUnique(s);
   }
 
   return found;
@@ -261,9 +324,17 @@ export function extractPlacesFromText(text: string, knownPeople: string[] = []):
 
 export function extractTimeMarkersFromText(text: string): string[] {
   const markers: string[] = [];
+  const pushUnique = (val: string) => {
+    const formatted = formatLabel(val);
+    if (formatted && !markers.some((x) => x.toLowerCase() === formatted.toLowerCase())) {
+      markers.push(formatted);
+    }
+  };
+
   const patterns = [
     /\b(?:in\s+)?the\s+(?:19[5-9]0s|20[0-2]0s|'[6-9]0s)\b/gi,
-    /\b(?:in|back\s+in|summer\s+of|winter\s+of|autumn\s+of|fall\s+of|spring\s+of)\s+(?:19[4-9]\d|20[0-2]\d)\b/gi,
+    /\b(?:in|back\s+in|around|summer\s+of|winter\s+of|autumn\s+of|fall\s+of|spring\s+of)\s+(?:19[4-9]\d|20[0-2]\d)\b/gi,
+    /\b(?:19[4-9]\d|20[0-2]\d)\b/g,
     /\bwhen\s+I\s+(?:graduated(?:\s+from\s+(?:college|university|high\s+school))?|moved(?:\s+out)?|turned\s+\w+|was\s+(?:a\s+kid|young|growing\s+up|\d+))\b/gi,
   ];
 
@@ -271,12 +342,109 @@ export function extractTimeMarkersFromText(text: string): string[] {
     const matches = text.match(regex);
     if (matches) {
       for (const m of matches) {
-        addUniqueCaseInsensitive(markers, m);
+        // Skip bare year if already captured inside a richer phrase like "in 1998"
+        if (/^\d{4}$/.test(m) && markers.some((existing) => existing.includes(m))) {
+          continue;
+        }
+        pushUnique(m);
       }
     }
   }
 
   return markers;
+}
+
+function extractEventsFromText(text: string): string[] {
+  const events: string[] = [];
+  for (const { regex } of EVENT_PATTERNS) {
+    const matches = text.match(regex);
+    if (matches) {
+      for (const m of matches) {
+        const formatted = formatLabel(m);
+        if (formatted && !events.some((e) => e.toLowerCase() === formatted.toLowerCase())) {
+          events.push(formatted);
+        }
+      }
+    }
+  }
+  return events;
+}
+
+/**
+ * Detects explicit user corrections such as:
+ * - "Actually it was my uncle, not my dad."
+ * - "Sorry, Seattle not Portland."
+ * - "Wait, not 1998 — 1999."
+ */
+export function extractCorrectionsFromMessage(msg: ConversationMessage): UserCorrection[] {
+  const corrections: UserCorrection[] = [];
+  const text = msg.text.trim();
+
+  // Pattern 1: "<newValue>, not <oldValue>" or "<newValue> not <oldValue>"
+  const xNotYRegex =
+    /\b(?:actually|sorry|wait|no|i\s+meant|correction)[,:\s]+(?:it\s+was\s+|in\s+|from\s+)?([A-Za-z0-9'\s]{2,32}?),?\s+not\s+(?:in\s+|from\s+)?([A-Za-z0-9'\s]{2,32}?)(?:[.!?]|$)/gi;
+  let match: RegExpExecArray | null;
+  while ((match = xNotYRegex.exec(text)) !== null) {
+    const correctedValue = formatLabel(match[1]);
+    const replacedValue = formatLabel(match[2]);
+    if (correctedValue && replacedValue && correctedValue.toLowerCase() !== replacedValue.toLowerCase()) {
+      corrections.push({
+        sourceMessageId: msg.id,
+        replacedValue,
+        correctedValue,
+        category: inferCorrectionCategory(correctedValue, replacedValue),
+        rawText: text,
+      });
+    }
+  }
+
+  // Pattern 2: "not <oldValue> — <newValue>" / "not <oldValue>, it was <newValue>"
+  const notXButYRegex =
+    /\bnot\s+(?:in\s+|from\s+)?([A-Za-z0-9'\s]{2,28}?)(?:,\s*(?:it\s+was|but)\s+|\s+[—-]\s+|\s+but\s+)([A-Za-z0-9'\s]{2,28}?)(?:[.!?]|$)/gi;
+  while ((match = notXButYRegex.exec(text)) !== null) {
+    const replacedValue = formatLabel(match[1]);
+    const correctedValue = formatLabel(match[2]);
+    if (
+      correctedValue &&
+      replacedValue &&
+      !corrections.some((c) => c.correctedValue.toLowerCase() === correctedValue.toLowerCase())
+    ) {
+      corrections.push({
+        sourceMessageId: msg.id,
+        replacedValue,
+        correctedValue,
+        category: inferCorrectionCategory(correctedValue, replacedValue),
+        rawText: text,
+      });
+    }
+  }
+
+  return corrections;
+}
+
+function inferCorrectionCategory(
+  correctedValue: string,
+  replacedValue: string
+): 'person' | 'place' | 'date' | 'detail' {
+  const combined = `${correctedValue} ${replacedValue}`;
+  if (/\b(?:19\d{2}|20\d{2})\b/.test(combined)) return 'date';
+  if (
+    KNOWN_PLACES.some(
+      (p) =>
+        p.toLowerCase() === correctedValue.toLowerCase() ||
+        p.toLowerCase() === replacedValue.toLowerCase()
+    )
+  ) {
+    return 'place';
+  }
+  if (
+    /\b(dad|father|mom|mum|mother|uncle|aunt|sister|brother|friend|grandma|grandpa|grandmother|grandfather|partner|wife|husband)\b/i.test(
+      combined
+    )
+  ) {
+    return 'person';
+  }
+  return 'detail';
 }
 
 export function detectEmotionalRegister(text: string): EmotionalRegister {
@@ -290,12 +458,7 @@ export function detectEmotionalRegister(text: string): EmotionalRegister {
     return 'bittersweet';
   }
 
-  if (
-    /\b(don't remember|not sure|can't recall|nothing special|hard to say|i guess|honestly no idea|just an old)\b/.test(
-      lower
-    ) &&
-    text.trim().split(/\s+/).length < 14
-  ) {
+  if (isNonAnswerOrDecline(text)) {
     return 'hesitant';
   }
 
@@ -315,6 +478,10 @@ export function detectEmotionalRegister(text: string): EmotionalRegister {
     return 'adventurous';
   }
 
+  if (/\b(nostalgic|remember when|back then|years ago|used to)\b/.test(lower)) {
+    return 'nostalgic';
+  }
+
   if (
     /\b(gave|gift|loved|favorite|favourite|smile|warm|special|always|every morning|together)\b/.test(
       lower
@@ -326,75 +493,369 @@ export function detectEmotionalRegister(text: string): EmotionalRegister {
   return 'neutral';
 }
 
-export function analyzeConversationMemory(
+function classifyQuestionTopics(text: string): ConversationTopic[] {
+  const lower = text.toLowerCase();
+  const topics: ConversationTopic[] = [];
+  if (/\b(how did i end up|first meet|first cross paths|come to be yours|first time you wore|when i arrived)\b/.test(lower)) {
+    topics.push('origin');
+  }
+  if (/\b(who was|who wrote|whose|anyone else|particular reason|your dad|your mom|your friend)\b/.test(lower)) {
+    topics.push('giver_or_people');
+  }
+  if (/\b(where did we go|where were you living|any adventures|take me anywhere)\b/.test(lower)) {
+    topics.push('places');
+  }
+  if (/\b(one moment|specific moment|particular day|particular night|ordinary detail|earliest memory|scene that comes back)\b/.test(lower)) {
+    topics.push('moments');
+  }
+  if (/\b(keep me these days|where do i live now|still use me)\b/.test(lower)) {
+    topics.push('present_day');
+  }
+  if (/\b(why you kept me|hold onto me|survived every move|decide to keep me)\b/.test(lower)) {
+    topics.push('meaning');
+  }
+  return topics;
+}
+
+function extractQuestionsAsked(messages: ConversationMessage[]): string[] {
+  const questions: string[] = [];
+  for (const msg of messages) {
+    if (msg.sender !== 'object') continue;
+    const matches = msg.text.match(/[^.!?\n]+\?/g);
+    if (matches) {
+      for (const q of matches) {
+        const clean = q.trim();
+        if (clean && !questions.includes(clean)) {
+          questions.push(clean);
+        }
+      }
+    }
+  }
+  return questions;
+}
+
+/**
+ * Stage A: Builds a strictly grounded, traceable ConfirmedMemoryRecord from
+ * the user's messages ONLY. Separates confirmed facts from uncertain details
+ * and applies user corrections with top priority.
+ */
+export function extractConfirmedMemoryRecord(
   messages: ConversationMessage[]
-): ExtractedMemoryContext {
-  const userMessages = messages.filter((m) => m.sender === 'person');
-  const objectMessages = messages.filter((m) => m.sender === 'object');
+): ConfirmedMemoryRecord {
+  const confirmedPeople: TraceableFact[] = [];
+  const confirmedRelationships: TraceableFact[] = [];
+  const confirmedLocations: TraceableFact[] = [];
+  const confirmedEvents: TraceableFact[] = [];
+  const confirmedDates: TraceableFact[] = [];
+  const directStatements: Array<{ messageId: string; text: string }> = [];
+  const uncertainDetails: TraceableFact[] = [];
+  const userCorrections: UserCorrection[] = [];
 
-  const people: string[] = [];
-  const places: string[] = [];
-  const timeMarkers: string[] = [];
+  for (const msg of messages) {
+    if (msg.sender !== 'person') continue;
+    const trimmed = msg.text.trim();
+    if (!trimmed) continue;
 
-  for (const msg of userMessages) {
-    const msgPeople = extractPeopleFromText(msg.text);
-    for (const p of msgPeople) addUniqueCaseInsensitive(people, p);
+    if (!isNonAnswerOrDecline(trimmed)) {
+      directStatements.push({ messageId: msg.id, text: trimmed });
+    } else {
+      addUniqueFact(uncertainDetails, {
+        value: trimmed,
+        sourceMessageId: msg.id,
+        excerpt: trimmed,
+        confidence: 'uncertain',
+      });
+      continue;
+    }
 
-    const msgPlaces = extractPlacesFromText(msg.text, people);
-    for (const pl of msgPlaces) addUniqueCaseInsensitive(places, pl);
+    // 1. Check explicit corrections first
+    const corrections = extractCorrectionsFromMessage(msg);
+    const supersededInThisMessage = new Set<string>();
+    for (const corr of corrections) {
+      userCorrections.push(corr);
+      if (corr.replacedValue) {
+        supersededInThisMessage.add(corr.replacedValue.toLowerCase());
+        removeSupersededFact(confirmedPeople, corr.replacedValue);
+        removeSupersededFact(confirmedRelationships, corr.replacedValue);
+        removeSupersededFact(confirmedLocations, corr.replacedValue);
+        removeSupersededFact(confirmedDates, corr.replacedValue);
+      }
+    }
 
-    const msgTimes = extractTimeMarkersFromText(msg.text);
-    for (const t of msgTimes) addUniqueCaseInsensitive(timeMarkers, t);
-  }
+    const clauses = splitIntoClauses(trimmed);
+    for (const clause of clauses) {
+      // Remove negated phrases like "not my dad" or "not Portland" before extracting entities
+      const clauseWithoutNegated = clause.replace(
+        /\bnot\s+(?:in\s+|from\s+)?(?:my\s+)?[A-Za-z0-9'\s]{2,28}?(?=[,.;!?]|$)/gi,
+        ''
+      );
 
-  const latestUserText =
-    userMessages.length > 0 ? userMessages[userMessages.length - 1].text : '';
-  const latestPeople = extractPeopleFromText(latestUserText);
-  const latestPlaces = extractPlacesFromText(latestUserText, people);
-  const latestTimeMarkers = extractTimeMarkersFromText(latestUserText);
-  const tone = detectEmotionalRegister(latestUserText);
+      const people = extractPeopleFromText(clauseWithoutNegated);
+      for (const person of people) {
+        if (supersededInThisMessage.has(person.toLowerCase())) continue;
+        const uncertain = isClauseUncertain(clause, person);
+        const fact: TraceableFact = {
+          value: person,
+          sourceMessageId: msg.id,
+          excerpt: clause,
+          confidence: uncertain ? 'uncertain' : 'confirmed',
+        };
+        if (uncertain) {
+          addUniqueFact(uncertainDetails, fact);
+        } else {
+          addUniqueFact(confirmedPeople, fact);
+          if (/^my\s+/i.test(person)) {
+            addUniqueFact(confirmedRelationships, fact);
+          }
+        }
+      }
 
-  const coveredTopics = new Set<ConversationDimension>();
-  const allUserLower = userMessages.map((m) => m.text.toLowerCase()).join(' ');
-  const allObjectLower = objectMessages.map((m) => m.text.toLowerCase()).join(' ');
+      const knownPeopleNames = confirmedPeople.map((p) => p.value);
+      const places = extractPlacesFromText(clauseWithoutNegated, knownPeopleNames);
+      for (const place of places) {
+        if (supersededInThisMessage.has(place.toLowerCase())) continue;
+        const uncertain = isClauseUncertain(clause, place);
+        const fact: TraceableFact = {
+          value: place,
+          sourceMessageId: msg.id,
+          excerpt: clause,
+          confidence: uncertain ? 'uncertain' : 'confirmed',
+        };
+        if (uncertain) {
+          addUniqueFact(uncertainDetails, fact);
+        } else {
+          addUniqueFact(confirmedLocations, fact);
+        }
+      }
 
-  if (
-    /\b(gave|bought|found|got|inherited|picked up|gifted|handed|came from|started)\b/.test(
-      allUserLower
-    ) ||
-    /\b(how did i end up|first meet|first time)\b/.test(allObjectLower)
-  ) {
-    coveredTopics.add('origin');
-  }
-  if (people.length > 0 || /\b(who was|anyone else|particular reason)\b/.test(allObjectLower)) {
-    coveredTopics.add('person');
-  }
-  if (
-    places.length > 0 ||
-    /\b(where did we go|any adventures|take me anywhere)\b/.test(allObjectLower)
-  ) {
-    coveredTopics.add('place');
-  }
-  if (
-    /\b(one moment|specific moment|particular day|small detail|habit of)\b/.test(allObjectLower)
-  ) {
-    coveredTopics.add('moment');
-  }
-  if (/\b(keep me these days|where do i live now|still use me)\b/.test(allObjectLower)) {
-    coveredTopics.add('present_day');
-  }
-  if (/\b(why you kept me|held onto me|never threw me out)\b/.test(allObjectLower)) {
-    coveredTopics.add('meaning');
+      const dates = extractTimeMarkersFromText(clauseWithoutNegated);
+      for (const dateVal of dates) {
+        if (supersededInThisMessage.has(dateVal.toLowerCase())) continue;
+        const uncertain =
+          isClauseUncertain(clause, dateVal) || /\baround\s+\d{4}\b/i.test(dateVal);
+        const fact: TraceableFact = {
+          value: dateVal,
+          sourceMessageId: msg.id,
+          excerpt: clause,
+          confidence: uncertain ? 'uncertain' : 'confirmed',
+        };
+        if (uncertain) {
+          addUniqueFact(uncertainDetails, fact);
+        } else {
+          addUniqueFact(confirmedDates, fact);
+        }
+      }
+
+      const events = extractEventsFromText(clauseWithoutNegated);
+      for (const ev of events) {
+        const uncertain = isClauseUncertain(clause, ev);
+        const fact: TraceableFact = {
+          value: ev,
+          sourceMessageId: msg.id,
+          excerpt: clause,
+          confidence: uncertain ? 'uncertain' : 'confirmed',
+        };
+        if (uncertain) {
+          addUniqueFact(uncertainDetails, fact);
+        } else {
+          addUniqueFact(confirmedEvents, fact);
+        }
+      }
+    }
+
+    // Ensure corrected values are represented in their confirmed bucket
+    for (const corr of corrections) {
+      const fact: TraceableFact = {
+        value: corr.correctedValue,
+        sourceMessageId: msg.id,
+        excerpt: trimmed,
+        confidence: 'confirmed',
+      };
+      if (corr.category === 'person') {
+        addUniqueFact(confirmedPeople, fact);
+        if (/^my\s+/i.test(corr.correctedValue)) {
+          addUniqueFact(confirmedRelationships, fact);
+        }
+      } else if (corr.category === 'place') {
+        addUniqueFact(confirmedLocations, fact);
+      } else if (corr.category === 'date') {
+        addUniqueFact(confirmedDates, fact);
+      }
+    }
   }
 
   return {
-    people,
-    places,
-    timeMarkers,
-    latestPeople,
-    latestPlaces,
-    latestTimeMarkers,
-    tone,
-    coveredTopics,
+    confirmedPeople,
+    confirmedRelationships,
+    confirmedLocations,
+    confirmedEvents,
+    confirmedDates,
+    directStatements,
+    uncertainDetails,
+    userCorrections,
+  };
+}
+
+/**
+ * Builds the full ConversationMemoryState.
+ * Crucially, topics are ONLY added to `topicsAnswered` when the user actually
+ * contributes substantive information—never merely because the AI asked a question.
+ */
+export function buildConversationMemoryState(
+  messages: ConversationMessage[]
+): ConversationMemoryState {
+  const record = extractConfirmedMemoryRecord(messages);
+
+  const topicsIntroducedSet = new Set<ConversationTopic>();
+  const topicsAnsweredSet = new Set<ConversationTopic>();
+
+  for (let i = 0; i < messages.length; i++) {
+    const msg = messages[i];
+    if (msg.sender === 'object') {
+      for (const t of classifyQuestionTopics(msg.text)) {
+        topicsIntroducedSet.add(t);
+      }
+      continue;
+    }
+
+    // User message: check if it is a decline / "I don't remember"
+    if (isNonAnswerOrDecline(msg.text)) {
+      continue;
+    }
+
+    const lower = msg.text.toLowerCase();
+
+    // Determine what the preceding object prompt asked (if any)
+    let precedingTopics: ConversationTopic[] = [];
+    for (let j = i - 1; j >= 0; j--) {
+      if (messages[j].sender === 'object') {
+        precedingTopics = classifyQuestionTopics(messages[j].text);
+        break;
+      }
+    }
+
+    // Check substantive content signals in the user's own reply
+    if (
+      /\b(gave|gift|gifted|bought|found|got|inherited|picked up|handed|passed down|belonged to|stole|borrowed)\b/.test(
+        lower
+      )
+    ) {
+      topicsIntroducedSet.add('origin');
+      topicsAnsweredSet.add('origin');
+    }
+
+    const msgPeople = extractPeopleFromText(msg.text);
+    if (msgPeople.length > 0 && !isClauseUncertain(msg.text, msgPeople[0])) {
+      topicsIntroducedSet.add('giver_or_people');
+      topicsAnsweredSet.add('giver_or_people');
+    }
+
+    const msgPlaces = extractPlacesFromText(msg.text, msgPeople);
+    if (msgPlaces.length > 0 && !isClauseUncertain(msg.text, msgPlaces[0])) {
+      topicsIntroducedSet.add('places');
+      topicsAnsweredSet.add('places');
+    }
+
+    if (
+      /\b(trip|road trip|night|morning|summer|winter|day|moment|remember|concert|graduat|drove|walked|sat|laughed|cried|spilled)\b/.test(
+        lower
+      ) &&
+      msg.text.trim().split(/\s+/).length >= 5
+    ) {
+      topicsIntroducedSet.add('moments');
+      topicsAnsweredSet.add('moments');
+    }
+
+    if (
+      /\b(drawer|shelf|closet|desk|kitchen|wall|box|mantel|bedroom|wear it|use it|still have|keep it|stays)\b/.test(
+        lower
+      )
+    ) {
+      topicsIntroducedSet.add('present_day');
+      topicsAnsweredSet.add('present_day');
+    }
+
+    if (
+      /\b(kept|keep|remind|reminds|means|meaning|can't throw|never threw|part of|important)\b/.test(
+        lower
+      )
+    ) {
+      topicsIntroducedSet.add('meaning');
+      topicsAnsweredSet.add('meaning');
+    }
+
+    // If user gave a substantive multi-word response directly answering the asked topic
+    if (msg.text.trim().split(/\s+/).length >= 4 && !UNCERTAINTY_CUE_REGEX.test(msg.text)) {
+      for (const askedTopic of precedingTopics) {
+        if (askedTopic === 'present_day' || askedTopic === 'meaning' || askedTopic === 'moments') {
+          topicsAnsweredSet.add(askedTopic);
+        }
+      }
+    }
+  }
+
+  const userMessages = messages.filter((m) => m.sender === 'person');
+  const latestUserText =
+    userMessages.length > 0 ? userMessages[userMessages.length - 1].text : '';
+  const latestTone = detectEmotionalRegister(latestUserText);
+  const latestUserAnsweredSubstantively =
+    latestUserText.trim().length > 0 && !isNonAnswerOrDecline(latestUserText);
+
+  const latestPeople = latestUserAnsweredSubstantively
+    ? extractPeopleFromText(latestUserText)
+    : [];
+  const latestPlaces = latestUserAnsweredSubstantively
+    ? extractPlacesFromText(latestUserText, [
+        ...record.confirmedPeople.map((p) => p.value),
+        ...latestPeople,
+      ])
+    : [];
+
+  const summaryParts: string[] = [];
+  if (record.confirmedPeople.length > 0) {
+    summaryParts.push(
+      `People mentioned: ${record.confirmedPeople.map((f) => f.value).join(', ')}.`
+    );
+  }
+  if (record.confirmedLocations.length > 0) {
+    summaryParts.push(
+      `Places mentioned: ${record.confirmedLocations.map((f) => f.value).join(', ')}.`
+    );
+  }
+  if (record.confirmedEvents.length > 0) {
+    summaryParts.push(
+      `Events mentioned: ${record.confirmedEvents.map((f) => f.value).join(', ')}.`
+    );
+  }
+  if (record.confirmedDates.length > 0) {
+    summaryParts.push(
+      `Time references: ${record.confirmedDates.map((f) => f.value).join(', ')}.`
+    );
+  }
+  if (record.uncertainDetails.length > 0) {
+    summaryParts.push(
+      `Uncertain or unanswered items: ${record.uncertainDetails.length}.`
+    );
+  }
+
+  return {
+    topicsIntroduced: Array.from(topicsIntroducedSet),
+    topicsAnswered: Array.from(topicsAnsweredSet),
+    entitiesConfirmed: {
+      people: record.confirmedPeople,
+      relationships: record.confirmedRelationships,
+      places: record.confirmedLocations,
+      events: record.confirmedEvents,
+      dates: record.confirmedDates,
+    },
+    unresolvedReferences: record.uncertainDetails,
+    questionsAlreadyAsked: extractQuestionsAsked(messages),
+    userCorrections: record.userCorrections,
+    conversationSummary:
+      summaryParts.join(' ') || 'No confirmed factual details shared yet.',
+    latestTone,
+    latestMentionedPeople: latestPeople,
+    latestMentionedPlaces: latestPlaces,
+    latestUserAnsweredSubstantively,
   };
 }

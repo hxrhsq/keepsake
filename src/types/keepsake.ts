@@ -16,6 +16,13 @@ export type ObjectArchetype =
   | 'letter'
   | 'custom';
 
+export interface ObjectPersonalityProfile {
+  archetype: ObjectArchetype;
+  categoryLabel: string;
+  traits: string[];
+  voiceGuidance: string;
+}
+
 export interface KeepsakeObject {
   id: string;
   name: string;
@@ -23,6 +30,7 @@ export interface KeepsakeObject {
   archetype: ObjectArchetype;
   imageUrl: string;
   editorialCaption: string;
+  userDescription?: string;
   isUploadedImage?: boolean;
   isCustom?: boolean;
 }
@@ -36,30 +44,99 @@ export interface ConversationMessage {
 
 export type EmotionalRegister =
   | 'warm'
+  | 'nostalgic'
   | 'funny_ordinary'
   | 'bittersweet'
   | 'adventurous'
   | 'hesitant'
   | 'neutral';
 
-export interface ExtractedMemoryContext {
-  people: string[];
-  places: string[];
-  timeMarkers: string[];
-  latestPeople: string[];
-  latestPlaces: string[];
-  latestTimeMarkers: string[];
-  tone: EmotionalRegister;
-  coveredTopics: Set<ConversationDimension>;
-}
-
-export type ConversationDimension =
+export type ConversationTopic =
   | 'origin'
-  | 'person'
-  | 'place'
-  | 'moment'
+  | 'giver_or_people'
+  | 'places'
+  | 'moments'
   | 'present_day'
   | 'meaning';
+
+export interface TraceableFact {
+  value: string;
+  sourceMessageId: string;
+  excerpt: string;
+  confidence: 'confirmed' | 'uncertain';
+}
+
+export interface UserCorrection {
+  sourceMessageId: string;
+  replacedValue?: string;
+  correctedValue: string;
+  category: 'person' | 'place' | 'date' | 'detail';
+  rawText: string;
+}
+
+export interface ConversationMemoryState {
+  topicsIntroduced: ConversationTopic[];
+  topicsAnswered: ConversationTopic[];
+  entitiesConfirmed: {
+    people: TraceableFact[];
+    relationships: TraceableFact[];
+    places: TraceableFact[];
+    events: TraceableFact[];
+    dates: TraceableFact[];
+  };
+  unresolvedReferences: TraceableFact[];
+  questionsAlreadyAsked: string[];
+  userCorrections: UserCorrection[];
+  conversationSummary: string;
+  latestTone: EmotionalRegister;
+  latestMentionedPeople: string[];
+  latestMentionedPlaces: string[];
+  latestUserAnsweredSubstantively: boolean;
+}
+
+export interface ConfirmedMemoryRecord {
+  confirmedPeople: TraceableFact[];
+  confirmedRelationships: TraceableFact[];
+  confirmedLocations: TraceableFact[];
+  confirmedEvents: TraceableFact[];
+  confirmedDates: TraceableFact[];
+  directStatements: Array<{
+    messageId: string;
+    text: string;
+  }>;
+  uncertainDetails: TraceableFact[];
+  userCorrections: UserCorrection[];
+}
+
+export interface StructuredConversationResponse {
+  reply: string;
+  detected_entities: {
+    people: string[];
+    places: string[];
+    events: string[];
+  };
+  emotional_tone: string;
+  suggested_follow_up: boolean;
+}
+
+export interface StructuredStorySynthesisOutput {
+  title: string;
+  introduction: string;
+  body: string;
+  people: string[];
+  places: string[];
+}
+
+export type EngineExecutionMode =
+  | 'live-llm'
+  | 'contextual-simulation'
+  | 'fallback-simulation';
+
+export interface EngineActionResult<T> {
+  data: T;
+  activeMode: EngineExecutionMode;
+  fallbackNotice?: string;
+}
 
 export interface KeepsakeStory {
   id: string;
@@ -74,22 +151,34 @@ export interface KeepsakeStory {
   createdAt: string;
   updatedAt: string;
   conversation: ConversationMessage[];
-  engineMode: 'contextual-simulation' | 'live-llm';
+  engineMode: EngineExecutionMode;
+  hasManualEdits?: boolean;
+  memoryRecord?: ConfirmedMemoryRecord;
 }
 
 export interface StoryEngineProvider {
-  readonly mode: 'contextual-simulation' | 'live-llm';
+  readonly configuredMode: 'live-llm' | 'contextual-simulation';
   readonly providerLabel: string;
 
-  getOpeningGreeting(object: KeepsakeObject): Promise<string>;
+  getOpeningGreeting(
+    object: KeepsakeObject
+  ): Promise<EngineActionResult<StructuredConversationResponse>>;
 
   generateNextReply(params: {
     object: KeepsakeObject;
     messages: ConversationMessage[];
-  }): Promise<string>;
+    memoryState?: ConversationMemoryState;
+  }): Promise<EngineActionResult<StructuredConversationResponse>>;
+
+  extractConfirmedMemory(params: {
+    object: KeepsakeObject;
+    messages: ConversationMessage[];
+  }): Promise<EngineActionResult<ConfirmedMemoryRecord>>;
 
   synthesizeStory(params: {
     object: KeepsakeObject;
     messages: ConversationMessage[];
-  }): Promise<Omit<KeepsakeStory, 'id' | 'createdAt' | 'updatedAt'>>;
+    existingStory?: KeepsakeStory | null;
+    allowOverwriteManualEdits?: boolean;
+  }): Promise<EngineActionResult<Omit<KeepsakeStory, 'id' | 'createdAt' | 'updatedAt'>>>;
 }

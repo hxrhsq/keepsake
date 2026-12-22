@@ -1,0 +1,228 @@
+import type {
+  ConfirmedMemoryRecord,
+  ConversationMemoryState,
+  ConversationMessage,
+  KeepsakeObject,
+  StructuredConversationResponse,
+  StructuredStorySynthesisOutput,
+} from '../../src/types/keepsake';
+import {
+  buildFactExtractionSystemPrompt,
+  buildObjectCharacterSystemPrompt,
+  buildStorySynthesisSystemPrompt,
+} from '../../src/services/promptArchitecture';
+import {
+  validateConfirmedMemoryRecord,
+  validateConversationModelOutput,
+  validateStorySynthesisOutput,
+} from '../../src/services/modelValidation';
+
+export interface BedrockConverseInput {
+  modelId: string;
+  system: Array<{ text: string }>;
+  messages: Array<{
+    role: 'user' | 'assistant';
+    content: Array<{ text: string }>;
+  }>;
+  inferenceConfig: {
+    maxTokens: number;
+    temperature: number;
+  };
+}
+
+export interface BedrockClientLike {
+  converse(input: BedrockConverseInput): Promise<string>;
+}
+
+/**
+ * Default Amazon Bedrock Runtime invoker using AWS SDK v3 and the Lambda
+ * execution IAM role (zero static credentials or API keys).
+ */
+export async function createDefaultBedrockClient(region?: string): Promise<BedrockClientLike> {
+  // Dynamic import keeps frontend unit tests decoupled from @aws-sdk/client-bedrock-runtime
+  const sdkName = '@aws-sdk/client-bedrock-runtime';
+  const sdk = (await import(/* @vite-ignore */ sdkName)) as {
+    BedrockRuntimeClient: new (cfg: { region: string }) => {
+      send: (cmd: unknown) => Promise<{
+        output?: { message?: { content?: Array<{ text?: string }> } };
+      }>;
+    };
+    ConverseCommand: new (input: BedrockConverseInput) => unknown;
+  };
+
+  const client = new sdk.BedrockRuntimeClient({
+    region: region || process.env.AWS_REGION || 'us-east-1',
+  });
+
+  return {
+    async converse(input: BedrockConverseInput): Promise<string> {
+      const response = await client.send(new sdk.ConverseCommand(input));
+      const blocks = response.output?.message?.content ?? [];
+      return blocks.map((b) => b.text ?? '').join('\n').trim();
+    },
+  };
+}
+
+export class BedrockStoryModelAdapter {
+  private readonly client: BedrockClientLike;
+  private readonly modelId: string;
+
+  constructor(params: { client: BedrockClientLike; modelId?: string }) {
+    this.client = params.client;
+    this.modelId =
+      params.modelId ||
+      process.env.BEDROCK_MODEL_ID ||
+      'anthropic.claude-3-5-sonnet-20241022-v2:0';
+  }
+
+  async generateOpening(
+    object: KeepsakeObject,
+    language = 'en'
+  ): Promise<StructuredConversationResponse> {
+    const systemPrompt = buildObjectCharacterSystemPrompt({ object, language });
+    const raw = await this.client.converse({
+      modelId: this.modelId,
+      system: [{ text: systemPrompt }],
+      messages: [
+        {
+          role: 'user',
+          content: [
+            {
+              text: `Greet your owner for the first time as "${object.name}" and ask one warm, natural opening question. Remember: never claim to remember unshared events. Return ONLY valid JSON.`,
+            },
+          ],
+        },
+      ],
+      inferenceConfig: { maxTokens: 450, temperature: 0.7 },
+    });
+
+    const validated = validateConversationModelOutput(raw);
+    if (!validated) {
+      throw new Error('Model returned malformed opening JSON.');
+    }
+    return validated;
+  }
+
+  async generateReply(params: {
+    object: KeepsakeObject;
+    messages: ConversationMessage[];
+    memoryState?: ConversationMemoryState;
+    language?: string;
+  }): Promise<StructuredConversationResponse> {
+    const systemPrompt = buildObjectCharacterSystemPrompt({
+      object: params.object,
+      memoryState: params.memoryState,
+      language: params.language,
+    });
+
+    // Convert Keepsake messages to Bedrock alternating conversation turns
+    const bedrockMessages: BedrockConverseInput['messages'] = [];
+    for (const msg of params.messages) {
+      const role: 'user' | 'assistant' = msg.sender === 'person' ? 'user' : 'assistant';
+      const last = bedrockMessages[bedrockMessages.length - 1];
+      if (last && last.role === role) {
+        last.content[0].text += `\n\n${msg.text}`;
+      } else {
+        bedrockMessages.push({ role, content: [{ text: msg.text }] });
+      }
+    }
+
+    // Bedrock Converse requires conversations to start with a user role
+    if (bedrockMessages.length > 0 && bedrockMessages[0].role === 'assistant') {
+      bedrockMessages.unshift({
+        role: 'user',
+        content: [{ text: `[User picked up "${params.object.name}"]` }],
+      });
+    }
+
+    const raw = await this.client.converse({
+      modelId: this.modelId,
+      system: [{ text: systemPrompt }],
+      messages: bedrockMessages,
+      inferenceConfig: { maxTokens: 550, temperature: 0.65 },
+    });
+
+    const userTranscript = params.messages
+      .filter((m) => m.sender === 'person')
+      .map((m) => m.text)
+      .join(' ');
+
+    const validated = validateConversationModelOutput(raw, userTranscript);
+    if (!validated) {
+      throw new Error('Model returned malformed or ungrounded reply JSON.');
+    }
+    return validated;
+  }
+
+  async extractConfirmedMemory(params: {
+    object: KeepsakeObject;
+    messages: ConversationMessage[];
+  }): Promise<ConfirmedMemoryRecord> {
+    const systemPrompt = buildFactExtractionSystemPrompt(params.object);
+    const validUserIds = new Set(
+      params.messages.filter((m) => m.sender === 'person').map((m) => m.id)
+    );
+
+    const transcriptPayload = params.messages.map((m) => ({
+      messageId: m.id,
+      sender: m.sender,
+      text: m.text,
+    }));
+
+    const raw = await this.client.converse({
+      modelId: this.modelId,
+      system: [{ text: systemPrompt }],
+      messages: [
+        {
+          role: 'user',
+          content: [
+            {
+              text: `Extract the Stage A ConfirmedMemoryRecord strictly from the user messages in this transcript:\n${JSON.stringify(
+                transcriptPayload
+              )}`,
+            },
+          ],
+        },
+      ],
+      inferenceConfig: { maxTokens: 900, temperature: 0.1 },
+    });
+
+    const validated = validateConfirmedMemoryRecord(raw, validUserIds);
+    if (!validated) {
+      throw new Error('Model returned invalid Stage A memory extraction JSON.');
+    }
+    return validated;
+  }
+
+  async synthesizeStory(params: {
+    object: KeepsakeObject;
+    memoryRecord: ConfirmedMemoryRecord;
+  }): Promise<StructuredStorySynthesisOutput> {
+    const systemPrompt = buildStorySynthesisSystemPrompt({
+      object: params.object,
+      memoryRecord: params.memoryRecord,
+    });
+
+    const raw = await this.client.converse({
+      modelId: this.modelId,
+      system: [{ text: systemPrompt }],
+      messages: [
+        {
+          role: 'user',
+          content: [
+            {
+              text: 'Compose the Stage B truthful story card strictly from the Stage A ConfirmedMemoryRecord. Return ONLY valid JSON.',
+            },
+          ],
+        },
+      ],
+      inferenceConfig: { maxTokens: 900, temperature: 0.3 },
+    });
+
+    const validated = validateStorySynthesisOutput(raw, params.memoryRecord);
+    if (!validated) {
+      throw new Error('Model returned invalid Stage B story synthesis JSON.');
+    }
+    return validated;
+  }
+}

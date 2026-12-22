@@ -1,0 +1,130 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Keepsake Phase 2 AWS Serverless Backend
+  (Amazon API Gateway HTTP API + AWS Lambda + Amazon Bedrock + optional S3 & DynamoDB)
+
+Parameters:
+  AllowedOrigin:
+    Type: String
+    Default: '*'
+    Description: Allowed CORS origin for the Keepsake frontend (restrict to your production domain).
+  BedrockModelId:
+    Type: String
+    Default: anthropic.claude-3-5-sonnet-20241022-v2:0
+    Description: Amazon Bedrock foundation model ID invoked via the Converse API.
+  EnableCloudPersistence:
+    Type: String
+    AllowedValues: ['true', 'false']
+    Default: 'false'
+    Description: Optional flag to provision S3 (object photos) and DynamoDB (stories metadata).
+
+Conditions:
+  CreateCloudStorage: !Equals [!Ref EnableCloudPersistence, 'true']
+
+Globals:
+  Function:
+    Runtime: nodejs22.x
+    Timeout: 25
+    MemorySize: 512
+    Architectures:
+      - arm64
+
+Resources:
+  KeepsakeHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: prod
+      CorsConfiguration:
+        AllowOrigins:
+          - !Ref AllowedOrigin
+        AllowHeaders:
+          - Content-Type
+          - Accept
+        AllowMethods:
+          - GET
+          - POST
+          - OPTIONS
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 20
+        ThrottlingRateLimit: 10
+
+  KeepsakeStoryFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ./dist
+      Handler: handler.handler
+      Environment:
+        Variables:
+          ALLOWED_ORIGIN: !Ref AllowedOrigin
+          BEDROCK_MODEL_ID: !Ref BedrockModelId
+      Policies:
+        - Statement:
+            - Sid: AllowBedrockConverseOnly
+              Effect: Allow
+              Action:
+                - bedrock:InvokeModel
+              Resource:
+                - !Sub arn:aws:bedrock:${AWS::Region}::foundation-model/${BedrockModelId}
+      Events:
+        HealthRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref KeepsakeHttpApi
+            Path: /health
+            Method: GET
+        OpeningRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref KeepsakeHttpApi
+            Path: /opening
+            Method: POST
+        ReplyRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref KeepsakeHttpApi
+            Path: /reply
+            Method: POST
+        ExtractRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref KeepsakeHttpApi
+            Path: /story/extract
+            Method: POST
+        SynthesizeRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref KeepsakeHttpApi
+            Path: /story/synthesize
+            Method: POST
+
+  KeepsakePhotosBucket:
+    Type: AWS::S3::Bucket
+    Condition: CreateCloudStorage
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+
+  KeepsakeStoriesTable:
+    Type: AWS::DynamoDB::Table
+    Condition: CreateCloudStorage
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: storyId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: storyId
+          KeyType: HASH
+
+Outputs:
+  KeepsakeApiBaseUrl:
+    Description: Public API Gateway base URL for VITE_KEEPSAKE_API_BASE_URL
+    Value: !Sub https://${KeepsakeHttpApi}.execute-api.${AWS::Region}.amazonaws.com/prod

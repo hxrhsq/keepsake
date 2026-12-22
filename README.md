@@ -2,26 +2,36 @@
 
 > *Every object has a story. Every story deserves to be remembered.*
 
-**Keepsake** is an English-first, mobile-first storytelling web application designed for users in the United States and Europe. Rather than acting as a generic chatbot, photo gallery, or formal interview questionnaire, Keepsake gives everyday personal objects a quiet first-person voice—inviting their owner into a natural conversation that becomes a personal story card.
+**Keepsake** is an English-first, mobile-first AI memory storytelling web application crafted for users in the United States and Europe. Everyday objects speak in the first person, gently inviting their owner into a natural conversation that becomes a truthful, editable editorial story card.
 
 ---
 
 ## Core Journey
 
-1. **Landing Page** — Introduces Keepsake with editorial object photography and an immediate path to begin.
-2. **Choose an Object** — Upload a personal object photograph (with instant client-side preview & storage-friendly compression), enter any object name manually, or choose from eight curated sample objects (*Old Camera*, *Leather Jacket*, *Vinyl Record*, *Wristwatch*, *Coffee Mug*, *Postcard*, *Childhood Toy*, *Handwritten Letter*).
-3. **The Object Speaks & Dynamic Conversation** — The selected object greets you in the first person with a subtle personality suited to its archetype and responds dynamically to the people, places, milestones, and emotional tone (warm, funny, ordinary, bittersweet, or complicated) in what you share—asking one thoughtful follow-up question at a time.
-4. **Story Card & Editor** — Synthesizes your conversation into an editorial story card strictly grounded in the facts and words you provided—never inventing events, dates, people, places, or emotions. Every field (story title, object name, introduction, story prose, people, and places) is editable before and after saving.
-5. **My Keepsakes** — A personal archival collection persisted locally in browser `localStorage`, complete with an inviting empty state and full story inspection, editing, and conversation resumption.
+1. **Landing Page** — Warm editorial photography and an immediate invitation to begin.
+2. **Choose an Object** — Upload a photograph (with client-side preview & compression), enter any object name manually, or choose from eight curated Western everyday objects (*Old Camera*, *Leather Jacket*, *Vinyl Record*, *Wristwatch*, *Coffee Mug*, *Postcard*, *Childhood Toy*, *Handwritten Letter*).
+3. **The Object Speaks & Dynamic Conversation** — Each object speaks in character using its archetype personality (*Old Camera*: curious, observant, adventurous; *Leather Jacket*: confident, slightly witty, nostalgic; *Coffee Mug*: familiar, gentle, conversational; etc.). Conversation memory tracks actual user-answered topics, confirmed vs. uncertain entities, user corrections, and questions already asked—never marking a topic complete merely because the AI asked about it.
+4. **Two-Stage Truthful Story Card & Editor** —
+   - **Stage A (Fact Extraction)**: Extracts confirmed people, relationships, locations, events, dates, direct statements, uncertain details, and user corrections—each traceable to the user's own messages.
+   - **Stage B (Story Synthesis)**: Composes a readable narrative strictly from Stage A confirmed facts without inventing names, dates, places, or emotions, preserving quoted dialogue and generic expressions.
+   - **Manual Edit Protection**: Users can edit every field (title, object name, introduction, body, people, places). Once manually edited, Keepsake will never silently overwrite the user's changes without explicit confirmation.
+5. **My Keepsakes** — Personal archival collection persisted in browser `localStorage` with graceful storage error handling and full conversation resumption.
 
 ---
 
-## Tech Stack
+## Dual-Mode AI & AWS Architecture
 
-- **React 19** + **TypeScript**
-- **Vite**
-- **Custom Editorial CSS Design System** (`src/index.css`) — Warm cotton-rag ivory palette, subtle paper grain, `Newsreader` editorial serif + `Plus Jakarta Sans` interface typography
-- **Lucide React** icons
+UI components communicate exclusively with [`ResilientStoryEngine`](src/services/aiEngine.ts):
+
+1. **Real AI Mode (`BackendStoryAdapter`)**: Enabled when `VITE_KEEPSAKE_API_BASE_URL` points to your deployed Amazon API Gateway endpoint. Calls the AWS Lambda + Amazon Bedrock backend (`backend/src/handler.ts`, `backend/src/bedrockAdapter.ts`), validates structured JSON outputs (`src/services/modelValidation.ts`), and enforces anti-fabrication guardrails.
+2. **Local Simulation Mode (`ContextualSimulatedEngine`)**: Active automatically when no backend URL is configured, and serves as a seamless fallback on network failure, timeout, or invalid model responses—displaying a calm in-character notice and an unobtrusive mode indicator (`Local simulation` / `Local simulation (fallback)` / `AI mode`).
+
+### Security Principles
+- **Zero frontend secrets**: No API keys, bearer tokens, or AWS credentials are read from `VITE_*` variables or bundled into client code.
+- **IAM-based backend**: AWS Lambda invokes Amazon Bedrock via its least-privilege execution IAM role (`backend/template.yaml`).
+- **Request validation & privacy**: Backend enforces payload size limits (64 KB), message count/length bounds, and never logs user conversation bodies.
+
+For full AWS API Gateway + Lambda + Bedrock deployment instructions (and optional S3/DynamoDB persistence), see [`docs/AWS_DEPLOYMENT.md`](docs/AWS_DEPLOYMENT.md).
 
 ---
 
@@ -29,65 +39,47 @@
 
 ```text
 keepsake/
+├── backend/
+│   ├── src/
+│   │   ├── bedrockAdapter.ts    # Server-side Amazon Bedrock Converse adapter
+│   │   ├── handler.ts           # AWS Lambda HTTP API handler + rate/payload safety
+│   │   └── validation.ts        # Strict request validation & size bounds
+│   ├── package.json
+│   └── template.yaml            # AWS SAM template (API Gateway, Lambda, IAM, optional S3/DDB)
+├── docs/
+│   └── AWS_DEPLOYMENT.md        # Step-by-step AWS deployment & API contract guide
 ├── public/
-│   ├── favicon.svg
-│   └── images/objects/          # Editorial still-life object photography
+│   └── images/objects/          # Editorial still-life photography
 ├── src/
-│   ├── components/
-│   │   ├── SiteHeader.tsx       # Minimal navigation & My Keepsakes counter
-│   │   ├── LandingPage.tsx      # Page 1: Editorial hero & object preview
-│   │   ├── ChooseObjectPage.tsx # Page 2: Photo upload, manual entry & sample objects
-│   │   ├── ConversationPage.tsx # Page 3: First-person object dialogue
-│   │   ├── StoryCardPage.tsx    # Page 4: Grounded story plate & inline editor
-│   │   └── CollectionPage.tsx   # Page 5: My Keepsakes personal archive
-│   ├── data/
-│   │   └── sampleObjects.ts     # Curated Western object catalog & archetype inference
+│   ├── components/              # Landing, ChooseObject, Conversation, StoryCard, Collection, Header
+│   ├── data/sampleObjects.ts    # Curated sample objects & archetype inference
 │   ├── services/
-│   │   ├── aiEngine.ts          # StoryEngineProvider interface & LLM adapter boundary
-│   │   ├── contextualSimulator.ts # Context-aware persona simulator & grounded prose weaver
-│   │   ├── memoryExtractor.ts   # People, places, time markers & emotional tone analysis
-│   │   └── storage.ts           # localStorage persistence & archival date formatting
-│   ├── types/
-│   │   └── keepsake.ts          # Core TypeScript domain interfaces
-│   ├── utils/
-│   │   └── imageUpload.ts       # Client-side image preview & canvas compression
-│   ├── App.tsx
-│   ├── index.css
-│   └── main.tsx
+│   │   ├── aiEngine.ts          # Secret-free BackendStoryAdapter & ResilientStoryEngine
+│   │   ├── contextualSimulator.ts # Local fallback engine & meaning-preserving prose weaver
+│   │   ├── memoryExtractor.ts   # ConversationMemoryState & Stage A confirmed memory extraction
+│   │   ├── modelValidation.ts   # JSON parser, schema validator & anti-fabrication guardrails
+│   │   ├── promptArchitecture.ts# Structured character, Stage A & Stage B system prompts
+│   │   └── storage.ts           # localStorage persistence with graceful error reporting
+│   ├── types/keepsake.ts        # Core domain models & interfaces
+│   └── utils/imageUpload.ts     # Client-side photo upload preview & compression
+├── tests/
+│   ├── conversation.test.ts     # Context continuity, non-repetition, fallback & guardrails
+│   ├── storyGeneration.test.ts  # Truthfulness, corrections, uncertainty, edit preservation
+│   └── securityAndBackend.test.ts # Zero frontend secrets, payload validation & Lambda tests
+├── .env.example
 └── README.md
 ```
 
 ---
 
-## Getting Started
-
-### Prerequisites
-
-- **Node.js** 18+ (Node 22 recommended)
-- **npm** 9+
-
-### Installation & Local Development
+## Installation, Running & Testing
 
 ```bash
-cd /home/antigravity/keepsake
 npm install
-npm run dev
+npm run dev       # Start local development server (default: Local Simulation Mode)
+npm test          # Run Vitest unit & integration test suite
+npm run lint      # Run Oxlint static checks
+npm run build     # Type-check with TypeScript and build production bundle
 ```
 
-Open the local URL printed by Vite (typically `http://localhost:5173`).
-
-### Production Build & Typecheck
-
-```bash
-npm run build
-npm run preview
-```
-
----
-
-## AI Architecture & Future Cloud / AWS Integration
-
-UI components never generate conversation prompts or story text directly; they call the `StoryEngineProvider` interface defined in `src/types/keepsake.ts` and instantiated in `src/services/aiEngine.ts`:
-
-- **Default Prototype Mode (`ContextualSimulatedEngine`)**: Runs 100% locally with zero API keys required. It analyzes user replies for people, relationships, geographic places, time markers, and emotional register, responds in character without repeating questions, and composes story prose strictly from the user's own words. The UI transparently labels this local prototype mode and never pretends cloud LLM generation or automated image recognition is active.
-- **Future LLM / AWS Bedrock Integration (`RemoteLLMEngine`)**: Setting `VITE_KEEP_LLM_ENDPOINT` (and optional `VITE_KEEP_LLM_API_KEY`) switches `storyEngine` to `RemoteLLMEngine`, ready to connect to an AWS API Gateway + AWS Bedrock service (`/opening`, `/reply`, `/synthesize`) without modifying any React components.
+To connect a deployed AWS backend locally, copy `.env.example` to `.env.local` and set `VITE_KEEPSAKE_API_BASE_URL`.

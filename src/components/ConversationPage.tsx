@@ -1,19 +1,36 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, BookOpen, Feather, Send } from 'lucide-react';
-import type { ConversationMessage, KeepsakeObject } from '../types/keepsake';
+import type {
+  ConversationMessage,
+  EngineExecutionMode,
+  KeepsakeObject,
+} from '../types/keepsake';
 
 interface ConversationPageProps {
   object: KeepsakeObject;
   messages: ConversationMessage[];
   isObjectThinking: boolean;
   isSynthesizing: boolean;
-  engineLabel: string;
-  isSimulatedMode: boolean;
+  activeEngineMode: EngineExecutionMode;
+  calmNotice: string | null;
   hasExistingDraft: boolean;
+  hasManualEditsOnDraft: boolean;
+  onDismissNotice: () => void;
   onSendMessage: (text: string) => void;
-  onGenerateStory: () => void;
+  onGenerateStory: (allowOverwriteManualEdits?: boolean) => void;
   onViewExistingDraft: () => void;
   onChangeObject: () => void;
+}
+
+function getUnobtrusiveModeLabel(mode: EngineExecutionMode): string {
+  switch (mode) {
+    case 'live-llm':
+      return 'AI mode';
+    case 'fallback-simulation':
+      return 'Local simulation (fallback)';
+    default:
+      return 'Local simulation';
+  }
 }
 
 export function ConversationPage({
@@ -21,15 +38,18 @@ export function ConversationPage({
   messages,
   isObjectThinking,
   isSynthesizing,
-  engineLabel,
-  isSimulatedMode,
+  activeEngineMode,
+  calmNotice,
   hasExistingDraft,
+  hasManualEditsOnDraft,
+  onDismissNotice,
   onSendMessage,
   onGenerateStory,
   onViewExistingDraft,
   onChangeObject,
 }: ConversationPageProps) {
   const [draftInput, setDraftInput] = useState('');
+  const [showOverwritePrompt, setShowOverwritePrompt] = useState(false);
   const endOfMessagesRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -54,6 +74,15 @@ export function ConversationPage({
       e.preventDefault();
       handleSend();
     }
+  };
+
+  const handleRequestGenerateStory = () => {
+    if (!canGenerateStory) return;
+    if (hasExistingDraft && hasManualEditsOnDraft) {
+      setShowOverwritePrompt(true);
+      return;
+    }
+    onGenerateStory(false);
   };
 
   return (
@@ -91,7 +120,7 @@ export function ConversationPage({
             type="button"
             className="btn-terracotta"
             disabled={!canGenerateStory}
-            onClick={onGenerateStory}
+            onClick={handleRequestGenerateStory}
             title={
               userTurnCount === 0
                 ? 'Share at least one memory before creating a story'
@@ -121,12 +150,48 @@ export function ConversationPage({
           )}
         </div>
 
-        <p className="engine-footnote">
-          {engineLabel}
-          {isSimulatedMode
-            ? ' · Responses adapt locally to the people, places, and tone you share. Stories use only your own words.'
-            : ''}
-        </p>
+        {showOverwritePrompt && (
+          <div className="overwrite-guard-box" role="alert">
+            <p>
+              You have manual edits on this story card. Rebuilding from the conversation will
+              replace them.
+            </p>
+            <div className="overwrite-guard-actions">
+              <button
+                id="confirm-rebuild-story-btn"
+                type="button"
+                className="btn-terracotta"
+                style={{ padding: '0.45rem 0.75rem', fontSize: '0.8rem' }}
+                onClick={() => {
+                  setShowOverwritePrompt(false);
+                  onGenerateStory(true);
+                }}
+              >
+                Replace with New Draft
+              </button>
+              <button
+                id="keep-manual-edits-btn"
+                type="button"
+                className="btn-secondary"
+                style={{ padding: '0.45rem 0.75rem', fontSize: '0.8rem' }}
+                onClick={() => {
+                  setShowOverwritePrompt(false);
+                  onViewExistingDraft();
+                }}
+              >
+                Keep My Edits
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className="mode-indicator-row" aria-label="Story engine status">
+          <span
+            className={`mode-dot ${activeEngineMode === 'live-llm' ? 'live' : 'sim'}`}
+            aria-hidden="true"
+          />
+          <span>{getUnobtrusiveModeLabel(activeEngineMode)}</span>
+        </div>
       </aside>
 
       <section className="dialogue-sheet" aria-label={`Conversation with ${object.name}`}>
@@ -155,6 +220,20 @@ export function ConversationPage({
         </div>
 
         <form onSubmit={handleSend} className="dialogue-composer">
+          {calmNotice && (
+            <div className="calm-notice-banner" role="status">
+              <span>{calmNotice}</span>
+              <button
+                type="button"
+                className="btn-ghost"
+                style={{ padding: '0.2rem 0.45rem', fontSize: '0.78rem' }}
+                onClick={onDismissNotice}
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
           {userTurnCount >= 3 && !isSynthesizing && (
             <div className="composer-ready-banner">
               <span>
@@ -166,17 +245,20 @@ export function ConversationPage({
                 type="button"
                 className="btn-secondary"
                 style={{ padding: '0.45rem 0.85rem', fontSize: '0.82rem' }}
-                onClick={onGenerateStory}
+                onClick={handleRequestGenerateStory}
                 disabled={isObjectThinking}
               >
                 <Feather size={14} />
-                <span>Create Story</span>
+                <span>{hasExistingDraft ? 'Update Story' : 'Create Story'}</span>
               </button>
             </div>
           )}
 
           <div className="composer-row">
-            <label htmlFor="conversation-reply-input" style={{ position: 'absolute', left: '-9999px' }}>
+            <label
+              htmlFor="conversation-reply-input"
+              style={{ position: 'absolute', left: '-9999px' }}
+            >
               Share your memory with {object.name}
             </label>
             <textarea
@@ -193,6 +275,7 @@ export function ConversationPage({
               onChange={(e) => setDraftInput(e.target.value)}
               onKeyDown={handleKeyDown}
               disabled={isObjectThinking || isSynthesizing}
+              maxLength={2000}
             />
             <button
               id="send-memory-btn"

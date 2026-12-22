@@ -2,6 +2,12 @@ import type { KeepsakeStory } from '../types/keepsake';
 
 const STORAGE_KEY = 'keepsake.saved_stories.v1';
 
+export interface StorageMutationResult {
+  stories: KeepsakeStory[];
+  persisted: boolean;
+  error?: string;
+}
+
 export function loadSavedStories(): KeepsakeStory[] {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
@@ -14,16 +20,23 @@ export function loadSavedStories(): KeepsakeStory[] {
   }
 }
 
-export function persistSavedStories(stories: KeepsakeStory[]): boolean {
+export function persistSavedStories(stories: KeepsakeStory[]): {
+  persisted: boolean;
+  error?: string;
+} {
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(stories));
-    return true;
+    return { persisted: true };
   } catch {
-    return false;
+    return {
+      persisted: false,
+      error:
+        'Your browser storage is full or unavailable, so this story is kept for your current session only. Try removing an older photo or story to free space.',
+    };
   }
 }
 
-export function upsertStoryInCollection(story: KeepsakeStory): KeepsakeStory[] {
+export function upsertStoryInCollection(story: KeepsakeStory): StorageMutationResult {
   const current = loadSavedStories();
   const existingIdx = current.findIndex((s) => s.id === story.id);
   let next: KeepsakeStory[];
@@ -33,15 +46,23 @@ export function upsertStoryInCollection(story: KeepsakeStory): KeepsakeStory[] {
   } else {
     next = [story, ...current];
   }
-  persistSavedStories(next);
-  return next;
+  const result = persistSavedStories(next);
+  return {
+    stories: next,
+    persisted: result.persisted,
+    error: result.error,
+  };
 }
 
-export function deleteStoryFromCollection(storyId: string): KeepsakeStory[] {
+export function deleteStoryFromCollection(storyId: string): StorageMutationResult {
   const current = loadSavedStories();
   const next = current.filter((s) => s.id !== storyId);
-  persistSavedStories(next);
-  return next;
+  const result = persistSavedStories(next);
+  return {
+    stories: next,
+    persisted: result.persisted,
+    error: result.error,
+  };
 }
 
 export function formatEditorialDate(isoDate: string): string {

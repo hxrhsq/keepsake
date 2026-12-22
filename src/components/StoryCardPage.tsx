@@ -14,6 +14,7 @@ import type { KeepsakeStory } from '../types/keepsake';
 interface StoryCardPageProps {
   story: KeepsakeStory;
   isSavedInCollection: boolean;
+  storageError?: string | null;
   onUpdateStory: (updated: KeepsakeStory) => void;
   onSaveToCollection: (storyToSave: KeepsakeStory) => void;
   onDeleteFromCollection: (storyId: string) => void;
@@ -24,6 +25,7 @@ interface StoryCardPageProps {
 export function StoryCardPage({
   story,
   isSavedInCollection,
+  storageError,
   onUpdateStory,
   onSaveToCollection,
   onDeleteFromCollection,
@@ -64,6 +66,7 @@ export function StoryCardPage({
     body: editBody.trim() || story.body,
     people: parseCommaList(editPeopleInput),
     places: parseCommaList(editPlacesInput),
+    hasManualEdits: true,
     updatedAt: new Date().toISOString(),
   });
 
@@ -377,6 +380,12 @@ export function StoryCardPage({
           </div>
         )}
       </div>
+
+      {storageError && (
+        <div className="error-banner" role="alert">
+          {storageError}
+        </div>
+      )}
 
       <p className="grounding-note">
         Composed strictly from details you shared during your conversation. You can edit any line
