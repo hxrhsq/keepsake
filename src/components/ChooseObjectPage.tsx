@@ -15,6 +15,7 @@ interface ChooseObjectPageProps {
 
 export function ChooseObjectPage({ onSelectObject }: ChooseObjectPageProps) {
   const [customName, setCustomName] = useState('');
+  const [customDescription, setCustomDescription] = useState('');
   const [uploadedPhoto, setUploadedPhoto] = useState<string | null>(null);
   const [isUploading, setIsUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
@@ -48,16 +49,20 @@ export function ChooseObjectPage({ onSelectObject }: ChooseObjectPageProps) {
       return;
     }
 
+    const cleanedNote = customDescription.trim();
     const archetype = inferArchetypeFromName(trimmed);
     const customObject: KeepsakeObject = {
       id: `custom-${Date.now()}`,
       name: trimmed,
-      subtitle: uploadedPhoto
-        ? 'Personal photograph from your shelf'
-        : 'From your personal memory',
+      subtitle:
+        cleanedNote ||
+        (uploadedPhoto
+          ? 'Personal photograph from your shelf'
+          : 'From your personal memory'),
       archetype,
       imageUrl: uploadedPhoto || CUSTOM_OBJECT_FALLBACK_IMAGE,
       editorialCaption: 'A personal object with a history of its own.',
+      userDescription: cleanedNote || undefined,
       isUploadedImage: Boolean(uploadedPhoto),
       isCustom: true,
     };
@@ -171,6 +176,21 @@ export function ChooseObjectPage({ onSelectObject }: ChooseObjectPageProps) {
                 value={customName}
                 onChange={(e) => setCustomName(e.target.value)}
                 maxLength={80}
+              />
+            </div>
+
+            <div>
+              <label htmlFor="custom-object-note-input" className="field-label">
+                Short detail about it (optional)
+              </label>
+              <input
+                id="custom-object-note-input"
+                type="text"
+                className="text-input"
+                placeholder="e.g., Worn brass clasp, chipped handle, kept on my desk"
+                value={customDescription}
+                onChange={(e) => setCustomDescription(e.target.value)}
+                maxLength={160}
               />
             </div>
 

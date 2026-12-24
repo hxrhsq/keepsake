@@ -149,4 +149,110 @@ describe('Security & Backend Request Safety', () => {
     expect(failRes.body).not.toContain('123456789012');
     expect(failRes.body).not.toContain('AccessDeniedException');
   });
+
+  it('executes /opening, /story/extract, and /story/synthesize end-to-end and enforces rate limits', async () => {
+    const responses = [
+      JSON.stringify({
+        reply: 'Good morning. How did I find my way to your kitchen table?',
+        detected_entities: { people: [], places: [], events: [] },
+        emotional_tone: 'warm',
+        suggested_follow_up: true,
+      }),
+      JSON.stringify({
+        confirmedPeople: [
+          {
+            value: 'My sister',
+            sourceMessageId: 'm2',
+            excerpt: 'My sister gave you to me in Dublin.',
+            confidence: 'confirmed',
+          },
+        ],
+        confirmedRelationships: [],
+        confirmedLocations: [
+          {
+            value: 'Dublin',
+            sourceMessageId: 'm2',
+            excerpt: 'My sister gave you to me in Dublin.',
+            confidence: 'confirmed',
+          },
+        ],
+        confirmedEvents: [],
+        confirmedDates: [],
+        directStatements: [{ messageId: 'm2', text: 'My sister gave you to me in Dublin.' }],
+        uncertainDetails: [],
+        userCorrections: [],
+      }),
+      JSON.stringify({
+        title: 'The Coffee Mug & Dublin',
+        introduction: 'A coffee mug gifted in Dublin.',
+        body: 'My sister gave me this coffee mug in Dublin.',
+        people: ['My sister', 'Invented Person'],
+        places: ['Dublin', 'Invented City'],
+      }),
+    ];
+
+    let idx = 0;
+    const mockClient: BedrockClientLike = {
+      async converse() {
+        return responses[idx++] ?? '{}';
+      },
+    };
+
+    const handler = createLambdaHandler({
+      getClient: async () => mockClient,
+      enableRateLimit: false,
+    });
+
+    const openRes = await handler({
+      requestContext: { http: { method: 'POST', path: '/opening' } },
+      body: JSON.stringify({ object: { id: 'coffee-mug', name: 'Coffee Mug', archetype: 'mug' } }),
+    });
+    expect(openRes.statusCode).toBe(200);
+    expect(JSON.parse(openRes.body).reply).toContain('kitchen table');
+
+    const extractRes = await handler({
+      requestContext: { http: { method: 'POST', path: '/story/extract' } },
+      body: JSON.stringify({
+        object: { id: 'coffee-mug', name: 'Coffee Mug', archetype: 'mug' },
+        messages: [
+          { id: 'm1', sender: 'object', text: 'How did I end up here?' },
+          { id: 'm2', sender: 'person', text: 'My sister gave you to me in Dublin.' },
+        ],
+      }),
+    });
+    expect(extractRes.statusCode).toBe(200);
+    const extracted = JSON.parse(extractRes.body);
+    expect(extracted.confirmedLocations[0].value).toBe('Dublin');
+
+    const synthRes = await handler({
+      requestContext: { http: { method: 'POST', path: '/story/synthesize' } },
+      body: JSON.stringify({
+        object: { id: 'coffee-mug', name: 'Coffee Mug', archetype: 'mug' },
+        memoryRecord: extracted,
+      }),
+    });
+    expect(synthRes.statusCode).toBe(200);
+    const story = JSON.parse(synthRes.body);
+    // Invented Person and Invented City must be stripped by Stage B validator
+    expect(story.people).toEqual(['My sister']);
+    expect(story.places).toEqual(['Dublin']);
+
+    // Verify per-IP rate limiting rejects burst abuse with HTTP 429
+    const limitedHandler = createLambdaHandler({
+      getClient: async () => mockClient,
+      enableRateLimit: true,
+    });
+    let saw429 = false;
+    for (let i = 0; i < 32; i++) {
+      const r = await limitedHandler({
+        requestContext: { http: { method: 'POST', path: '/opening', sourceIp: '203.0.113.42' } },
+        body: '',
+      });
+      if (r.statusCode === 429) {
+        saw429 = true;
+        break;
+      }
+    }
+    expect(saw429).toBe(true);
+  });
 });

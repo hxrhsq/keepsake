@@ -164,6 +164,26 @@ describe('Conversation Memory & Context Continuity', () => {
     const res2 = await engine2.generateNextReply({ object: oldCamera, messages });
     expect(res2.activeMode).toBe('fallback-simulation');
     expect(res2.fallbackNotice).toBe(CALM_FALLBACK_NOTICE);
+
+    // Also test request timeout triggers calm fallback cleanly
+    const hangingFetch = vi.fn(
+      (_url: string, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            reject(new DOMException('The operation was aborted.', 'AbortError'));
+          });
+        })
+    );
+    const timeoutEngine = new ResilientStoryEngine({
+      apiBaseUrl: 'https://api.example.com/prod',
+      timeoutMs: 25,
+      fetchImpl: hangingFetch as unknown as typeof fetch,
+      simulatorDelayMs: 0,
+    });
+    const res3 = await timeoutEngine.generateNextReply({ object: oldCamera, messages });
+    expect(res3.activeMode).toBe('fallback-simulation');
+    expect(res3.fallbackNotice).toBe(CALM_FALLBACK_NOTICE);
+    expect(res3.data.reply).toContain('Oregon');
   });
 
   it('rejects fabricated object memory claims about unmentioned places and builds grounded system prompts', () => {
