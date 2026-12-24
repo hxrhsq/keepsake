@@ -62,8 +62,10 @@ All routes live under your API Gateway stage URL (e.g. `https://<api-id>.execute
 ```bash
 cd backend
 npm install
-npx esbuild src/handler.ts --bundle --platform=node --target=node22 --format=esm --outfile=dist/handler.mjs --external:@aws-sdk/client-bedrock-runtime
+npm run build
 ```
+
+This runs strict TypeScript type-checking (`tsc -p tsconfig.json --noEmit`) and bundles `src/handler.ts` into `dist/handler.mjs`, matching `CodeUri: ./dist` and `Handler: handler.handler` in `template.yaml`.
 
 ### 2. Deploy with AWS SAM
 
