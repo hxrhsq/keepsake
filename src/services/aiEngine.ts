@@ -17,14 +17,16 @@ import {
   extractConfirmedMemoryRecord,
 } from './memoryExtractor';
 import {
+  buildUserMessageEvidence,
   validateConfirmedMemoryRecord,
   validateConversationModelOutput,
   validateStorySynthesisOutput,
 } from './modelValidation';
+import { verifyStoryAgainstRecord } from './storyVerifier';
 import { getObjectPersonality } from './promptArchitecture';
 
 export const CALM_FALLBACK_NOTICE =
-  "I'm having a little trouble finding the right words. Give me a moment, or we can keep talking.";
+  'AI connection timed out—switched to local demo mode so you can keep going without losing this conversation.';
 
 export interface BackendAdapterOptions {
   apiBaseUrl: string;
@@ -93,7 +95,7 @@ export class BackendStoryAdapter {
       object: this.buildObjectPayload(object),
       language: 'en',
     });
-    const validated = validateConversationModelOutput(raw);
+    const validated = validateConversationModelOutput(raw, '', object.name);
     if (!validated) {
       throw new Error('Invalid opening response from AI backend');
     }
@@ -117,7 +119,7 @@ export class BackendStoryAdapter {
       language: 'en',
     });
 
-    const validated = validateConversationModelOutput(raw, userTranscript);
+    const validated = validateConversationModelOutput(raw, userTranscript, params.object.name);
     if (!validated) {
       throw new Error('Invalid reply response from AI backend');
     }
@@ -128,14 +130,12 @@ export class BackendStoryAdapter {
     object: KeepsakeObject;
     messages: ConversationMessage[];
   }): Promise<ConfirmedMemoryRecord> {
-    const validUserIds = new Set(
-      params.messages.filter((m) => m.sender === 'person').map((m) => m.id)
-    );
+    const userMessageEvidence = buildUserMessageEvidence(params.messages);
     const raw = await this.postJson<unknown>('/story/extract', {
       object: this.buildObjectPayload(params.object),
       messages: params.messages,
     });
-    const validated = validateConfirmedMemoryRecord(raw, validUserIds);
+    const validated = validateConfirmedMemoryRecord(raw, userMessageEvidence);
     if (!validated) {
       throw new Error('Invalid Stage A memory extraction response');
     }
@@ -156,6 +156,14 @@ export class BackendStoryAdapter {
       throw new Error('Invalid Stage B story synthesis response');
     }
 
+    // Independent client-side check: never show a story with unsourced specifics.
+    const verification = verifyStoryAgainstRecord(validated, params.memoryRecord, params.object.name, {
+      extraUserText: params.object.userDescription,
+    });
+    if (!verification.passed) {
+      throw new Error('Stage B story failed evidence verification');
+    }
+
     return {
       objectId: params.object.id,
       objectName: params.object.name,
@@ -168,6 +176,7 @@ export class BackendStoryAdapter {
       conversation: params.messages,
       engineMode: 'live-llm',
       memoryRecord: params.memoryRecord,
+      verification,
     };
   }
 }

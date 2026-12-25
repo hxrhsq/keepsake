@@ -202,3 +202,134 @@ export function validateSynthesizeRequest(
     memoryRecord: rawRecord as ConfirmedMemoryRecord,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Cloud persistence requests (S3 photos + DynamoDB stories)
+// ---------------------------------------------------------------------------
+
+const CLIENT_ID_REGEX = /^[a-zA-Z0-9-]{16,64}$/;
+const STORY_ID_REGEX = /^[a-zA-Z0-9_-]{1,80}$/;
+const PHOTO_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+export const MAX_UPLOAD_BYTES = 2 * 1024 * 1024;
+
+function requireClientId(input: unknown): string {
+  const clientId = typeof input === 'string' ? input.trim() : '';
+  if (!CLIENT_ID_REGEX.test(clientId)) {
+    throw new RequestValidationError('A valid clientId is required.', 400);
+  }
+  return clientId;
+}
+
+function boundedString(input: unknown, max: number, field: string, required = false): string {
+  const value = typeof input === 'string' ? input.trim() : '';
+  if (required && !value) throw new RequestValidationError(`${field} is required.`, 400);
+  if (value.length > max) throw new RequestValidationError(`${field} is too long.`, 400);
+  return value;
+}
+
+function boundedStringList(input: unknown, field: string): string[] {
+  if (input === undefined) return [];
+  if (!Array.isArray(input) || input.length > 20) {
+    throw new RequestValidationError(`${field} must be a list of up to 20 items.`, 400);
+  }
+  return input.map((v, i) => boundedString(v, 80, `${field}[${i}]`)).filter(Boolean);
+}
+
+export function validatePhotoUploadRequest(body: Record<string, unknown>): {
+  clientId: string;
+  contentType: string;
+  contentLength: number;
+} {
+  const clientId = requireClientId(body.clientId);
+  const contentType = typeof body.contentType === 'string' ? body.contentType.trim().toLowerCase() : '';
+  if (!PHOTO_TYPES.has(contentType)) {
+    throw new RequestValidationError('Only JPEG, PNG or WebP photos can be uploaded.', 400);
+  }
+  const contentLength = typeof body.contentLength === 'number' ? Math.floor(body.contentLength) : 0;
+  if (contentLength <= 0 || contentLength > MAX_UPLOAD_BYTES) {
+    throw new RequestValidationError('Photos must be smaller than 2 MB.', 400);
+  }
+  return { clientId, contentType, contentLength };
+}
+
+export interface ValidatedStorySave {
+  clientId: string;
+  storyId: string;
+  story: Record<string, unknown>;
+}
+
+export function validateStorySaveRequest(body: Record<string, unknown>): ValidatedStorySave {
+  const clientId = requireClientId(body.clientId);
+  const raw = body.story;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new RequestValidationError('A story object is required.', 400);
+  }
+  const s = raw as Record<string, unknown>;
+  const storyId = typeof s.id === 'string' ? s.id.trim() : '';
+  if (!STORY_ID_REGEX.test(storyId)) {
+    throw new RequestValidationError('A valid story id is required.', 400);
+  }
+
+  // Images: never accept inline data URLs; only bundled sample paths or our own S3 keys.
+  const imageUrl = typeof s.imageUrl === 'string' ? s.imageUrl.trim() : '';
+  if (/^data:/i.test(imageUrl)) {
+    throw new RequestValidationError('Upload custom photos to S3 instead of sending inline image data.', 400);
+  }
+  const safeImageUrl = /^\/images\/[a-zA-Z0-9/_.-]{1,160}$/.test(imageUrl) ? imageUrl : '';
+  const cloudImageKey = typeof s.cloudImageKey === 'string' ? s.cloudImageKey.trim() : '';
+  const keyPattern = new RegExp(`^photos/${clientId}/[a-f0-9-]{36}\\.(?:jpg|png|webp)$`);
+  if (cloudImageKey && !keyPattern.test(cloudImageKey)) {
+    throw new RequestValidationError('Invalid photo reference.', 400);
+  }
+
+  const engineMode =
+    s.engineMode === 'live-llm' || s.engineMode === 'fallback-simulation'
+      ? s.engineMode
+      : 'contextual-simulation';
+
+  const story: Record<string, unknown> = {
+    id: storyId,
+    objectId: boundedString(s.objectId, 80, 'objectId'),
+    objectName: boundedString(s.objectName, MAX_OBJECT_NAME_CHARS, 'objectName', true),
+    imageUrl: safeImageUrl,
+    cloudImageKey: cloudImageKey || undefined,
+    title: boundedString(s.title, 200, 'title', true),
+    introduction: boundedString(s.introduction, 1200, 'introduction'),
+    body: boundedString(s.body, 12000, 'body', true),
+    people: boundedStringList(s.people, 'people'),
+    places: boundedStringList(s.places, 'places'),
+    createdAt: boundedString(s.createdAt, 40, 'createdAt') || new Date().toISOString(),
+    updatedAt: boundedString(s.updatedAt, 40, 'updatedAt') || new Date().toISOString(),
+    engineMode,
+    hasManualEdits: s.hasManualEdits === true,
+    conversation: Array.isArray(s.conversation) && s.conversation.length > 0
+      ? validateMessagesField(s.conversation)
+      : [],
+    memoryRecord:
+      s.memoryRecord && typeof s.memoryRecord === 'object' && !Array.isArray(s.memoryRecord)
+        ? s.memoryRecord
+        : undefined,
+    verification:
+      s.verification && typeof s.verification === 'object' && !Array.isArray(s.verification)
+        ? s.verification
+        : undefined,
+  };
+
+  return { clientId, storyId, story };
+}
+
+export function validateStoryListRequest(body: Record<string, unknown>): { clientId: string } {
+  return { clientId: requireClientId(body.clientId) };
+}
+
+export function validateStoryDeleteRequest(body: Record<string, unknown>): {
+  clientId: string;
+  storyId: string;
+} {
+  const clientId = requireClientId(body.clientId);
+  const storyId = typeof body.storyId === 'string' ? body.storyId.trim() : '';
+  if (!STORY_ID_REGEX.test(storyId)) {
+    throw new RequestValidationError('A valid story id is required.', 400);
+  }
+  return { clientId, storyId };
+}

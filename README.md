@@ -40,14 +40,18 @@ For full AWS API Gateway + Lambda + Bedrock deployment instructions (and optiona
 ```text
 keepsake/
 ├── backend/
+│   ├── scripts/
+│   │   ├── bedrock-eval.ts      # 3-scenario real-Bedrock quality & truthfulness evaluator
+│   │   └── local-api.ts         # Local HTTP server wrapping Lambda handler for live testing
 │   ├── src/
-│   │   ├── bedrockAdapter.ts    # Server-side Amazon Bedrock Converse adapter
-│   │   ├── handler.ts           # AWS Lambda HTTP API handler + rate/payload safety
-│   │   └── validation.ts        # Strict request validation & size bounds
+│   │   ├── bedrockAdapter.ts    # Server-side Amazon Bedrock Converse adapter + Stage B retry
+│   │   ├── handler.ts           # AWS Lambda HTTP API handler (AI + optional S3/DynamoDB routes)
+│   │   ├── storage.ts           # Optional DynamoDB story store & S3 presigned photo store
+│   │   └── validation.ts        # Strict request validation, MIME/size bounds & rate safety
 │   ├── package.json
 │   └── template.yaml            # AWS SAM template (API Gateway, Lambda, IAM, optional S3/DDB)
 ├── docs/
-│   └── AWS_DEPLOYMENT.md        # Step-by-step AWS deployment & API contract guide
+│   └── AWS_DEPLOYMENT.md        # Step-by-step AWS deployment, Bedrock eval & API contract guide
 ├── public/
 │   └── images/objects/          # Editorial still-life photography
 ├── src/
@@ -55,17 +59,25 @@ keepsake/
 │   ├── data/sampleObjects.ts    # Curated sample objects & archetype inference
 │   ├── services/
 │   │   ├── aiEngine.ts          # Secret-free BackendStoryAdapter & ResilientStoryEngine
+│   │   ├── cloudSync.ts         # Optional S3/DynamoDB background sync (localStorage stays primary)
 │   │   ├── contextualSimulator.ts # Local fallback engine & meaning-preserving prose weaver
+│   │   ├── evidence.ts          # Deterministic evidence matching, stemming & hedge detection
 │   │   ├── memoryExtractor.ts   # ConversationMemoryState & Stage A confirmed memory extraction
-│   │   ├── modelValidation.ts   # JSON parser, schema validator & anti-fabrication guardrails
+│   │   ├── modelValidation.ts   # JSON parser, fact-evidence verification & anti-fabrication guardrails
 │   │   ├── promptArchitecture.ts# Structured character, Stage A & Stage B system prompts
-│   │   └── storage.ts           # localStorage persistence with graceful error reporting
+│   │   ├── storage.ts           # localStorage persistence with graceful error reporting
+│   │   └── storyVerifier.ts     # Stage B story-body verification against confirmed evidence
 │   ├── types/keepsake.ts        # Core domain models & interfaces
 │   └── utils/imageUpload.ts     # Client-side photo upload preview & compression
 ├── tests/
+│   ├── fixtures/
+│   │   └── conversationScenarios.ts # 3 reference scenarios (camera, wristwatch, coffee mug)
+│   ├── cloudStorage.test.ts     # S3/DynamoDB routes, CloudStorySync & Stage B corrective retry
 │   ├── conversation.test.ts     # Context continuity, non-repetition, fallback & guardrails
-│   ├── storyGeneration.test.ts  # Truthfulness, corrections, uncertainty, edit preservation
-│   └── securityAndBackend.test.ts # Zero frontend secrets, payload validation & Lambda tests
+│   ├── evidenceVerification.test.ts # P0 fact-evidence & story-body verification tests
+│   ├── scenarios.test.ts        # P1 three-scenario end-to-end local verification
+│   ├── securityAndBackend.test.ts # Zero frontend secrets, payload validation & Lambda tests
+│   └── storyGeneration.test.ts  # Truthfulness, corrections, uncertainty, edit preservation
 ├── .env.example
 └── README.md
 ```

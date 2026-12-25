@@ -135,25 +135,29 @@ export function ChooseObjectPage({ onSelectObject }: ChooseObjectPageProps) {
                       }
                     }}
                   >
-                    <X size={14} />
+                    <X size={13} />
+                    <span>Remove</span>
                   </button>
                 </>
               ) : (
                 <>
                   {isUploading ? (
-                    <span className="upload-label-title">Developing preview...</span>
+                    <span className="upload-label-title">Processing photo...</span>
                   ) : (
                     <>
                       <Camera size={22} strokeWidth={1.6} color="var(--accent-terracotta)" />
-                      <span className="upload-label-title">Upload a photograph</span>
+                      <span className="upload-label-title">Upload a Photo</span>
                       <span className="upload-label-hint">
-                        Optional · JPG, PNG, or WebP
+                        Optional · JPG, PNG, or WebP (max 2 MB)
                       </span>
                     </>
                   )}
                 </>
               )}
             </div>
+            <p className="upload-privacy-note">
+              Demo mode · Photos stay private and are never used for AI training.
+            </p>
           </div>
 
           <div className="manual-form-fields">
@@ -164,15 +168,15 @@ export function ChooseObjectPage({ onSelectObject }: ChooseObjectPageProps) {
                 className="field-label"
               >
                 {uploadedPhoto
-                  ? 'What is this object called? (No automatic image recognition is used)'
-                  : 'Bring your own object — enter a name manually'}
+                  ? 'Object name (Keepsake does not guess from your photo)'
+                  : 'Object name'}
               </label>
               <input
                 ref={nameInputRef}
                 id="custom-object-name-input"
                 type="text"
                 className="text-input"
-                placeholder="e.g., My grandfather's wristwatch, a 1998 concert ticket, first apartment key..."
+                placeholder="e.g., Grandfather's wristwatch, 1998 concert ticket, first apartment key..."
                 value={customName}
                 onChange={(e) => setCustomName(e.target.value)}
                 maxLength={80}
@@ -181,7 +185,7 @@ export function ChooseObjectPage({ onSelectObject }: ChooseObjectPageProps) {
 
             <div>
               <label htmlFor="custom-object-note-input" className="field-label">
-                Short detail about it (optional)
+                Physical detail (optional)
               </label>
               <input
                 id="custom-object-note-input"
@@ -220,7 +224,7 @@ export function ChooseObjectPage({ onSelectObject }: ChooseObjectPageProps) {
                   onClick={() => fileInputRef.current?.click()}
                 >
                   <Upload size={15} />
-                  <span>Add Photo</span>
+                  <span>Upload a Photo</span>
                 </button>
               )}
 
@@ -230,7 +234,7 @@ export function ChooseObjectPage({ onSelectObject }: ChooseObjectPageProps) {
                 className="btn-primary"
                 disabled={!customName.trim()}
               >
-                <span>Meet This Object</span>
+                <span>Start Interview</span>
                 <ArrowRight size={16} />
               </button>
             </div>
@@ -241,10 +245,10 @@ export function ChooseObjectPage({ onSelectObject }: ChooseObjectPageProps) {
       <section aria-labelledby="sample-collection-heading">
         <div className="section-divider-header">
           <h2 id="sample-collection-heading" className="section-heading-serif">
-            Or start with a familiar object
+            Or start with a sample object
           </h2>
           <span style={{ fontSize: '0.82rem', color: 'var(--ink-muted)' }}>
-            Select one to hear it speak
+            No upload needed · Click any card
           </span>
         </div>
 
@@ -263,7 +267,7 @@ export function ChooseObjectPage({ onSelectObject }: ChooseObjectPageProps) {
               <h3 className="object-card-name">{obj.name}</h3>
               <p className="object-card-caption">{obj.editorialCaption}</p>
               <span className="object-card-cta">
-                <span>Begin conversation</span>
+                <span>Start interview</span>
                 <ArrowRight size={13} />
               </span>
             </button>

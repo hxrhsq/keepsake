@@ -11,13 +11,13 @@ Parameters:
     Description: Allowed CORS origin for the Keepsake frontend (restrict to your production domain).
   BedrockModelId:
     Type: String
-    Default: anthropic.claude-3-5-sonnet-20241022-v2:0
-    Description: Amazon Bedrock foundation model ID invoked via the Converse API.
+    Default: us.anthropic.claude-3-5-sonnet-20241022-v2:0
+    Description: Amazon Bedrock foundation model or cross-region inference profile ID invoked via Converse.
   EnableCloudPersistence:
     Type: String
     AllowedValues: ['true', 'false']
     Default: 'false'
-    Description: Optional flag to provision S3 (object photos) and DynamoDB (stories metadata).
+    Description: Optional flag to provision S3 (object photos) and DynamoDB (saved stories).
 
 Conditions:
   CreateCloudStorage: !Equals [!Ref EnableCloudPersistence, 'true']
@@ -58,6 +58,8 @@ Resources:
         Variables:
           ALLOWED_ORIGIN: !Ref AllowedOrigin
           BEDROCK_MODEL_ID: !Ref BedrockModelId
+          STORIES_TABLE_NAME: !If [CreateCloudStorage, !Ref KeepsakeStoriesTable, !Ref 'AWS::NoValue']
+          PHOTOS_BUCKET_NAME: !If [CreateCloudStorage, !Ref KeepsakePhotosBucket, !Ref 'AWS::NoValue']
       Policies:
         - Statement:
             - Sid: AllowBedrockConverseOnly
@@ -65,7 +67,27 @@ Resources:
               Action:
                 - bedrock:InvokeModel
               Resource:
-                - !Sub arn:aws:bedrock:${AWS::Region}::foundation-model/${BedrockModelId}
+                - !Sub arn:aws:bedrock:${AWS::Region}::foundation-model/*
+                - !Sub arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${BedrockModelId}
+        - !If
+          - CreateCloudStorage
+          - Statement:
+              - Sid: AllowStoriesTableAccess
+                Effect: Allow
+                Action:
+                  - dynamodb:PutItem
+                  - dynamodb:Query
+                  - dynamodb:DeleteItem
+                Resource:
+                  - !GetAtt KeepsakeStoriesTable.Arn
+              - Sid: AllowPhotosBucketAccess
+                Effect: Allow
+                Action:
+                  - s3:PutObject
+                  - s3:GetObject
+                Resource:
+                  - !Sub ${KeepsakePhotosBucket.Arn}/photos/*
+          - !Ref 'AWS::NoValue'
       Events:
         HealthRoute:
           Type: HttpApi
@@ -97,6 +119,30 @@ Resources:
             ApiId: !Ref KeepsakeHttpApi
             Path: /story/synthesize
             Method: POST
+        PhotoUploadUrlRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref KeepsakeHttpApi
+            Path: /photos/upload-url
+            Method: POST
+        StoriesSaveRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref KeepsakeHttpApi
+            Path: /stories/save
+            Method: POST
+        StoriesListRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref KeepsakeHttpApi
+            Path: /stories/list
+            Method: POST
+        StoriesDeleteRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref KeepsakeHttpApi
+            Path: /stories/delete
+            Method: POST
 
   KeepsakePhotosBucket:
     Type: AWS::S3::Bucket
@@ -111,6 +157,16 @@ Resources:
         ServerSideEncryptionConfiguration:
           - ServerSideEncryptionByDefault:
               SSEAlgorithm: AES256
+      CorsConfiguration:
+        CorsRules:
+          - AllowedMethods:
+              - PUT
+              - GET
+            AllowedOrigins:
+              - !Ref AllowedOrigin
+            AllowedHeaders:
+              - Content-Type
+            MaxAge: 3600
 
   KeepsakeStoriesTable:
     Type: AWS::DynamoDB::Table
@@ -118,11 +174,15 @@ Resources:
     Properties:
       BillingMode: PAY_PER_REQUEST
       AttributeDefinitions:
+        - AttributeName: clientId
+          AttributeType: S
         - AttributeName: storyId
           AttributeType: S
       KeySchema:
-        - AttributeName: storyId
+        - AttributeName: clientId
           KeyType: HASH
+        - AttributeName: storyId
+          KeyType: RANGE
 
 Outputs:
   KeepsakeApiBaseUrl:

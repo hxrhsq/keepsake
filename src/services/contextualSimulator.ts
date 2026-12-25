@@ -13,29 +13,34 @@ import type {
 import {
   buildConversationMemoryState,
   extractConfirmedMemoryRecord,
+  extractPlacesFromText,
 } from './memoryExtractor';
+import { hasHedge, splitSentences, textContainsPhrase } from './evidence';
+import { verifyStoryAgainstRecord } from './storyVerifier';
+
+const LOSS_CONTEXT_REGEX = /\b(passed away|passed on|died|funeral|lost (?:him|her|them)|my late|since (?:he|she|they) (?:died|passed))\b/i;
 
 const OPENING_LINES: Record<ObjectArchetype, (obj: KeepsakeObject) => string> = {
   camera: () =>
-    `Well, look who's finally taking me out of the drawer.\n\nI've been sitting here for years, and I have a feeling you've got a few stories you've forgotten about.\n\nTell me... where did we go together?`,
+    `Well, look who's finally taking me out of the drawer.\n\nMy strap's stiff from sitting in the dark, and the shutter hasn't clicked in a while.\n\nWas I bought new, handed down, or found secondhand?`,
   jacket: () =>
-    `I know every crease in my leather, and I'm pretty sure I remember a few nights you don't talk about anymore.\n\nDo you remember the first time you wore me?`,
+    `My elbows are creased and the collar's worn thin, so I've clearly put in some miles.\n\nWhere did you pick me up—thrift rack, hand-me-down, or bought new?`,
   mug: () =>
-    `Morning. Same old mug, same old routine.\n\nFunny how something so ordinary can become part of someone's life.\n\nSo, how did I end up here?`,
+    `Morning. Same stoneware mug, same routine.\n\nHow did I end up in your cupboard—a gift, a souvenir, or something you picked up yourself?`,
   vinyl: () =>
-    `Careful with the sleeve—I've still got a few good spins left in me.\n\nEvery record remembers the room it used to fill.\n\nWhose turntable did I spend the most time on?`,
+    `Careful with the sleeve—my corners are splitting a bit, though the grooves still play fine.\n\nWas I bought new, borrowed and never returned, or dug out of a used bin?`,
   watch: () =>
-    `Still keeping time, more or less—even if the world moves a little faster than I do.\n\nI've rested on a wrist through plenty of ordinary days and a few big ones.\n\nHow did I come to be yours?`,
+    `Still keeping time, more or less—even with a few fine scratches across the crystal.\n\nDid I start out as yours, or belong to someone else first?`,
   postcard: () =>
-    `My corners are a little soft now, and the postmark has faded, but the ink held up better than you'd think.\n\nSomeone took five quiet minutes somewhere to write me.\n\nDo you remember when I arrived?`,
+    `My corners are soft and the postmark has faded, though the ink held up.\n\nDid someone mail me to you, or did you pick me up yourself?`,
   toy: () =>
-    `It's been a while since we sat down like this.\n\nI've survived closet clean-outs, cardboard moving boxes, and growing up.\n\nWhat's the earliest memory you have of us?`,
+    `I've survived closet clean-outs and at least a couple of moving boxes.\n\nWhat's the earliest thing you actually remember about how I ended up with you?`,
   letter: () =>
-    `You kept me folded along the exact same creases all this time.\n\nPeople don't sit down with paper and ink very often anymore—not unless they mean it.\n\nWho wrote me, or what season of your life do I belong to?`,
+    `I've been folded along the same three creases for a long time.\n\nDid someone mail me to you, or hand me over in person?`,
   custom: (obj) =>
-    `It's quiet, sitting around waiting for someone to pick me up again.\n\nMost people would look right past ${withIndefiniteArticle(
+    `Most people would walk right past ${withIndefiniteArticle(
       obj.name
-    )}, yet here we still are.\n\nHow did the two of us first cross paths?`,
+    )} on a shelf, yet you've kept me around.\n\nWas I a gift, a secondhand find, or something you picked up yourself?`,
 };
 
 function isPluralObjectName(name: string): boolean {
@@ -132,19 +137,40 @@ function buildContextAwareReply(
 
   let reply = '';
 
+  // Once a loss has been shared, later questions stay gentle and never pivot to logistics.
+  const lossContext = userMessages.some((m) => LOSS_CONTEXT_REGEX.test(m.text));
+
+  // A hedged detail ("I think Portland, maybe 2015, not sure") is acknowledged as uncertain.
+  const hedgedDetail = (() => {
+    if (!hasHedge(latestText)) return '';
+    const place = extractPlacesFromText(latestText)[0];
+    if (place) return place;
+    const year = latestText.match(/\b(?:19|20)\d{2}\b/);
+    return year ? year[0] : '';
+  })();
+
   // 1. Acknowledge explicit user corrections immediately and respectfully
   const latestCorrection = memoryState.userCorrections.find(
     (c) => latestMsg && c.sourceMessageId === latestMsg.id
   );
   if (latestCorrection) {
     const correctedRef = toSecondPersonReference(latestCorrection.correctedValue);
+    const newPerson = memoryState.latestMentionedPeople.find(
+      (p) => p.toLowerCase() !== latestCorrection.correctedValue.toLowerCase()
+    );
+    const giverNote =
+      newPerson && /\b(gave|gift|gifted|bought me|handed me|passed down|left me)\b/.test(lower)
+        ? ` And it came from ${toSecondPersonReference(newPerson)}—good to know.`
+        : '';
     if (!answeredTopics.has('moments') && !hasAskedSimilarQuestion(asked, 'detail from that time')) {
-      reply = `Got it—${correctedRef}, thank you for setting that straight.\n\nIs there a small detail from that time that still feels clear?`;
+      reply = `Got it—${correctedRef}, thank you for setting that straight.${giverNote}\n\nIs there a small detail from that time that still feels clear?`;
     } else if (!answeredTopics.has('present_day') && !hasAskedSimilarQuestion(asked, 'keep me these days')) {
       reply = `Thank you for correcting me—I'll remember it was ${correctedRef}.\n\nWhere do you usually keep me these days?`;
     } else {
       reply = `Noted—${correctedRef}. I'd rather get the facts right than guess.\n\nIs there anything else you want to add or clarify before we shape your story?`;
     }
+  } else if (hedgedDetail && !hasAskedSimilarQuestion(asked, 'feel sure of')) {
+    reply = `${hedgedDetail}, possibly—half-remembered is still worth keeping, and I won't treat it as certain.\n\nIs there anything about that time you do feel sure of?`;
   } else if (memoryState.latestTone === 'bittersweet') {
     if (/\b(passed away|died|late|funeral|miss)\b/.test(lower)) {
       const personRef = memoryState.latestMentionedPeople[0]
@@ -153,30 +179,30 @@ function buildContextAwareReply(
           ? toSecondPersonReference(memoryState.entitiesConfirmed.people[0].value)
           : 'them';
       if (!hasAskedSimilarQuestion(asked, 'everyday habit')) {
-        reply = `Thank you for trusting me with that. Holding onto something physical has a quiet way of keeping a person close.\n\nWhen you think of ${personRef}, is there a small everyday habit or moment that comes back first?`;
+        reply = `I'm glad you held onto me after that.\n\nWhen you pick me up, is there an everyday habit of ${personRef}'s that still comes to mind first?`;
       } else {
-        reply = `Those quiet details tend to stay longer than the big occasions.\n\nWhere do you keep me now when you want that memory nearby—or tucked safely away?`;
+        reply = `It's usually the small routines that stick.\n\nWhere do you keep me now—out where you see me every day, or tucked away in a drawer?`;
       }
     } else if (/\b(ex\b|broke up|breakup|divorce|estranged|never spoke|left)\b/.test(lower)) {
       const placeNote = memoryState.latestMentionedPlaces[0]
         ? ` after ${memoryState.latestMentionedPlaces[0]}`
         : '';
       if (!hasAskedSimilarQuestion(asked, 'feel complicated')) {
-        reply = `Not every keepsake comes with a neat, sentimental bow—sometimes things just stay behind${placeNote} after a chapter closes.\n\nDoes having me around still feel complicated, or have I mostly settled into being part of your own story now?`;
+        reply = `Not everything on a shelf comes with a neat backstory—sometimes an object just stays behind${placeNote}.\n\nDoes having me around still feel complicated, or am I mostly just yours now?`;
       } else {
-        reply = `Honestly, complicated histories are still real history.\n\nWhat made you decide to keep me rather than letting me go?`;
+        reply = `Complicated history is still real history.\n\nWhat made you keep me instead of passing me on?`;
       }
     } else {
-      reply = `Life rarely fits into tidy postcards, and memories don't have to be easy to be worth remembering.\n\nIs there one detail from that season you want to make sure doesn't blur over time?`;
+      reply = `Memories don't have to be tidy to be worth recording.\n\nIs there one concrete detail from that time you want to make sure stays on the card?`;
     }
   } else if (!memoryState.latestUserAnsweredSubstantively || memoryState.latestTone === 'hesitant') {
     // Respect "I don't remember" without repeating the same question or falsely closing the topic
     if (!answeredTopics.has('present_day') && !hasAskedSimilarQuestion(asked, 'keep me these days')) {
-      reply = `No need to force a memory—some details fade, and that's completely fine.\n\nLet's try something simpler: where do you usually keep me these days?`;
+      reply = `No need to force it—some details fade, and I won't guess at them.\n\nLet's try something simpler: where do you usually keep me these days?`;
     } else if (!answeredTopics.has('meaning') && !hasAskedSimilarQuestion(asked, 'held onto me')) {
-      reply = `Even half-remembered chapters count.\n\nWhat do you think made you keep me around instead of letting me go?`;
+      reply = `Half-remembered is still fine.\n\nWhat made you keep me around instead of donating or tossing me?`;
     } else {
-      reply = `That's completely okay—not everything needs a tidy backstory.\n\nIs there a single word or season of life that comes to mind when you look at me?`;
+      reply = `That's completely fine—not everything has a neat origin.\n\nIs there a rough era or a single place you associate with me?`;
     }
   } else if (
     memoryState.latestMentionedPeople.length > 0 &&
@@ -185,7 +211,7 @@ function buildContextAwareReply(
   ) {
     const personEcho = toSecondPersonReference(memoryState.latestMentionedPeople[0]);
     const capEcho = personEcho.charAt(0).toUpperCase() + personEcho.slice(1);
-    reply = `${capEcho}, huh? I like that already.\n\nWas it a practical gift, or did they have a particular reason for choosing me?`;
+    reply = `${capEcho}—good to know where I started.\n\nWas it a practical gift, or did they have a particular reason for choosing me?`;
   } else if (
     /\b(said i should|told me to|wanted me to|so i could|document|adventures|remember|start my own)\b/.test(
       lower
@@ -193,7 +219,7 @@ function buildContextAwareReply(
     !answeredTopics.has('places') &&
     !hasAskedSimilarQuestion(asked, 'any adventures back then')
   ) {
-    reply = `That sounds like something worth remembering.\n\nDid you actually take me on any adventures back then?`;
+    reply = `That's a clear reason to hand me over.\n\nDid you actually take me on any adventures back then?`;
   } else if (memoryState.latestMentionedPlaces.length > 0 && !hasAskedSimilarQuestion(asked, 'one moment from')) {
     const place = memoryState.latestMentionedPlaces[0];
     const companion =
@@ -203,9 +229,9 @@ function buildContextAwareReply(
     const isTravel =
       /\b(trip|road trip|drove|flew|train|summer|traveled|travelled|visited|across)\b/.test(lower);
     if (isTravel) {
-      reply = `${place}${companion}! Now we're talking.\n\nIs there one moment from that trip that still makes you smile—or still feels vivid?`;
+      reply = `${place}${companion}—that's a real trip.\n\nIs there one stop or moment from that trip that still stands out?`;
     } else {
-      reply = `${place}${companion}—I can picture that setting.\n\nIs there one specific moment there that still stands out when you think back?`;
+      reply = `${place}${companion}—noted.\n\nIs there one specific moment there that still stands out when you think back?`;
     }
   } else if (
     memoryState.latestTone === 'funny_ordinary' &&
@@ -215,26 +241,38 @@ function buildContextAwareReply(
       ? ` in ${memoryState.latestMentionedPlaces[0]}`
       : '';
     if (/\b(garage sale|thrift|flea market|dollars|bucks|cheap|found)\b/.test(lower)) {
-      reply = `A bargain find${placeMention}—not the most aristocratic beginning, though accidental keepsakes tend to last the longest.\n\nDid you think I'd stick around this long when you first brought me home?`;
+      reply = `A secondhand find${placeMention}—those tend to outlast the expensive stuff.\n\nDid you expect me to stick around this long when you brought me home?`;
     } else {
-      reply = `Those unplanned, slightly ridiculous moments are usually the ones worth keeping.\n\nWhere do I live in your home now after all of that?`;
+      reply = `That's a detail worth keeping on the card.\n\nWhere do I live in your home now?`;
     }
   } else if (
     memoryState.latestMentionedPeople.length > 0 &&
     !hasAskedSimilarQuestion(asked, 'scene that comes back clearest')
   ) {
     const personRef = toSecondPersonReference(memoryState.latestMentionedPeople[0]);
-    reply = `It sounds like ${personRef} is woven right into my story.\n\nWhen you picture that time together, what's the scene that comes back clearest?`;
-  } else if (!answeredTopics.has('places') && !hasAskedSimilarQuestion(asked, 'where were you living')) {
-    reply = `I'm starting to see how I fit in.\n\nWhere were you living—or heading—around that point in your life?`;
+    reply = `Got it—${personRef} is part of how I got here.\n\nWhen you think back to that time, what's the scene that comes back clearest?`;
+  } else if (
+    lossContext &&
+    !answeredTopics.has('present_day') &&
+    !hasAskedSimilarQuestion(asked, 'keep me now')
+  ) {
+    reply = `Got it—I'll record that just as you said it.\n\nWhere do you keep me now—somewhere you see me every day, or tucked away?`;
+  } else if (
+    lossContext &&
+    !answeredTopics.has('meaning') &&
+    !hasAskedSimilarQuestion(asked, 'mean to you now')
+  ) {
+    reply = `I've noted that down verbatim.\n\nIs there anything else you want on the card, or are we ready to compile it?`;
+  } else if (!lossContext && !answeredTopics.has('places') && !hasAskedSimilarQuestion(asked, 'where were you living')) {
+    reply = `That gives me some context.\n\nWhere were you living—or heading—around that time?`;
   } else if (!answeredTopics.has('moments') && !hasAskedSimilarQuestion(asked, archetypeSensoryQuestion(object.archetype).slice(0, 22))) {
-    reply = `That puts things into focus.\n\n${archetypeSensoryQuestion(object.archetype)}`;
+    reply = `Noted.\n\n${archetypeSensoryQuestion(object.archetype)}`;
   } else if (!answeredTopics.has('present_day') && !hasAskedSimilarQuestion(asked, 'keep me these days')) {
-    reply = `Funny how fast the years fold up when you talk about them out loud.\n\nWhere do you keep me these days, and what made you hold onto me through everything since?`;
+    reply = `Where do you keep me these days—out on a shelf, or packed away in a drawer?`;
   } else if (turnCount >= 4 && !hasAskedSimilarQuestion(asked, 'one last detail')) {
-    reply = `I'm glad we finally talked about this—it feels like the pieces of our story are really here now.\n\nWhenever you're ready, you can turn this into your story card, or tell me: is there one last detail you don't want to leave out?`;
+    reply = `We have enough solid details for your card whenever you're ready.\n\nIs there one last detail you want included before we compile it?`;
   } else {
-    reply = `I'll hold onto that detail too.\n\nIs there anything else from that chapter you'd like remembered alongside it, or shall we put your story together?`;
+    reply = `I've got that down too.\n\nAnything else you want on the record, or ready to compile your card?`;
   }
 
   return {
@@ -367,20 +405,35 @@ function applyCorrectionsToNarrativeText(
     const escaped = corr.replacedValue.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const regex = new RegExp(`\\b${escaped}\\b`, 'gi');
     if (regex.test(result)) {
-      const replacement = /^my\s+/i.test(corr.correctedValue)
-        ? corr.correctedValue.toLowerCase()
-        : corr.correctedValue;
+      const replacement = corr.correctedValue.replace(/^My\b/, 'my');
       result = result.replace(regex, replacement);
     }
   }
   return result;
 }
 
-function isPureCorrectionMessage(text: string, corrections: UserCorrection[], messageId: string): boolean {
-  const corrForMsg = corrections.filter((c) => c.sourceMessageId === messageId);
-  if (corrForMsg.length === 0) return false;
-  // If the entire message is essentially just the short correction ("Actually it was Seattle, not Portland.")
-  return text.trim().split(/\s+/).length <= 12;
+/**
+ * Removes only the meta-correction sentences ("Actually, Seattle not Portland.")
+ * from a message while keeping any new facts in the same message
+ * ("My roommate Jess gave it to me.").
+ */
+function stripCorrectionSentences(
+  text: string,
+  corrections: UserCorrection[],
+  messageId: string
+): string {
+  const corrForMsg = corrections.filter((c) => c.sourceMessageId === messageId && c.replacedValue);
+  if (corrForMsg.length === 0) return text;
+  const kept = splitSentences(text).filter((sentence) => {
+    const isCorrection = corrForMsg.some(
+      (c) =>
+        /\bnot\b/i.test(sentence) &&
+        (textContainsPhrase(sentence, c.replacedValue as string) ||
+          textContainsPhrase(sentence, (c.replacedValue as string).replace(/^my\s+/i, '')))
+    );
+    return !isCorrection;
+  });
+  return kept.join(' ').trim();
 }
 
 function buildGroundedTitle(
@@ -432,14 +485,14 @@ function buildGroundedIntroduction(
 
   if (record.confirmedPeople.length > 0) {
     const formattedPeople = record.confirmedPeople.map((p) =>
-      /^my\s+/i.test(p.value) ? p.value.toLowerCase() : p.value
+      p.value.replace(/^My\b/, 'my')
     );
     segments.push(`Remembered with ${formattedPeople.slice(0, 2).join(' and ')}.`);
   }
 
   if (record.confirmedLocations.length > 0) {
     const formattedPlaces = record.confirmedLocations.map((pl) =>
-      /^(my|our|a)\s+/i.test(pl.value) ? pl.value.toLowerCase() : pl.value
+      pl.value.replace(/^(My|Our|A)\b/, (w) => w.toLowerCase())
     );
     segments.push(`Tied to ${formattedPlaces.slice(0, 2).join(' and ')}.`);
   } else if (record.confirmedDates.length > 0) {
@@ -460,16 +513,15 @@ export function synthesizeGroundedStoryFromRecord(
   const cleanedTurns: string[] = [];
 
   for (const stmt of record.directStatements) {
-    // Skip short meta-correction statements whose corrections are already applied to prior statements
-    if (
-      isPureCorrectionMessage(stmt.text, record.userCorrections, stmt.messageId) &&
+    // Drop meta-correction sentences (already applied to earlier statements) but keep new facts
+    const factualText =
       record.directStatements.length > 1
-    ) {
-      continue;
-    }
+        ? stripCorrectionSentences(stmt.text, record.userCorrections, stmt.messageId)
+        : stmt.text;
+    if (!factualText) continue;
 
     const withCorrections = applyCorrectionsToNarrativeText(
-      stmt.text,
+      factualText,
       record.userCorrections
     );
     const transformed = transformStatementPreservingMeaning(
@@ -501,13 +553,20 @@ export function synthesizeGroundedStoryFromRecord(
       ? paragraphs.join('\n\n')
       : `No confirmed memories were recorded for ${withIndefiniteArticle(object.name)} yet.`;
 
+  const title = buildGroundedTitle(object, record);
+  const introduction = buildGroundedIntroduction(object, record);
+  const verification = verifyStoryAgainstRecord({ title, introduction, body }, record, object.name, {
+    extraUserText: object.userDescription,
+  });
+
   return {
     objectId: object.id,
     objectName: object.name,
     imageUrl: object.imageUrl,
-    title: buildGroundedTitle(object, record),
-    introduction: buildGroundedIntroduction(object, record),
+    title,
+    introduction,
     body,
+    verification,
     people: record.confirmedPeople.map((f) => f.value),
     places: record.confirmedLocations.map((f) => f.value),
     conversation: messages,

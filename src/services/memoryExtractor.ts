@@ -8,7 +8,7 @@ import type {
   UserCorrection,
 } from '../types/keepsake';
 
-const KNOWN_PLACES = [
+export const KNOWN_PLACES = [
   'California',
   'New York',
   'Brooklyn',

@@ -107,7 +107,7 @@ export function ConversationPage({
           <div className="presence-meta">
             <div className="presence-speaking-tag">
               <span className="speaking-dot" />
-              <span>Speaking with you</span>
+              <span>Interview in progress</span>
             </div>
             <h1 className="presence-object-title">{object.name}</h1>
             <p className="presence-object-sub">{object.subtitle}</p>
@@ -123,17 +123,17 @@ export function ConversationPage({
             onClick={handleRequestGenerateStory}
             title={
               userTurnCount === 0
-                ? 'Share at least one memory before creating a story'
-                : 'Turn your shared memories into a story card'
+                ? 'Share at least one answer before compiling your story card'
+                : 'Compile confirmed details into an archival story card'
             }
           >
             <Feather size={15} />
             <span>
               {isSynthesizing
-                ? 'Shaping your story...'
+                ? 'Compiling card...'
                 : hasExistingDraft
-                  ? 'Rebuild Story Card'
-                  : 'Create Story'}
+                  ? 'Recompile Story Card'
+                  : 'Compile Story Card'}
             </span>
           </button>
 
@@ -145,7 +145,7 @@ export function ConversationPage({
               onClick={onViewExistingDraft}
             >
               <BookOpen size={15} />
-              <span>Return to Story Card</span>
+              <span>Open Story Card</span>
             </button>
           )}
         </div>
@@ -153,7 +153,7 @@ export function ConversationPage({
         {showOverwritePrompt && (
           <div className="overwrite-guard-box" role="alert">
             <p>
-              You have manual edits on this story card. Rebuilding from the conversation will
+              You have manual edits on this story card. Recompiling from the interview will
               replace them.
             </p>
             <div className="overwrite-guard-actions">
@@ -185,6 +185,10 @@ export function ConversationPage({
           </div>
         )}
 
+        <p className="rail-truth-note">
+          Only details you confirm here will be included—nothing is invented.
+        </p>
+
         <div className="mode-indicator-row" aria-label="Story engine status">
           <span
             className={`mode-dot ${activeEngineMode === 'live-llm' ? 'live' : 'sim'}`}
@@ -212,7 +216,7 @@ export function ConversationPage({
 
           {isObjectThinking && (
             <div className="thinking-indicator" aria-live="polite">
-              {object.name} is listening and remembering...
+              {object.name} is replying...
             </div>
           )}
 
@@ -234,32 +238,12 @@ export function ConversationPage({
             </div>
           )}
 
-          {userTurnCount >= 3 && !isSynthesizing && (
-            <div className="composer-ready-banner">
-              <span>
-                Whenever you feel ready, there’s enough here for a story—or keep talking as long
-                as you like.
-              </span>
-              <button
-                id="composer-generate-story-btn"
-                type="button"
-                className="btn-secondary"
-                style={{ padding: '0.45rem 0.85rem', fontSize: '0.82rem' }}
-                onClick={handleRequestGenerateStory}
-                disabled={isObjectThinking}
-              >
-                <Feather size={14} />
-                <span>{hasExistingDraft ? 'Update Story' : 'Create Story'}</span>
-              </button>
-            </div>
-          )}
-
           <div className="composer-row">
             <label
               htmlFor="conversation-reply-input"
               style={{ position: 'absolute', left: '-9999px' }}
             >
-              Share your memory with {object.name}
+              Answer {object.name}
             </label>
             <textarea
               ref={textareaRef}
@@ -268,8 +252,8 @@ export function ConversationPage({
               rows={2}
               placeholder={
                 userTurnCount === 0
-                  ? 'Answer naturally—a single sentence or a small detail is plenty...'
-                  : 'Tell me what comes to mind...'
+                  ? 'Type a sentence or a quick detail—or say "I don\'t remember"...'
+                  : 'Add a detail, or compile your card whenever you\'re ready...'
               }
               value={draftInput}
               onChange={(e) => setDraftInput(e.target.value)}
@@ -283,10 +267,10 @@ export function ConversationPage({
               className="btn-primary"
               style={{ padding: '0.82rem 1.15rem', flexShrink: 0 }}
               disabled={!draftInput.trim() || isObjectThinking || isSynthesizing}
-              aria-label="Send reply"
+              aria-label="Send answer"
             >
               <Send size={16} />
-              <span>Reply</span>
+              <span>Send</span>
             </button>
           </div>
         </form>

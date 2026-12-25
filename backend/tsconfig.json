@@ -17,8 +17,13 @@
   },
   "include": [
     "src/**/*.ts",
+    "scripts/**/*.ts",
     "../src/types/keepsake.ts",
+    "../src/services/evidence.ts",
+    "../src/services/memoryExtractor.ts",
     "../src/services/promptArchitecture.ts",
-    "../src/services/modelValidation.ts"
+    "../src/services/modelValidation.ts",
+    "../src/services/storyVerifier.ts",
+    "../tests/fixtures/conversationScenarios.ts"
   ]
 }

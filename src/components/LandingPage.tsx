@@ -16,12 +16,13 @@ export function LandingPage({ onStartStory, onQuickSelectObject }: LandingPagePr
     <main className="landing-container page-transition">
       <section className="landing-hero" aria-labelledby="landing-main-heading">
         <div className="landing-copy">
-          <p className="eyebrow">Every object has a story. Every story deserves to be remembered.</p>
+          <p className="eyebrow">Keepsake · Object-led memory archive</p>
           <h1 id="landing-main-heading" className="landing-headline">
-            Some things are too meaningful to forget.
+            Let an old object ask the questions.
           </h1>
           <p className="landing-subheadline">
-            Give an everyday object a voice, and discover the memories it holds.
+            Upload a photo of a keepsake or pick a sample. Answer a few grounded questions from its
+            point of view, and save an archival story card—with zero invented details.
           </p>
 
           <div className="landing-cta-group">
@@ -31,11 +32,11 @@ export function LandingPage({ onStartStory, onQuickSelectObject }: LandingPagePr
               className="btn-primary"
               onClick={onStartStory}
             >
-              <span>Start a Story</span>
+              <span>Start Interview</span>
               <ArrowRight size={17} strokeWidth={1.9} />
             </button>
             <p className="landing-reassurance">
-              No perfect words needed. Just bring an object and a memory.
+              No account needed · Confirmed by you, never fabricated.
             </p>
           </div>
         </div>
@@ -61,7 +62,7 @@ export function LandingPage({ onStartStory, onQuickSelectObject }: LandingPagePr
             </div>
             <div className="photo-plate-caption">
               <span>{cameraObj.name}</span>
-              <span>35mm SLR</span>
+              <span>Try sample →</span>
             </div>
           </div>
 
@@ -86,7 +87,7 @@ export function LandingPage({ onStartStory, onQuickSelectObject }: LandingPagePr
               </div>
               <div className="photo-plate-caption">
                 <span>{watchObj.name}</span>
-                <span>Heirloom</span>
+                <span>Try sample →</span>
               </div>
             </div>
 
@@ -110,7 +111,7 @@ export function LandingPage({ onStartStory, onQuickSelectObject }: LandingPagePr
               </div>
               <div className="photo-plate-caption">
                 <span>{postcardObj.name}</span>
-                <span>Postmarked</span>
+                <span>Try sample →</span>
               </div>
             </div>
           </div>
@@ -118,30 +119,30 @@ export function LandingPage({ onStartStory, onQuickSelectObject }: LandingPagePr
       </section>
 
       <section className="landing-journey-strip" aria-label="How Keepsake works">
-        <p className="eyebrow">An object speaks. A person remembers. A story comes to life.</p>
+        <p className="eyebrow">An object asks. You answer. Your words become an archival card.</p>
         <div className="journey-steps-grid">
           <article className="journey-step-item">
             <span className="journey-step-num">01</span>
             <h2 className="journey-step-title">Choose an everyday object</h2>
             <p className="journey-step-desc">
-              Bring a worn leather jacket, a coffee mug, a concert ticket, or an old watch—either
-              from your own shelf or our archival collection.
+              Upload a photo of something on your shelf—a worn jacket, a coffee mug, a concert
+              ticket, or an old watch—or pick one of the samples.
             </p>
           </article>
           <article className="journey-step-item">
             <span className="journey-step-num">02</span>
-            <h2 className="journey-step-title">Have a quiet conversation</h2>
+            <h2 className="journey-step-title">Have a low-pressure interview</h2>
             <p className="journey-step-desc">
-              Your object greets you in the first person, listening and asking one thoughtful
-              question at a time—whether the memory is funny, ordinary, or bittersweet.
+              The object asks one grounded question at a time in the first person—whether the
+              memory is funny, ordinary, or complicated.
             </p>
           </article>
           <article className="journey-step-item">
             <span className="journey-step-num">03</span>
-            <h2 className="journey-step-title">Keep the story in your words</h2>
+            <h2 className="journey-step-title">Keep a verified archival card</h2>
             <p className="journey-step-desc">
-              Your answers are shaped into a clean editorial story card grounded strictly in what
-              you shared—never invented, and always yours to edit and save.
+              Compiled strictly from details you confirm—zero invented names, places, or dates,
+              and ready to edit, copy, or print.
             </p>
           </article>
         </div>
@@ -155,10 +156,10 @@ export function LandingPage({ onStartStory, onQuickSelectObject }: LandingPagePr
         />
         <div>
           <p className="whisper-quote">
-            “I know every crease in my leather, and I’m pretty sure I remember a few nights you
-            don’t talk about anymore. Do you remember the first time you wore me?”
+            “My elbows are creased and the collar’s worn thin. Where did you pick me up—thrift
+            rack, hand-me-down, or bought new?”
           </p>
-          <p className="whisper-attribution">— Leather Jacket, ready to listen</p>
+          <p className="whisper-attribution">— Leather Jacket (sample object)</p>
         </div>
         <button
           id="landing-talk-jacket-btn"
@@ -166,7 +167,7 @@ export function LandingPage({ onStartStory, onQuickSelectObject }: LandingPagePr
           className="btn-secondary"
           onClick={() => onQuickSelectObject(SAMPLE_OBJECTS[1])}
         >
-          <span>Answer It</span>
+          <span>Interview This Jacket</span>
           <ArrowRight size={15} />
         </button>
       </aside>

@@ -69,7 +69,7 @@ export function formatEditorialDate(isoDate: string): string {
   try {
     const date = new Date(isoDate);
     return new Intl.DateTimeFormat('en-US', {
-      month: 'long',
+      month: 'short',
       day: 'numeric',
       year: 'numeric',
     }).format(date);

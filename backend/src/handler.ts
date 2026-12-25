@@ -3,12 +3,17 @@ import {
   createDefaultBedrockClient,
   type BedrockClientLike,
 } from './bedrockAdapter';
+import { createCloudStorageFromEnv, type CloudStorage } from './storage';
 import {
   parseAndCheckBodySize,
   RequestValidationError,
   validateExtractRequest,
   validateOpeningRequest,
+  validatePhotoUploadRequest,
   validateReplyRequest,
+  validateStoryDeleteRequest,
+  validateStoryListRequest,
+  validateStorySaveRequest,
   validateSynthesizeRequest,
 } from './validation';
 
@@ -69,14 +74,16 @@ function jsonResponse(statusCode: number, payload: unknown): HttpApiResult {
 }
 
 /**
- * Factory allowing dependency injection of a BedrockClientLike for automated testing,
- * while defaulting to IAM-authenticated Amazon Bedrock in AWS Lambda.
+ * Factory allowing dependency injection of BedrockClientLike and CloudStorage
+ * for automated testing, while defaulting to IAM-authenticated AWS services in Lambda.
  */
 export function createLambdaHandler(deps?: {
   getClient?: () => Promise<BedrockClientLike>;
+  getStorage?: () => Promise<CloudStorage | null>;
   enableRateLimit?: boolean;
 }) {
   let cachedAdapter: BedrockStoryModelAdapter | null = null;
+  let cachedStorage: CloudStorage | null | undefined;
 
   const getAdapter = async (): Promise<BedrockStoryModelAdapter> => {
     if (cachedAdapter) return cachedAdapter;
@@ -85,6 +92,16 @@ export function createLambdaHandler(deps?: {
       : await createDefaultBedrockClient(process.env.AWS_REGION);
     cachedAdapter = new BedrockStoryModelAdapter({ client });
     return cachedAdapter;
+  };
+
+  const getStorage = async (): Promise<CloudStorage | null> => {
+    if (deps?.getStorage) {
+      return deps.getStorage();
+    }
+    if (cachedStorage === undefined) {
+      cachedStorage = createCloudStorageFromEnv(process.env);
+    }
+    return cachedStorage;
   };
 
   return async function handleEvent(event: HttpApiEvent): Promise<HttpApiResult> {
@@ -144,6 +161,67 @@ export function createLambdaHandler(deps?: {
         return jsonResponse(200, result);
       }
 
+      if (
+        normalizedPath === '/photos/upload-url' ||
+        normalizedPath === '/stories/save' ||
+        normalizedPath === '/stories/list' ||
+        normalizedPath === '/stories/delete'
+      ) {
+        const storage = await getStorage();
+        if (!storage) {
+          return jsonResponse(503, { error: 'Cloud storage is not enabled.' });
+        }
+
+        if (normalizedPath === '/photos/upload-url') {
+          const req = validatePhotoUploadRequest(body);
+          const presigned = await storage.photos.createUploadUrl(
+            req.clientId,
+            req.contentType,
+            req.contentLength
+          );
+          return jsonResponse(200, presigned);
+        }
+
+        if (normalizedPath === '/stories/save') {
+          const req = validateStorySaveRequest(body);
+          const syncedAt = new Date().toISOString();
+          await storage.stories.putStory({
+            clientId: req.clientId,
+            storyId: req.storyId,
+            story: { ...req.story, cloudSyncedAt: syncedAt },
+            updatedAt: syncedAt,
+          });
+          return jsonResponse(200, { storyId: req.storyId, cloudSyncedAt: syncedAt });
+        }
+
+        if (normalizedPath === '/stories/list') {
+          const req = validateStoryListRequest(body);
+          const items = await storage.stories.listStories(req.clientId);
+          const stories = await Promise.all(
+            items.map(async (item) => {
+              const story = { ...item.story };
+              const key = typeof story.cloudImageKey === 'string' ? story.cloudImageKey : '';
+              if (key) {
+                story.imageUrl = await storage.photos.createReadUrl(key);
+              }
+              return story;
+            })
+          );
+          stories.sort((a, b) => {
+            const ta = typeof a.updatedAt === 'string' ? a.updatedAt : '';
+            const tb = typeof b.updatedAt === 'string' ? b.updatedAt : '';
+            return tb.localeCompare(ta);
+          });
+          return jsonResponse(200, { stories });
+        }
+
+        if (normalizedPath === '/stories/delete') {
+          const req = validateStoryDeleteRequest(body);
+          await storage.stories.deleteStory(req.clientId, req.storyId);
+          return jsonResponse(200, { deleted: true, storyId: req.storyId });
+        }
+      }
+
       return jsonResponse(404, { error: 'Endpoint not found.' });
     } catch (err) {
       if (err instanceof RequestValidationError) {
@@ -158,7 +236,7 @@ export function createLambdaHandler(deps?: {
         })
       );
       return jsonResponse(502, {
-        error: 'The storytelling model is temporarily unavailable.',
+        error: 'The storytelling service is temporarily unavailable.',
       });
     }
   };

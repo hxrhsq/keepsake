@@ -4,12 +4,14 @@ import type { KeepsakeStory } from '../types/keepsake';
 
 interface CollectionPageProps {
   stories: KeepsakeStory[];
+  cloudSynced?: boolean;
   onOpenStory: (story: KeepsakeStory) => void;
   onStartNewStory: () => void;
 }
 
 export function CollectionPage({
   stories,
+  cloudSynced = false,
   onOpenStory,
   onStartNewStory,
 }: CollectionPageProps) {
@@ -22,8 +24,13 @@ export function CollectionPage({
             My Keepsakes
           </h1>
           <p className="page-subtitle">
-            Objects and the quiet chapters of life they hold onto.
+            Your saved object records—stored locally in this browser.
           </p>
+          {cloudSynced && (
+            <p className="grounding-note" style={{ marginTop: '0.35rem', textAlign: 'left' }}>
+              Synced to your cloud archive for this browser.
+            </p>
+          )}
         </div>
 
         {stories.length > 0 && (

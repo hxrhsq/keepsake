@@ -5,6 +5,18 @@ import type {
   TraceableFact,
   UserCorrection,
 } from '../types/keepsake';
+import {
+  allContentWordsPresent,
+  contentTokens,
+  hasHedge,
+  normalizeForEvidence,
+  numbersIn,
+  relationshipGroupsIn,
+  splitSentences,
+  stripPossessive,
+  textContainsPhrase,
+} from './evidence';
+import { isNonAnswerOrDecline } from './memoryExtractor';
 
 const VALID_TONES = new Set([
   'warm',
@@ -78,29 +90,62 @@ function sanitizeStringArray(input: unknown, maxItems = 12): string[] {
 }
 
 /**
- * Checks if a model reply violates the object-memory guardrail by claiming
- * "I remember when we went to <Place>" for a proper place never mentioned by the user.
+ * Checks if a model reply violates the object-memory guardrail.
+ *
+ * Any sentence in which the object claims a shared past ("I remember…",
+ * "I recall…", "I'll never forget…", "we went/drove/flew/spent/visited/stayed…")
+ * is treated as fabricated if it introduces a proper noun, a number/year, or a
+ * relationship that the user never mentioned.
  */
 export function containsFabricatedObjectMemoryClaim(
   reply: string,
-  userTranscript: string
+  userTranscript: string,
+  objectName = ''
 ): boolean {
-  const claimRegex =
-    /\bI\s+(?:still\s+)?remember\s+(?:the\s+(?:night|day|summer|winter|time|trip)\s+)?(?:we\s+(?:went|drove|flew|were|spent)\s+(?:to|in)\s+|when\s+we\s+(?:went|visited)\s+)([A-Z][a-z]{2,20}(?:\s+[A-Z][a-z]{2,20})?)/g;
-  const lowerTranscript = userTranscript.toLowerCase();
-  let match: RegExpExecArray | null;
-  while ((match = claimRegex.exec(reply)) !== null) {
-    const claimedPlace = match[1].trim().toLowerCase();
-    if (claimedPlace && !lowerTranscript.includes(claimedPlace)) {
-      return true;
+  const claimCue =
+    /\b(?:I\s+(?:still\s+|really\s+|clearly\s+)?(?:remember|recall)|I(?:'|\u2019)?ll\s+never\s+forget|I\s+will\s+never\s+forget|I\s+can\s+still\s+(?:see|hear|feel)|we\s+(?:went|drove|flew|spent|visited|stayed|traveled|travelled|walked|danced|sat))\b/i;
+  const transcriptNorm = ` ${normalizeForEvidence(userTranscript)} `;
+  const objectNorm = ` ${normalizeForEvidence(objectName)} `;
+  const transcriptGroups = relationshipGroupsIn(userTranscript);
+  const ignoredCaps = new Set(['I', "I'm", "I've", "I'd", "I'll", 'OK', 'Okay']);
+
+  for (const sentence of splitSentences(reply)) {
+    if (!claimCue.test(sentence)) continue;
+    // A question ("Do you remember…?") or wondering is an invitation, not a claim.
+    if (/\b(?:do|did|would|can|could)\s+you\s+(?:still\s+)?(?:remember|recall)\b/i.test(sentence)) continue;
+    if (/\bI\s+wonder\b/i.test(sentence)) continue;
+
+    const words = sentence.replace(/[\u2018\u2019]/g, "'").split(/\s+/);
+    for (let i = 1; i < words.length; i++) {
+      const word = words[i].replace(/^["'(\u201c]+|[^A-Za-z']+$/g, '');
+      if (!/^[A-Z][a-z']+/.test(word) || ignoredCaps.has(word)) continue;
+      const norm = normalizeForEvidence(word);
+      if (!norm) continue;
+      if (!transcriptNorm.includes(` ${norm} `) && !objectNorm.includes(` ${norm} `)) {
+        return true;
+      }
+    }
+
+    for (const num of numbersIn(sentence)) {
+      if (!transcriptNorm.includes(` ${num} `) && !transcriptNorm.includes(` ${num}s `)) return true;
+    }
+
+    for (const group of relationshipGroupsIn(sentence)) {
+      if (!transcriptGroups.has(group)) return true;
     }
   }
   return false;
 }
 
+function filterEntitiesToTranscript(values: string[], userTranscript: string): string[] {
+  if (!userTranscript.trim()) return [];
+  return values.filter((v) => allContentWordsPresent(v, userTranscript));
+}
+
 export function validateConversationModelOutput(
   raw: unknown,
-  userTranscript = ''
+  userTranscript = '',
+  objectName = ''
 ): StructuredConversationResponse | null {
   const obj = extractJsonObject(raw);
   if (!obj) return null;
@@ -110,7 +155,7 @@ export function validateConversationModelOutput(
     return null;
   }
 
-  if (containsFabricatedObjectMemoryClaim(reply, userTranscript)) {
+  if (containsFabricatedObjectMemoryClaim(reply, userTranscript, objectName)) {
     return null;
   }
 
@@ -126,58 +171,149 @@ export function validateConversationModelOutput(
 
   return {
     reply,
+    // Entities are only kept when the user actually said them.
     detected_entities: {
-      people: sanitizeStringArray(rawEntities.people),
-      places: sanitizeStringArray(rawEntities.places),
-      events: sanitizeStringArray(rawEntities.events),
+      people: filterEntitiesToTranscript(sanitizeStringArray(rawEntities.people), userTranscript),
+      places: filterEntitiesToTranscript(sanitizeStringArray(rawEntities.places), userTranscript),
+      events: filterEntitiesToTranscript(sanitizeStringArray(rawEntities.events), userTranscript),
     },
     emotional_tone: emotionalTone,
     suggested_follow_up: suggestedFollowUp,
   };
 }
 
-function sanitizeTraceableFacts(
+/** Accepts either a Map of user messageId → text, or a list of messages. */
+export type UserMessageEvidence = Map<string, string>;
+
+export function buildUserMessageEvidence(
+  messages: Array<{ id: string; sender: string; text: string }>
+): UserMessageEvidence {
+  const map = new Map<string, string>();
+  for (const m of messages) {
+    if (m.sender === 'person') map.set(m.id, m.text);
+  }
+  return map;
+}
+
+interface FactCheckContext {
+  userMessages: UserMessageEvidence;
+  supersededValues: string[];
+  notes: { droppedUnverified: string[]; demotedToUncertain: string[] };
+}
+
+/** Sentences of the source message that mention the value. */
+function sentencesMentioning(source: string, value: string): string[] {
+  const valueTokens = contentTokens(value);
+  return splitSentences(source).filter((s) => {
+    if (textContainsPhrase(s, value)) return true;
+    if (valueTokens.length === 0) return false;
+    return allContentWordsPresent(value, s);
+  });
+}
+
+/**
+ * Keeps only facts that are provably present in the user message they cite.
+ * Returns confirmed facts and any facts demoted to uncertain because the user
+ * hedged ("maybe", "I think", "not sure", "around 2015"…).
+ */
+function verifyTraceableFacts(
   input: unknown,
-  validMessageIds: Set<string>,
+  ctx: FactCheckContext,
   defaultConfidence: 'confirmed' | 'uncertain'
-): TraceableFact[] {
-  if (!Array.isArray(input)) return [];
-  const results: TraceableFact[] = [];
+): { kept: TraceableFact[]; demoted: TraceableFact[] } {
+  const kept: TraceableFact[] = [];
+  const demoted: TraceableFact[] = [];
+  if (!Array.isArray(input)) return { kept, demoted };
   const seen = new Set<string>();
 
   for (const item of input) {
     if (!item || typeof item !== 'object') continue;
     const rec = item as Record<string, unknown>;
     const value = typeof rec.value === 'string' ? rec.value.trim() : '';
+    if (!value || value.length > 160) continue;
     const sourceMessageId =
       typeof rec.sourceMessageId === 'string' ? rec.sourceMessageId.trim() : '';
-    const excerpt = typeof rec.excerpt === 'string' ? rec.excerpt.trim() : value;
-    const confidence =
-      rec.confidence === 'confirmed' || rec.confidence === 'uncertain'
-        ? rec.confidence
-        : defaultConfidence;
+    const source = ctx.userMessages.get(sourceMessageId);
 
-    if (!value) continue;
-    if (validMessageIds.size > 0 && !validMessageIds.has(sourceMessageId)) {
+    // 1. Must cite a real user message.
+    if (source === undefined) {
+      ctx.notes.droppedUnverified.push(value);
       continue;
     }
 
+    // 2. The excerpt (if given) must be the user's actual words.
+    const rawExcerpt = typeof rec.excerpt === 'string' ? rec.excerpt.trim() : '';
+    if (rawExcerpt && !textContainsPhrase(source, rawExcerpt)) {
+      ctx.notes.droppedUnverified.push(value);
+      continue;
+    }
+
+    // 3. The value itself must be supported by the words of that message.
+    if (!allContentWordsPresent(value, source)) {
+      ctx.notes.droppedUnverified.push(value);
+      continue;
+    }
+
+    const evidenceSentences = sentencesMentioning(source, value);
+    const excerpt = rawExcerpt || evidenceSentences[0] || value;
+
+    // 4. Hedged statements are never confirmed facts.
+    let confidence: 'confirmed' | 'uncertain' =
+      rec.confidence === 'confirmed' || rec.confidence === 'uncertain'
+        ? rec.confidence
+        : defaultConfidence;
+    if (defaultConfidence === 'uncertain') confidence = 'uncertain';
+    const hedged =
+      hasHedge(excerpt) || evidenceSentences.some((s) => hasHedge(s));
+    const wasConfirmed = confidence === 'confirmed';
+    if (hedged) confidence = 'uncertain';
+
+    // 5. Values the user explicitly corrected away are never confirmed.
+    if (confidence === 'confirmed') {
+      const norm = stripPossessive(value);
+      if (ctx.supersededValues.includes(norm)) {
+        ctx.notes.droppedUnverified.push(value);
+        continue;
+      }
+    }
+
     const dedupeKey = `${value.toLowerCase()}::${confidence}`;
-    if (!seen.has(dedupeKey)) {
-      seen.add(dedupeKey);
-      results.push({ value, sourceMessageId, excerpt, confidence });
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+
+    const fact: TraceableFact = { value, sourceMessageId, excerpt, confidence };
+    if (confidence === 'uncertain' && wasConfirmed) {
+      ctx.notes.demotedToUncertain.push(value);
+      demoted.push(fact);
+    } else {
+      kept.push(fact);
     }
   }
 
-  return results;
+  return { kept, demoted };
 }
 
+function mergeUniqueFacts(target: TraceableFact[], extra: TraceableFact[]): void {
+  for (const fact of extra) {
+    if (!target.some((f) => f.value.toLowerCase() === fact.value.toLowerCase())) {
+      target.push(fact);
+    }
+  }
+}
+
+/**
+ * Validates a model-produced ConfirmedMemoryRecord against the user's own messages.
+ * Every surviving fact is traceable: it cites a real user message, its excerpt is a
+ * verbatim part of that message, and its value is made of words the user used.
+ */
 export function validateConfirmedMemoryRecord(
   raw: unknown,
-  validMessageIds: Set<string>
+  userMessages: UserMessageEvidence
 ): ConfirmedMemoryRecord | null {
   const obj = extractJsonObject(raw);
   if (!obj) return null;
+
+  const notes = { droppedUnverified: [] as string[], demotedToUncertain: [] as string[] };
 
   const directStatements: Array<{ messageId: string; text: string }> = [];
   if (Array.isArray(obj.directStatements)) {
@@ -186,8 +322,20 @@ export function validateConfirmedMemoryRecord(
       const rec = item as Record<string, unknown>;
       const messageId = typeof rec.messageId === 'string' ? rec.messageId.trim() : '';
       const text = typeof rec.text === 'string' ? rec.text.trim() : '';
-      if (text && (validMessageIds.size === 0 || validMessageIds.has(messageId))) {
+      const source = userMessages.get(messageId);
+      if (text && source !== undefined && textContainsPhrase(source, text)) {
         directStatements.push({ messageId, text });
+      } else if (text) {
+        notes.droppedUnverified.push(text.slice(0, 60));
+      }
+    }
+  }
+  if (directStatements.length === 0) {
+    // Model paraphrased or invented statements: fall back to the user's verbatim words.
+    for (const [messageId, text] of userMessages) {
+      const trimmed = text.trim();
+      if (trimmed && !isNonAnswerOrDecline(trimmed)) {
+        directStatements.push({ messageId, text: trimmed });
       }
     }
   }
@@ -201,9 +349,8 @@ export function validateConfirmedMemoryRecord(
         typeof rec.sourceMessageId === 'string' ? rec.sourceMessageId.trim() : '';
       const correctedValue =
         typeof rec.correctedValue === 'string' ? rec.correctedValue.trim() : '';
-      const replacedValue =
+      const rawReplaced =
         typeof rec.replacedValue === 'string' ? rec.replacedValue.trim() : undefined;
-      const rawText = typeof rec.rawText === 'string' ? rec.rawText.trim() : correctedValue;
       const category =
         rec.category === 'person' ||
         rec.category === 'place' ||
@@ -211,36 +358,58 @@ export function validateConfirmedMemoryRecord(
         rec.category === 'detail'
           ? rec.category
           : 'detail';
-
-      if (correctedValue && (validMessageIds.size === 0 || validMessageIds.has(sourceMessageId))) {
-        userCorrections.push({
-          sourceMessageId,
-          replacedValue,
-          correctedValue,
-          category,
-          rawText,
-        });
+      const source = userMessages.get(sourceMessageId);
+      if (!correctedValue || source === undefined) continue;
+      if (!allContentWordsPresent(correctedValue, source)) {
+        notes.droppedUnverified.push(correctedValue);
+        continue;
       }
+      // The replaced value must have been said by the user somewhere, otherwise ignore it.
+      const allUserText = Array.from(userMessages.values()).join(' ');
+      const replacedValue =
+        rawReplaced && allContentWordsPresent(rawReplaced, allUserText) ? rawReplaced : undefined;
+      userCorrections.push({
+        sourceMessageId,
+        replacedValue,
+        correctedValue,
+        category,
+        rawText: source.trim(),
+      });
     }
   }
 
+  const correctedNorms = new Set(userCorrections.map((c) => stripPossessive(c.correctedValue)));
+  const supersededValues = userCorrections
+    .map((c) => (c.replacedValue ? stripPossessive(c.replacedValue) : ''))
+    .filter((v) => v && !correctedNorms.has(v));
+
+  const ctx: FactCheckContext = { userMessages, supersededValues, notes };
+
+  const people = verifyTraceableFacts(obj.confirmedPeople, ctx, 'confirmed');
+  const relationships = verifyTraceableFacts(obj.confirmedRelationships, ctx, 'confirmed');
+  const locations = verifyTraceableFacts(obj.confirmedLocations, ctx, 'confirmed');
+  const events = verifyTraceableFacts(obj.confirmedEvents, ctx, 'confirmed');
+  const dates = verifyTraceableFacts(obj.confirmedDates, ctx, 'confirmed');
+  const uncertain = verifyTraceableFacts(obj.uncertainDetails, ctx, 'uncertain');
+
+  const uncertainDetails = [...uncertain.kept];
+  for (const group of [people, relationships, locations, events, dates]) {
+    mergeUniqueFacts(uncertainDetails, group.demoted);
+  }
+
   return {
-    confirmedPeople: sanitizeTraceableFacts(obj.confirmedPeople, validMessageIds, 'confirmed'),
-    confirmedRelationships: sanitizeTraceableFacts(
-      obj.confirmedRelationships,
-      validMessageIds,
-      'confirmed'
-    ),
-    confirmedLocations: sanitizeTraceableFacts(
-      obj.confirmedLocations,
-      validMessageIds,
-      'confirmed'
-    ),
-    confirmedEvents: sanitizeTraceableFacts(obj.confirmedEvents, validMessageIds, 'confirmed'),
-    confirmedDates: sanitizeTraceableFacts(obj.confirmedDates, validMessageIds, 'confirmed'),
+    confirmedPeople: people.kept,
+    confirmedRelationships: relationships.kept,
+    confirmedLocations: locations.kept,
+    confirmedEvents: events.kept,
+    confirmedDates: dates.kept,
     directStatements,
-    uncertainDetails: sanitizeTraceableFacts(obj.uncertainDetails, validMessageIds, 'uncertain'),
+    uncertainDetails,
     userCorrections,
+    verificationNotes: {
+      droppedUnverified: Array.from(new Set(notes.droppedUnverified)),
+      demotedToUncertain: Array.from(new Set(notes.demotedToUncertain)),
+    },
   };
 }
 

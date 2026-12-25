@@ -641,16 +641,26 @@ textarea {
   position: absolute;
   top: 0.5rem;
   right: 0.5rem;
-  background: rgba(29, 24, 21, 0.78);
+  background: rgba(29, 24, 21, 0.82);
   color: #fff;
   border: none;
   border-radius: 999px;
-  width: 1.85rem;
-  height: 1.85rem;
+  padding: 0.3rem 0.6rem;
+  font-size: 0.72rem;
+  font-weight: 500;
+  gap: 0.25rem;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
+}
+
+.upload-privacy-note {
+  margin: 0.5rem 0 0;
+  font-size: 0.74rem;
+  color: var(--ink-muted);
+  line-height: 1.45;
+  text-align: center;
 }
 
 .upload-label-title {
@@ -1538,5 +1548,54 @@ textarea {
   display: flex;
   flex-wrap: wrap;
   gap: 0.45rem;
+}
+
+.rail-truth-note {
+  margin: 0.85rem 0 0;
+  font-size: 0.75rem;
+  line-height: 1.45;
+  color: var(--ink-muted);
+}
+
+.archival-verify-stamp {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.22rem 0.55rem;
+  border-radius: 999px;
+  border: 1px solid rgba(93, 108, 86, 0.32);
+  background-color: rgba(93, 108, 86, 0.08);
+  color: var(--accent-olive);
+  font-family: var(--font-sans);
+  font-size: 0.7rem;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  text-transform: none;
+}
+
+@media print {
+  body {
+    background: #fff !important;
+  }
+
+  .site-header,
+  .site-footer,
+  .story-top-bar,
+  .story-action-bar,
+  .error-banner {
+    display: none !important;
+  }
+
+  .story-page-container {
+    padding: 0 !important;
+    max-width: 100% !important;
+  }
+
+  .story-archival-card {
+    box-shadow: none !important;
+    border: 1px solid #d8d0c4 !important;
+    break-inside: avoid;
+  }
 }
 

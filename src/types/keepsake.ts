@@ -106,6 +106,35 @@ export interface ConfirmedMemoryRecord {
   }>;
   uncertainDetails: TraceableFact[];
   userCorrections: UserCorrection[];
+  /** Populated when a model-produced record was checked against the user's own words. */
+  verificationNotes?: {
+    droppedUnverified: string[];
+    demotedToUncertain: string[];
+  };
+}
+
+export type StoryVerificationIssueKind =
+  | 'unsupported_number'
+  | 'unsupported_place'
+  | 'unsupported_proper_noun'
+  | 'unsupported_relationship'
+  | 'unsupported_emotion'
+  | 'uncertain_presented_as_fact'
+  | 'superseded_detail'
+  | 'low_evidence_sentence';
+
+export interface StoryVerificationIssue {
+  kind: StoryVerificationIssueKind;
+  value: string;
+  field: 'title' | 'introduction' | 'body';
+  sentence: string;
+}
+
+export interface StoryVerificationResult {
+  passed: boolean;
+  issues: StoryVerificationIssue[];
+  sentencesChecked: number;
+  verifiedAt: string;
 }
 
 export interface StructuredConversationResponse {
@@ -154,6 +183,9 @@ export interface KeepsakeStory {
   engineMode: EngineExecutionMode;
   hasManualEdits?: boolean;
   memoryRecord?: ConfirmedMemoryRecord;
+  verification?: StoryVerificationResult;
+  cloudImageKey?: string;
+  cloudSyncedAt?: string;
 }
 
 export interface StoryEngineProvider {

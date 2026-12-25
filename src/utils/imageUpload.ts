@@ -6,21 +6,27 @@
 export function processUploadedObjectImage(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     if (!file.type.startsWith('image/')) {
-      reject(new Error('Please choose a valid image file (JPEG, PNG, or WebP).'));
+      reject(new Error('Unsupported file type. Choose a JPG, PNG, or WebP image and try again.'));
       return;
     }
 
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Could not read the selected photograph.'));
+    reader.onerror = () =>
+      reject(new Error('Could not read that file. Check file permissions or pick another image.'));
     reader.onload = () => {
       const result = reader.result;
       if (typeof result !== 'string') {
-        reject(new Error('Unexpected image format.'));
+        reject(new Error('Image data could not be read. Export as JPG, PNG, or WebP and retry.'));
         return;
       }
 
       const img = new Image();
-      img.onerror = () => reject(new Error('Could not decode the selected photograph.'));
+      img.onerror = () =>
+        reject(
+          new Error(
+            'This image could not be opened. Export it as JPG, PNG, or WebP (HEIC is not supported in all browsers) and try again.'
+          )
+        );
       img.onload = () => {
         const maxDim = 1100;
         let { width, height } = img;

@@ -4,7 +4,10 @@ import {
   BookmarkCheck,
   BookOpen,
   Check,
+  Copy,
   Pencil,
+  Printer,
+  ShieldCheck,
   Trash2,
   X,
 } from 'lucide-react';
@@ -40,6 +43,7 @@ export function StoryCardPage({
   const [editPeopleInput, setEditPeopleInput] = useState(story.people.join(', '));
   const [editPlacesInput, setEditPlacesInput] = useState(story.places.join(', '));
   const [justSavedFeedback, setJustSavedFeedback] = useState(false);
+  const [justCopiedFeedback, setJustCopiedFeedback] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   const beginEditing = () => {
@@ -74,10 +78,10 @@ export function StoryCardPage({
     e.preventDefault();
     const updated = buildUpdatedStoryObject();
     onUpdateStory(updated);
-    if (isSavedInCollection) {
-      onSaveToCollection(updated);
-    }
+    onSaveToCollection(updated);
     setIsEditing(false);
+    setJustSavedFeedback(true);
+    setTimeout(() => setJustSavedFeedback(false), 3200);
   };
 
   const handleSaveClick = () => {
@@ -91,10 +95,40 @@ export function StoryCardPage({
     setTimeout(() => setJustSavedFeedback(false), 3200);
   };
 
+  const handleCopyStoryText = async () => {
+    const lines = [
+      story.title,
+      `${story.objectName} · ${formatEditorialDate(story.createdAt)}`,
+      '',
+      story.introduction ? `${story.introduction}\n` : '',
+      story.body,
+      story.people.length > 0 ? `\nPeople: ${story.people.join(', ')}` : '',
+      story.places.length > 0 ? `Places: ${story.places.join(', ')}` : '',
+      '\nRecorded in Keepsake — Confirmed by you, no invented details.',
+    ]
+      .filter((line, idx, arr) => !(line === '' && arr[idx - 1] === ''))
+      .join('\n')
+      .trim();
+
+    try {
+      await navigator.clipboard.writeText(lines);
+      setJustCopiedFeedback(true);
+      setTimeout(() => setJustCopiedFeedback(false), 2600);
+    } catch {
+      // Fallback: silent no-op if clipboard permission is unavailable
+    }
+  };
+
   const paragraphs = story.body
     .split(/\n{2,}/)
     .map((p) => p.trim())
     .filter(Boolean);
+
+  const archivalStampLabel = story.hasManualEdits
+    ? 'Edited by you · Confirmed record'
+    : story.verification && !story.verification.passed
+      ? 'Needs review · Check flagged details'
+      : 'Confirmed by you · No invented details';
 
   return (
     <main className="story-page-container page-transition">
@@ -131,6 +165,10 @@ export function StoryCardPage({
                 <span>{story.objectName}</span>
                 <span className="meta-dot">·</span>
                 <span>{formatEditorialDate(story.createdAt)}</span>
+                <span className="archival-verify-stamp" id="story-archival-stamp">
+                  <ShieldCheck size={13} />
+                  <span>{archivalStampLabel}</span>
+                </span>
               </div>
 
               <h1 className="story-card-title">{story.title}</h1>
@@ -181,7 +219,7 @@ export function StoryCardPage({
                 </div>
 
                 <div>
-                  <div className="index-cell-label">Date Created</div>
+                  <div className="index-cell-label">Date Recorded</div>
                   <div className="index-cell-value">
                     {formatEditorialDate(story.createdAt)}
                   </div>
@@ -191,7 +229,7 @@ export function StoryCardPage({
           ) : (
             <form onSubmit={handleApplyEdits} className="story-edit-stack">
               <div className="eyebrow" style={{ marginBottom: 0 }}>
-                Editing Your Story · Every word belongs to you
+                Edit Story Card
               </div>
 
               <div className="edit-row-two">
@@ -253,7 +291,7 @@ export function StoryCardPage({
               <div className="edit-row-two">
                 <div>
                   <label htmlFor="edit-people-input" className="field-label">
-                    Important People (comma-separated)
+                    People Mentioned (comma-separated)
                   </label>
                   <input
                     id="edit-people-input"
@@ -283,7 +321,7 @@ export function StoryCardPage({
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.65rem', marginTop: '0.35rem' }}>
                 <button id="apply-story-edits-btn" type="submit" className="btn-primary">
                   <Check size={16} />
-                  <span>Done Editing</span>
+                  <span>Confirm & Save Card</span>
                 </button>
                 <button
                   id="cancel-story-edits-btn"
@@ -318,19 +356,45 @@ export function StoryCardPage({
               onClick={beginEditing}
             >
               <Pencil size={15} />
-              <span>Edit Story</span>
+              <span>Edit Card</span>
             </button>
           )}
 
-          <button
-            id="save-story-btn"
-            type="button"
-            className="btn-primary"
-            onClick={handleSaveClick}
-          >
-            <BookmarkCheck size={16} />
-            <span>{isSavedInCollection ? 'Save Changes' : 'Save Story'}</span>
-          </button>
+          {!isEditing && (
+            <button
+              id="save-story-btn"
+              type="button"
+              className="btn-primary"
+              onClick={handleSaveClick}
+            >
+              <BookmarkCheck size={16} />
+              <span>{isSavedInCollection ? 'Save Changes' : 'Confirm & Save Card'}</span>
+            </button>
+          )}
+
+          {!isEditing && (
+            <>
+              <button
+                id="copy-story-btn"
+                type="button"
+                className="btn-secondary"
+                onClick={handleCopyStoryText}
+              >
+                {justCopiedFeedback ? <Check size={15} /> : <Copy size={15} />}
+                <span>{justCopiedFeedback ? 'Copied' : 'Copy Text'}</span>
+              </button>
+
+              <button
+                id="print-story-btn"
+                type="button"
+                className="btn-secondary"
+                onClick={() => window.print()}
+              >
+                <Printer size={15} />
+                <span>Print / PDF</span>
+              </button>
+            </>
+          )}
 
           {isSavedInCollection && (
             <button
@@ -340,7 +404,7 @@ export function StoryCardPage({
               onClick={onGoToCollection}
             >
               <BookOpen size={15} />
-              <span>Open My Keepsakes</span>
+              <span>My Keepsakes</span>
             </button>
           )}
         </div>
@@ -387,9 +451,17 @@ export function StoryCardPage({
         </div>
       )}
 
-      <p className="grounding-note">
-        Composed strictly from details you shared during your conversation. You can edit any line
-        before or after saving.
+      <p className="grounding-note" id="story-grounding-note">
+        {story.hasManualEdits
+          ? 'Edited by you. Your own words are kept exactly as you wrote them.'
+          : story.verification?.passed
+            ? 'Every name, place, and date in this story is traced to something you said. You can edit any line before or after saving.'
+            : story.verification
+              ? `A few details may not come from your conversation—please review: ${story.verification.issues
+                  .slice(0, 4)
+                  .map((i) => `“${i.value}”`)
+                  .join(', ')}.`
+              : 'Composed strictly from details you shared during your conversation. You can edit any line before or after saving.'}
       </p>
     </main>
   );

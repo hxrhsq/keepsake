@@ -12,10 +12,15 @@ import {
   buildStorySynthesisSystemPrompt,
 } from '../../src/services/promptArchitecture';
 import {
+  buildUserMessageEvidence,
   validateConfirmedMemoryRecord,
   validateConversationModelOutput,
   validateStorySynthesisOutput,
 } from '../../src/services/modelValidation';
+import {
+  describeVerificationIssues,
+  verifyStoryAgainstRecord,
+} from '../../src/services/storyVerifier';
 
 export interface BedrockConverseInput {
   modelId: string;
@@ -96,7 +101,7 @@ export class BedrockStoryModelAdapter {
       inferenceConfig: { maxTokens: 450, temperature: 0.7 },
     });
 
-    const validated = validateConversationModelOutput(raw);
+    const validated = validateConversationModelOutput(raw, '', object.name);
     if (!validated) {
       throw new Error('Model returned malformed opening JSON.');
     }
@@ -147,7 +152,7 @@ export class BedrockStoryModelAdapter {
       .map((m) => m.text)
       .join(' ');
 
-    const validated = validateConversationModelOutput(raw, userTranscript);
+    const validated = validateConversationModelOutput(raw, userTranscript, params.object.name);
     if (!validated) {
       throw new Error('Model returned malformed or ungrounded reply JSON.');
     }
@@ -159,9 +164,7 @@ export class BedrockStoryModelAdapter {
     messages: ConversationMessage[];
   }): Promise<ConfirmedMemoryRecord> {
     const systemPrompt = buildFactExtractionSystemPrompt(params.object);
-    const validUserIds = new Set(
-      params.messages.filter((m) => m.sender === 'person').map((m) => m.id)
-    );
+    const userMessageEvidence = buildUserMessageEvidence(params.messages);
 
     const transcriptPayload = params.messages.map((m) => ({
       messageId: m.id,
@@ -187,7 +190,7 @@ export class BedrockStoryModelAdapter {
       inferenceConfig: { maxTokens: 900, temperature: 0.1 },
     });
 
-    const validated = validateConfirmedMemoryRecord(raw, validUserIds);
+    const validated = validateConfirmedMemoryRecord(raw, userMessageEvidence);
     if (!validated) {
       throw new Error('Model returned invalid Stage A memory extraction JSON.');
     }
@@ -203,26 +206,47 @@ export class BedrockStoryModelAdapter {
       memoryRecord: params.memoryRecord,
     });
 
-    const raw = await this.client.converse({
-      modelId: this.modelId,
-      system: [{ text: systemPrompt }],
-      messages: [
-        {
-          role: 'user',
-          content: [
-            {
-              text: 'Compose the Stage B truthful story card strictly from the Stage A ConfirmedMemoryRecord. Return ONLY valid JSON.',
-            },
-          ],
-        },
-      ],
-      inferenceConfig: { maxTokens: 900, temperature: 0.3 },
-    });
+    const baseInstruction =
+      'Compose the Stage B truthful story card strictly from the Stage A ConfirmedMemoryRecord. Return ONLY valid JSON.';
+    let feedback = '';
 
-    const validated = validateStorySynthesisOutput(raw, params.memoryRecord);
-    if (!validated) {
-      throw new Error('Model returned invalid Stage B story synthesis JSON.');
+    // One generation plus at most one corrective retry; never return an unverified story.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const raw = await this.client.converse({
+        modelId: this.modelId,
+        system: [{ text: systemPrompt }],
+        messages: [
+          {
+            role: 'user',
+            content: [{ text: feedback ? `${baseInstruction}\n\n${feedback}` : baseInstruction }],
+          },
+        ],
+        inferenceConfig: { maxTokens: 900, temperature: attempt === 0 ? 0.3 : 0.1 },
+      });
+
+      const validated = validateStorySynthesisOutput(raw, params.memoryRecord);
+      if (!validated) {
+        feedback = 'Your previous answer was not valid JSON in the required schema.';
+        continue;
+      }
+
+      const verification = verifyStoryAgainstRecord(
+        validated,
+        params.memoryRecord,
+        params.object.name,
+        { extraUserText: params.object.userDescription }
+      );
+      if (verification.passed) {
+        return validated;
+      }
+
+      feedback = [
+        'Your previous draft included details that are not in the owner\'s words. Rewrite it and remove or hedge every one of these:',
+        ...describeVerificationIssues(verification).map((line) => `- ${line}`),
+        'Use only names, places, dates, relationships and feelings that appear in directStatements or confirmed facts. Mention uncertain details only with a hedge such as "maybe" or "I think".',
+      ].join('\n');
     }
-    return validated;
+
+    throw new Error('Model story did not pass evidence verification.');
   }
 }

@@ -7,10 +7,12 @@ import { SiteHeader } from './components/SiteHeader';
 import { StoryCardPage } from './components/StoryCardPage';
 import { inferArchetypeFromName, SAMPLE_OBJECTS } from './data/sampleObjects';
 import { CALM_FALLBACK_NOTICE, storyEngine } from './services/aiEngine';
+import { cloudStorySync } from './services/cloudSync';
 import { buildConversationMemoryState } from './services/memoryExtractor';
 import {
   deleteStoryFromCollection,
   loadSavedStories,
+  persistSavedStories,
   upsertStoryInCollection,
 } from './services/storage';
 import type {
@@ -41,9 +43,46 @@ export function App() {
   );
   const [calmNotice, setCalmNotice] = useState<string | null>(null);
   const [storageError, setStorageError] = useState<string | null>(null);
+  const [cloudSyncActive, setCloudSyncActive] = useState(false);
 
   // Prevents accidental duplicate message submissions or overlapping async requests
   const requestInFlightRef = useRef(false);
+
+  useEffect(() => {
+    if (!cloudStorySync.isEnabled) return;
+    let cancelled = false;
+
+    cloudStorySync.listStories().then((remoteStories) => {
+      if (cancelled || !remoteStories) return;
+      setCloudSyncActive(true);
+      if (remoteStories.length === 0) return;
+
+      setSavedStories((local) => {
+        const byId = new Map<string, KeepsakeStory>(local.map((s) => [s.id, s]));
+        let changed = false;
+        for (const remote of remoteStories) {
+          const existing = byId.get(remote.id);
+          if (!existing) {
+            byId.set(remote.id, remote);
+            changed = true;
+          } else if (remote.cloudImageKey && remote.imageUrl && existing.imageUrl !== remote.imageUrl && !/^data:/.test(existing.imageUrl)) {
+            byId.set(remote.id, { ...existing, imageUrl: remote.imageUrl, cloudImageKey: remote.cloudImageKey });
+            changed = true;
+          }
+        }
+        if (!changed) return local;
+        const merged = Array.from(byId.values()).sort((a, b) =>
+          b.updatedAt.localeCompare(a.updatedAt)
+        );
+        persistSavedStories(merged);
+        return merged;
+      });
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -208,6 +247,21 @@ export function App() {
     setSavedStories(mutation.stories);
     setActiveStory(storyToSave);
     setStorageError(mutation.persisted ? null : mutation.error ?? null);
+
+    if (cloudStorySync.isEnabled) {
+      void cloudStorySync.saveStory(storyToSave).then((res) => {
+        if (!res.synced) return;
+        setCloudSyncActive(true);
+        const syncedStory: KeepsakeStory = {
+          ...storyToSave,
+          cloudImageKey: res.cloudImageKey ?? storyToSave.cloudImageKey,
+          cloudSyncedAt: res.cloudSyncedAt,
+        };
+        const updated = upsertStoryInCollection(syncedStory);
+        setSavedStories(updated.stories);
+        setActiveStory((curr) => (curr && curr.id === syncedStory.id ? syncedStory : curr));
+      });
+    }
   };
 
   const handleDeleteStoryFromCollection = (storyId: string) => {
@@ -216,6 +270,10 @@ export function App() {
     setStorageError(mutation.persisted ? null : mutation.error ?? null);
     setActiveStory(null);
     setView('collection');
+
+    if (cloudStorySync.isEnabled) {
+      void cloudStorySync.deleteStory(storyId);
+    }
   };
 
   const handleOpenSavedStory = (story: KeepsakeStory) => {
@@ -327,6 +385,7 @@ export function App() {
         {view === 'collection' && (
           <CollectionPage
             stories={savedStories}
+            cloudSynced={cloudSyncActive}
             onOpenStory={handleOpenSavedStory}
             onStartNewStory={() => setView('choose-object')}
           />
