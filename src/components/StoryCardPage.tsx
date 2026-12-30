@@ -1,17 +1,36 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   BookmarkCheck,
   BookOpen,
   Check,
   Copy,
+  Download,
+  FileText,
   Pencil,
   Printer,
   ShieldCheck,
   Trash2,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
+import {
+  buildStoryMarkdown,
+  buildStoryZipBlob,
+  downloadBlob,
+  downloadTextFile,
+  storySlug,
+} from '../services/archiveExport';
+import { collectStoryProvenanceFacts } from '../services/provenance';
+import {
+  buildCardNarration,
+  isSpeechSynthesisSupported,
+  speakText,
+  stopSpeaking,
+} from '../services/speech';
 import { formatEditorialDate } from '../services/storage';
+import { ProvenanceText } from './ProvenanceText';
 import type { KeepsakeStory } from '../types/keepsake';
 
 interface StoryCardPageProps {
@@ -23,6 +42,7 @@ interface StoryCardPageProps {
   onDeleteFromCollection: (storyId: string) => void;
   onReturnToConversation: () => void;
   onGoToCollection: () => void;
+  onUpgradeFact?: (value: string) => void;
 }
 
 export function StoryCardPage({
@@ -34,6 +54,7 @@ export function StoryCardPage({
   onDeleteFromCollection,
   onReturnToConversation,
   onGoToCollection,
+  onUpgradeFact,
 }: StoryCardPageProps) {
   const [isEditing, setIsEditing] = useState(false);
   const [editTitle, setEditTitle] = useState(story.title);
@@ -45,8 +66,84 @@ export function StoryCardPage({
   const [justSavedFeedback, setJustSavedFeedback] = useState(false);
   const [justCopiedFeedback, setJustCopiedFeedback] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [exportFeedback, setExportFeedback] = useState<string | null>(null);
+  const [upgradeFeedback, setUpgradeFeedback] = useState<string | null>(null);
+  const [readingStoryId, setReadingStoryId] = useState<string | null>(null);
+  const [canReadAloud] = useState(() => isSpeechSynthesisSupported());
+  const readTokenRef = useRef(0);
+  const isReadingAloud = readingStoryId === story.id;
+
+  const provenanceFacts = useMemo(() => collectStoryProvenanceFacts(story), [story]);
+  const uncertainFacts = provenanceFacts.filter((fact) => fact.confidence === 'uncertain');
+  const droppedUnverified = story.memoryRecord?.verificationNotes?.droppedUnverified ?? [];
+  const userExcluded = story.memoryRecord?.verificationNotes?.userExcluded ?? [];
+
+  // Never leave speech playing after the page is closed or another card is opened.
+  useEffect(() => {
+    return () => {
+      readTokenRef.current += 1;
+      stopSpeaking();
+    };
+  }, []);
+
+  useEffect(() => {
+    readTokenRef.current += 1;
+    stopSpeaking();
+  }, [story.id]);
+
+  const handleToggleReadAloud = () => {
+    readTokenRef.current += 1;
+    const token = readTokenRef.current;
+
+    if (isReadingAloud) {
+      stopSpeaking();
+      setReadingStoryId(null);
+      return;
+    }
+
+    const started = speakText(buildCardNarration(story), {
+      onEnd: () => {
+        if (readTokenRef.current === token) setReadingStoryId(null);
+      },
+      onError: () => {
+        if (readTokenRef.current === token) setReadingStoryId(null);
+      },
+    });
+    setReadingStoryId(started ? story.id : null);
+  };
+
+  const handleExportZip = async () => {
+    try {
+      const blob = await buildStoryZipBlob(story);
+      downloadBlob(blob, `${storySlug(story)}.zip`);
+      setExportFeedback(
+        'Archive downloaded: story.json (full record), story.md (readable text) and your photo when it is stored in this browser.'
+      );
+    } catch {
+      setExportFeedback('This browser could not build the archive file.');
+    }
+  };
+
+  const handleExportMarkdown = () => {
+    try {
+      downloadTextFile(buildStoryMarkdown(story), `${storySlug(story)}.md`);
+      setExportFeedback('Markdown downloaded.');
+    } catch {
+      setExportFeedback('This browser could not create the Markdown file.');
+    }
+  };
+
+  const handleUpgradeFact = (value: string) => {
+    onUpgradeFact?.(value);
+    setUpgradeFeedback(
+      `“${value}” is now marked as certain. Recompile the card to weave it into the story text.`
+    );
+  };
 
   const beginEditing = () => {
+    readTokenRef.current += 1;
+    stopSpeaking();
+    setReadingStoryId(null);
     setEditTitle(story.title);
     setEditObjectName(story.objectName);
     setEditIntro(story.introduction);
@@ -104,7 +201,9 @@ export function StoryCardPage({
       story.body,
       story.people.length > 0 ? `\nPeople: ${story.people.join(', ')}` : '',
       story.places.length > 0 ? `Places: ${story.places.join(', ')}` : '',
-      '\nRecorded in Keepsake — Confirmed by you, no invented details.',
+      story.verification?.passed && !story.hasManualEdits
+        ? '\nDrafted in Keepsake from your conversation — please review personal details before sharing.'
+        : '\nDraft recorded in Keepsake — please review personal details before sharing.',
     ]
       .filter((line, idx, arr) => !(line === '' && arr[idx - 1] === ''))
       .join('\n')
@@ -125,10 +224,29 @@ export function StoryCardPage({
     .filter(Boolean);
 
   const archivalStampLabel = story.hasManualEdits
-    ? 'Edited by you · Confirmed record'
+    ? 'Edited by you · Personal draft'
     : story.verification && !story.verification.passed
       ? 'Needs review · Check flagged details'
-      : 'Confirmed by you · No invented details';
+      : story.factConfirmedAt
+        ? 'Facts confirmed by you · Review the wording'
+        : story.verification?.passed
+          ? 'Traced to your words · Please review'
+          : 'Draft · Review before saving';
+
+  const factConfirmationNote = story.factConfirmedAt
+    ? `You confirmed the fact list on ${formatEditorialDate(story.factConfirmedAt)}. `
+    : '';
+
+  const groundingNote = story.hasManualEdits
+    ? 'Edited by you. Your own words are kept exactly as you wrote them.'
+    : story.verification?.passed
+      ? `${factConfirmationNote}Names, places, and dates passed automated checks against your messages. Please review the wording yourself—automated checks are not infallible.`
+      : story.verification
+        ? `${factConfirmationNote}A few details may not come from your conversation—please review: ${story.verification.issues
+            .slice(0, 4)
+            .map((i) => `“${i.value}”`)
+            .join(', ')}.`
+        : 'Composed strictly from details you shared during your conversation. You can edit any line before or after saving.';
 
   return (
     <main className="story-page-container page-transition">
@@ -171,15 +289,33 @@ export function StoryCardPage({
                 </span>
               </div>
 
-              <h1 className="story-card-title">{story.title}</h1>
+              <h1 className="story-card-title">
+                {provenanceFacts.length > 0 ? (
+                  <ProvenanceText text={story.title} facts={provenanceFacts} />
+                ) : (
+                  story.title
+                )}
+              </h1>
 
               {story.introduction && (
-                <p className="story-card-intro">{story.introduction}</p>
+                <p className="story-card-intro">
+                  {provenanceFacts.length > 0 ? (
+                    <ProvenanceText text={story.introduction} facts={provenanceFacts} />
+                  ) : (
+                    story.introduction
+                  )}
+                </p>
               )}
 
               <div className="story-prose">
                 {paragraphs.map((para, idx) => (
-                  <p key={idx}>{para}</p>
+                  <p key={idx}>
+                    {provenanceFacts.length > 0 ? (
+                      <ProvenanceText text={para} facts={provenanceFacts} />
+                    ) : (
+                      para
+                    )}
+                  </p>
                 ))}
               </div>
 
@@ -225,6 +361,87 @@ export function StoryCardPage({
                   </div>
                 </div>
               </footer>
+
+              <details className="provenance-panel">
+                <summary>Where this card came from</summary>
+
+                {provenanceFacts.length > 0 ? (
+                  <div className="provenance-panel-section">
+                    <h2 className="provenance-panel-heading">Details used in this card</h2>
+                    <ul className="provenance-list">
+                      {provenanceFacts
+                        .filter((fact) => fact.confidence === 'confirmed')
+                        .map((fact) => (
+                          <li key={`used-${fact.value}`}>
+                            <span className="provenance-list-value">{fact.value}</span>
+                            <span className="provenance-list-quote">“{fact.excerpt}”</span>
+                            <span className="provenance-list-meta">
+                              {fact.turnNumber !== null
+                                ? `your answer #${fact.turnNumber}`
+                                : 'your conversation'}
+                            </span>
+                          </li>
+                        ))}
+                    </ul>
+                  </div>
+                ) : (
+                  <p className="provenance-panel-empty">
+                    This card has no traceable fact list attached (older story or fully manual
+                    edit), so there is nothing to link back to your messages.
+                  </p>
+                )}
+
+                {uncertainFacts.length > 0 && (
+                  <div className="provenance-panel-section">
+                    <h2 className="provenance-panel-heading">Kept as uncertain</h2>
+                    <ul className="provenance-list">
+                      {uncertainFacts.map((fact) => (
+                        <li key={`uncertain-${fact.value}`}>
+                          <span className="provenance-list-value">{fact.value}</span>
+                          <span className="provenance-list-quote">“{fact.excerpt}”</span>
+                          {onUpgradeFact && (
+                            <button
+                              type="button"
+                              className="btn-ghost fact-upgrade-btn"
+                              onClick={() => handleUpgradeFact(fact.value)}
+                            >
+                              Actually, this is certain
+                            </button>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {(droppedUnverified.length > 0 || userExcluded.length > 0) && (
+                  <div className="provenance-panel-section">
+                    <h2 className="provenance-panel-heading">Not written into this card</h2>
+                    <ul className="provenance-list">
+                      {droppedUnverified.map((value) => (
+                        <li key={`dropped-${value}`}>
+                          <span className="provenance-list-value">{value}</span>
+                          <span className="provenance-list-meta">
+                            not found in your own words
+                          </span>
+                        </li>
+                      ))}
+                      {userExcluded.map((value) => (
+                        <li key={`excluded-${value}`}>
+                          <span className="provenance-list-value">{value}</span>
+                          <span className="provenance-list-meta">you chose to leave it out</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {upgradeFeedback && (
+                  <p className="provenance-panel-note" role="status">
+                    {upgradeFeedback}
+                  </p>
+                )}
+              </details>
             </>
           ) : (
             <form onSubmit={handleApplyEdits} className="story-edit-stack">
@@ -393,6 +610,39 @@ export function StoryCardPage({
                 <Printer size={15} />
                 <span>Print / PDF</span>
               </button>
+
+              {canReadAloud && (
+                <button
+                  id="read-story-aloud-btn"
+                  type="button"
+                  className="btn-secondary"
+                  onClick={handleToggleReadAloud}
+                  aria-pressed={isReadingAloud}
+                >
+                  {isReadingAloud ? <VolumeX size={15} /> : <Volume2 size={15} />}
+                  <span>{isReadingAloud ? 'Stop reading' : 'Read aloud'}</span>
+                </button>
+              )}
+
+              <button
+                id="export-story-zip-btn"
+                type="button"
+                className="btn-secondary"
+                onClick={() => void handleExportZip()}
+              >
+                <Download size={15} />
+                <span>Export Archive</span>
+              </button>
+
+              <button
+                id="export-story-md-btn"
+                type="button"
+                className="btn-secondary"
+                onClick={handleExportMarkdown}
+              >
+                <FileText size={15} />
+                <span>Export Markdown</span>
+              </button>
             </>
           )}
 
@@ -451,17 +701,14 @@ export function StoryCardPage({
         </div>
       )}
 
+      {exportFeedback && (
+        <p className="grounding-note" role="status">
+          {exportFeedback}
+        </p>
+      )}
+
       <p className="grounding-note" id="story-grounding-note">
-        {story.hasManualEdits
-          ? 'Edited by you. Your own words are kept exactly as you wrote them.'
-          : story.verification?.passed
-            ? 'Every name, place, and date in this story is traced to something you said. You can edit any line before or after saving.'
-            : story.verification
-              ? `A few details may not come from your conversation—please review: ${story.verification.issues
-                  .slice(0, 4)
-                  .map((i) => `“${i.value}”`)
-                  .join(', ')}.`
-              : 'Composed strictly from details you shared during your conversation. You can edit any line before or after saving.'}
+        {groundingNote}
       </p>
     </main>
   );

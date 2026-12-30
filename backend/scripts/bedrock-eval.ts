@@ -15,7 +15,6 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ConversationMessage } from '../../src/types/keepsake';
-import { buildConversationMemoryState } from '../../src/services/memoryExtractor';
 import { allContentWordsPresent, textContainsPhrase } from '../../src/services/evidence';
 import { verifyStoryAgainstRecord } from '../../src/services/storyVerifier';
 import { containsFabricatedObjectMemoryClaim } from '../../src/services/modelValidation';
@@ -72,8 +71,7 @@ async function runScenario(
 
     for (let i = 0; i < scenario.userTurns.length; i++) {
       messages.push({ id: `u${i + 1}`, sender: 'person', text: scenario.userTurns[i], timestamp: stamp() });
-      const memoryState = buildConversationMemoryState(messages);
-      const reply = await adapter.generateReply({ object: scenario.object, messages, memoryState });
+      const reply = await adapter.generateReply({ object: scenario.object, messages });
       const transcript = messages.filter((m) => m.sender === 'person').map((m) => m.text).join(' ');
       checks.push({
         name: `Turn ${i + 1}: at most one question`,

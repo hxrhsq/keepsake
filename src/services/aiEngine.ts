@@ -31,7 +31,27 @@ export const CALM_FALLBACK_NOTICE =
 export interface BackendAdapterOptions {
   apiBaseUrl: string;
   timeoutMs?: number;
+  storyTimeoutMs?: number;
   fetchImpl?: typeof fetch;
+}
+
+/**
+ * Lambda Timeout is 25s and API Gateway HTTP API integration timeout cap is 30s.
+ * Frontend budgets exceed Lambda's 25s so the client does not abort at 15s while
+ * Lambda (and Bedrock billing) continues running in the background.
+ */
+export const DEFAULT_CONVERSATION_TIMEOUT_MS = 26_000;
+export const DEFAULT_STORY_TIMEOUT_MS = 28_000;
+
+const CLIENT_MAX_MESSAGES = 30;
+const CLIENT_MAX_MESSAGE_CHARS = 1500;
+
+/** Sliding window matching backend request bounds (30 messages x 1500 chars < 64 KB). */
+export function fitMessagesForBackend(messages: ConversationMessage[]): ConversationMessage[] {
+  return messages.slice(-CLIENT_MAX_MESSAGES).map((m) => ({
+    ...m,
+    text: m.text.length > CLIENT_MAX_MESSAGE_CHARS ? m.text.slice(0, CLIENT_MAX_MESSAGE_CHARS) : m.text,
+  }));
 }
 
 /**
@@ -44,17 +64,23 @@ export interface BackendAdapterOptions {
 export class BackendStoryAdapter {
   private readonly apiBaseUrl: string;
   private readonly timeoutMs: number;
+  private readonly storyTimeoutMs: number;
   private readonly fetchImpl: typeof fetch;
 
   constructor(options: BackendAdapterOptions) {
     this.apiBaseUrl = options.apiBaseUrl.replace(/\/$/, '');
-    this.timeoutMs = options.timeoutMs ?? 15000;
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_CONVERSATION_TIMEOUT_MS;
+    this.storyTimeoutMs = options.storyTimeoutMs ?? options.timeoutMs ?? DEFAULT_STORY_TIMEOUT_MS;
     this.fetchImpl = options.fetchImpl ?? fetch;
   }
 
-  private async postJson<T>(path: string, payload: unknown): Promise<T> {
+  private async postJson<T>(
+    path: string,
+    payload: unknown,
+    timeoutMs: number = this.timeoutMs
+  ): Promise<T> {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
 
     try {
       const response = await this.fetchImpl(`${this.apiBaseUrl}${path}`, {
@@ -107,15 +133,15 @@ export class BackendStoryAdapter {
     messages: ConversationMessage[];
     memoryState: ConversationMemoryState;
   }): Promise<StructuredConversationResponse> {
-    const userTranscript = params.messages
+    const outboundMessages = fitMessagesForBackend(params.messages);
+    const userTranscript = outboundMessages
       .filter((m) => m.sender === 'person')
       .map((m) => m.text)
       .join(' ');
 
     const raw = await this.postJson<unknown>('/reply', {
       object: this.buildObjectPayload(params.object),
-      messages: params.messages,
-      memoryState: params.memoryState,
+      messages: outboundMessages,
       language: 'en',
     });
 
@@ -130,11 +156,16 @@ export class BackendStoryAdapter {
     object: KeepsakeObject;
     messages: ConversationMessage[];
   }): Promise<ConfirmedMemoryRecord> {
-    const userMessageEvidence = buildUserMessageEvidence(params.messages);
-    const raw = await this.postJson<unknown>('/story/extract', {
-      object: this.buildObjectPayload(params.object),
-      messages: params.messages,
-    });
+    const outboundMessages = fitMessagesForBackend(params.messages);
+    const userMessageEvidence = buildUserMessageEvidence(outboundMessages);
+    const raw = await this.postJson<unknown>(
+      '/story/extract',
+      {
+        object: this.buildObjectPayload(params.object),
+        messages: outboundMessages,
+      },
+      this.storyTimeoutMs
+    );
     const validated = validateConfirmedMemoryRecord(raw, userMessageEvidence);
     if (!validated) {
       throw new Error('Invalid Stage A memory extraction response');
@@ -147,10 +178,14 @@ export class BackendStoryAdapter {
     messages: ConversationMessage[];
     memoryRecord: ConfirmedMemoryRecord;
   }): Promise<Omit<KeepsakeStory, 'id' | 'createdAt' | 'updatedAt'>> {
-    const raw = await this.postJson<unknown>('/story/synthesize', {
-      object: this.buildObjectPayload(params.object),
-      memoryRecord: params.memoryRecord,
-    });
+    const raw = await this.postJson<unknown>(
+      '/story/synthesize',
+      {
+        object: this.buildObjectPayload(params.object),
+        memoryRecord: params.memoryRecord,
+      },
+      this.storyTimeoutMs
+    );
     const validated = validateStorySynthesisOutput(raw, params.memoryRecord);
     if (!validated) {
       throw new Error('Invalid Stage B story synthesis response');
@@ -196,6 +231,7 @@ export class ResilientStoryEngine implements StoryEngineProvider {
   constructor(options?: {
     apiBaseUrl?: string;
     timeoutMs?: number;
+    storyTimeoutMs?: number;
     fetchImpl?: typeof fetch;
     simulatorDelayMs?: number;
   }) {
@@ -206,6 +242,7 @@ export class ResilientStoryEngine implements StoryEngineProvider {
       this.backendAdapter = new BackendStoryAdapter({
         apiBaseUrl: cleanBaseUrl,
         timeoutMs: options?.timeoutMs,
+        storyTimeoutMs: options?.storyTimeoutMs,
         fetchImpl: options?.fetchImpl,
       });
       this.configuredMode = 'live-llm';
@@ -293,6 +330,33 @@ export class ResilientStoryEngine implements StoryEngineProvider {
     }
   }
 
+  async synthesizeStoryFromRecord(params: {
+    object: KeepsakeObject;
+    messages: ConversationMessage[];
+    memoryRecord: ConfirmedMemoryRecord;
+  }): Promise<EngineActionResult<Omit<KeepsakeStory, 'id' | 'createdAt' | 'updatedAt'>>> {
+    if (!this.backendAdapter) {
+      return this.fallbackSimulator.synthesizeStoryFromRecord(params);
+    }
+
+    try {
+      const story = await this.backendAdapter.requestStorySynthesis(params);
+      return { data: story, activeMode: 'live-llm' };
+    } catch {
+      const fallbackStory = synthesizeGroundedStoryFromRecord(
+        params.object,
+        params.messages,
+        params.memoryRecord,
+        'fallback-simulation'
+      );
+      return {
+        data: fallbackStory,
+        activeMode: 'fallback-simulation',
+        fallbackNotice: CALM_FALLBACK_NOTICE,
+      };
+    }
+  }
+
   async synthesizeStory(params: {
     object: KeepsakeObject;
     messages: ConversationMessage[];
@@ -348,6 +412,7 @@ export class ResilientStoryEngine implements StoryEngineProvider {
 export function createStoryEngine(overrides?: {
   apiBaseUrl?: string;
   timeoutMs?: number;
+  storyTimeoutMs?: number;
   fetchImpl?: typeof fetch;
   simulatorDelayMs?: number;
 }): ResilientStoryEngine {
@@ -359,6 +424,7 @@ export function createStoryEngine(overrides?: {
   return new ResilientStoryEngine({
     apiBaseUrl: configuredApiBaseUrl,
     timeoutMs: overrides?.timeoutMs,
+    storyTimeoutMs: overrides?.storyTimeoutMs,
     fetchImpl: overrides?.fetchImpl,
     simulatorDelayMs: overrides?.simulatorDelayMs,
   });

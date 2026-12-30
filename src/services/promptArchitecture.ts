@@ -85,19 +85,19 @@ export function buildObjectCharacterSystemPrompt(params: {
   const personality = getObjectPersonality(object);
 
   const confirmedPeople =
-    memoryState?.entitiesConfirmed.people.map((f) => f.value).join(', ') || 'None confirmed yet';
+    memoryState?.entitiesConfirmed?.people?.map((f) => f.value).join(', ') || 'None confirmed yet';
   const confirmedPlaces =
-    memoryState?.entitiesConfirmed.places.map((f) => f.value).join(', ') || 'None confirmed yet';
+    memoryState?.entitiesConfirmed?.places?.map((f) => f.value).join(', ') || 'None confirmed yet';
   const confirmedEvents =
-    memoryState?.entitiesConfirmed.events.map((f) => f.value).join(', ') || 'None confirmed yet';
-  const topicsAnswered = memoryState?.topicsAnswered.join(', ') || 'None yet';
+    memoryState?.entitiesConfirmed?.events?.map((f) => f.value).join(', ') || 'None confirmed yet';
+  const topicsAnswered = memoryState?.topicsAnswered?.join(', ') || 'None yet';
   const unresolvedItems =
-    memoryState?.unresolvedReferences.map((f) => f.value).join('; ') || 'None';
+    memoryState?.unresolvedReferences?.map((f) => f.value).join('; ') || 'None';
   const askedQuestions =
-    memoryState?.questionsAlreadyAsked.slice(-5).map((q) => `- "${q}"`).join('\n') || '- None yet';
+    memoryState?.questionsAlreadyAsked?.slice(-5).map((q) => `- "${q}"`).join('\n') || '- None yet';
   const corrections =
     memoryState?.userCorrections
-      .map((c) => `- Corrected to "${c.correctedValue}" (${c.rawText})`)
+      ?.map((c) => `- Corrected to "${c.correctedValue}" (${c.rawText})`)
       .join('\n') || '- None';
 
   return `You are the conversational voice of a personal everyday object in Keepsake, an intimate English-first memory storytelling app.
@@ -200,7 +200,9 @@ ${JSON.stringify(memoryRecord, null, 2)}
    - Preserve the owner's original phrasing, generic expressions ("you never know", "when you're young"), and quoted dialogue intact — do NOT rewrite plain statements into literary prose or mechanically swap pronouns in ways that distort meaning.
 4. Apply all user corrections: never include a value that the user corrected away.
 5. For items in "uncertainDetails": either omit them or explicitly preserve the user's uncertainty (e.g., "possibly around 1998") — never state them as confirmed fact.
-6. Keep the story readable, honest, and faithful to the scale of what the user shared (even if brief).
+6. Items in "userConfirmedDetails" were explicitly vouched for by the owner at the fact confirmation step: you MAY state them as plain facts.
+7. NEVER mention any value listed in "verificationNotes.userExcluded" — the owner asked for those details to be left out, even if they appear in the Memory Record.
+8. Keep the story readable, honest, and faithful to the scale of what the user shared (even if brief).
 
 ## Required JSON Output Format
 Return ONLY valid JSON:

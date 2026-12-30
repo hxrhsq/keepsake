@@ -1,14 +1,15 @@
 import type {
   ConfirmedMemoryRecord,
-  ConversationMemoryState,
   ConversationMessage,
   KeepsakeObject,
   ObjectArchetype,
 } from '../../src/types/keepsake';
 
 export const MAX_BODY_BYTES = 64 * 1024; // 64 KB cap per request
-export const MAX_MESSAGES = 40;
-export const MAX_MESSAGE_CHARS = 2000;
+// 30 * 1500 ASCII chars (~45 KB text + ~4 KB JSON envelope) fits inside 64 KB,
+// so a max-count, max-length conversation cannot hit the 413 byte cap.
+export const MAX_MESSAGES = 30;
+export const MAX_MESSAGE_CHARS = 1500;
 export const MAX_OBJECT_NAME_CHARS = 100;
 
 const VALID_ARCHETYPES = new Set<ObjectArchetype>([
@@ -31,7 +32,6 @@ export interface ValidatedOpeningRequest {
 export interface ValidatedReplyRequest {
   object: KeepsakeObject;
   messages: ConversationMessage[];
-  memoryState?: ConversationMemoryState;
   language: string;
 }
 
@@ -159,14 +159,13 @@ export function validateReplyRequest(body: Record<string, unknown>): ValidatedRe
   if (!hasPersonMessage) {
     throw new RequestValidationError('Reply request must include a user message.', 400);
   }
+  if (messages[messages.length - 1].sender !== 'person') {
+    throw new RequestValidationError('Reply request must end with a user message.', 400);
+  }
 
   return {
     object,
     messages,
-    memoryState:
-      body.memoryState && typeof body.memoryState === 'object'
-        ? (body.memoryState as ConversationMemoryState)
-        : undefined,
     language:
       typeof body.language === 'string' && body.language.trim()
         ? body.language.trim().slice(0, 40)
@@ -258,6 +257,10 @@ export interface ValidatedStorySave {
   story: Record<string, unknown>;
 }
 
+function isClientPhotoKey(clientId: string, key: string): boolean {
+  return new RegExp(`^photos/${clientId}/[a-f0-9-]{36}\\.(?:jpg|png|webp)$`).test(key);
+}
+
 export function validateStorySaveRequest(body: Record<string, unknown>): ValidatedStorySave {
   const clientId = requireClientId(body.clientId);
   const raw = body.story;
@@ -277,8 +280,7 @@ export function validateStorySaveRequest(body: Record<string, unknown>): Validat
   }
   const safeImageUrl = /^\/images\/[a-zA-Z0-9/_.-]{1,160}$/.test(imageUrl) ? imageUrl : '';
   const cloudImageKey = typeof s.cloudImageKey === 'string' ? s.cloudImageKey.trim() : '';
-  const keyPattern = new RegExp(`^photos/${clientId}/[a-f0-9-]{36}\\.(?:jpg|png|webp)$`);
-  if (cloudImageKey && !keyPattern.test(cloudImageKey)) {
+  if (cloudImageKey && !isClientPhotoKey(clientId, cloudImageKey)) {
     throw new RequestValidationError('Invalid photo reference.', 400);
   }
 
@@ -293,6 +295,8 @@ export function validateStorySaveRequest(body: Record<string, unknown>): Validat
     objectName: boundedString(s.objectName, MAX_OBJECT_NAME_CHARS, 'objectName', true),
     imageUrl: safeImageUrl,
     cloudImageKey: cloudImageKey || undefined,
+    cloudImageDataSignature:
+      boundedString(s.cloudImageDataSignature, 80, 'cloudImageDataSignature') || undefined,
     title: boundedString(s.title, 200, 'title', true),
     introduction: boundedString(s.introduction, 1200, 'introduction'),
     body: boundedString(s.body, 12000, 'body', true),
@@ -325,11 +329,16 @@ export function validateStoryListRequest(body: Record<string, unknown>): { clien
 export function validateStoryDeleteRequest(body: Record<string, unknown>): {
   clientId: string;
   storyId: string;
+  cloudImageKey?: string;
 } {
   const clientId = requireClientId(body.clientId);
   const storyId = typeof body.storyId === 'string' ? body.storyId.trim() : '';
   if (!STORY_ID_REGEX.test(storyId)) {
     throw new RequestValidationError('A valid story id is required.', 400);
   }
-  return { clientId, storyId };
+  const cloudImageKey = typeof body.cloudImageKey === 'string' ? body.cloudImageKey.trim() : '';
+  if (cloudImageKey && !isClientPhotoKey(clientId, cloudImageKey)) {
+    throw new RequestValidationError('Invalid photo reference.', 400);
+  }
+  return { clientId, storyId, cloudImageKey: cloudImageKey || undefined };
 }

@@ -2,6 +2,7 @@ export type AppView =
   | 'landing'
   | 'choose-object'
   | 'conversation'
+  | 'fact-confirm'
   | 'story-card'
   | 'collection';
 
@@ -94,6 +95,27 @@ export interface ConversationMemoryState {
   latestUserAnsweredSubstantively: boolean;
 }
 
+export type FactCategory =
+  | 'person'
+  | 'relationship'
+  | 'place'
+  | 'event'
+  | 'date'
+  | 'uncertain'
+  | 'user-confirmed';
+
+/**
+ * Owner decisions made on the fact confirmation gate. They are re-applied on every
+ * re-extraction so a recompile never silently resurrects a detail the owner removed
+ * or re-hedges a detail the owner vouched for.
+ */
+export interface FactDecisions {
+  /** Normalized fact values the owner chose to leave out of the story. */
+  excluded: string[];
+  /** Normalized fact values the owner explicitly marked as certain. */
+  upgraded: string[];
+}
+
 export interface ConfirmedMemoryRecord {
   confirmedPeople: TraceableFact[];
   confirmedRelationships: TraceableFact[];
@@ -106,10 +128,16 @@ export interface ConfirmedMemoryRecord {
   }>;
   uncertainDetails: TraceableFact[];
   userCorrections: UserCorrection[];
+  /** Details the owner explicitly vouched for as certain during fact confirmation. */
+  userConfirmedDetails?: TraceableFact[];
   /** Populated when a model-produced record was checked against the user's own words. */
   verificationNotes?: {
     droppedUnverified: string[];
     demotedToUncertain: string[];
+    /** Values the owner chose to leave out at the fact confirmation gate. */
+    userExcluded?: string[];
+    /** ISO timestamp of the owner's explicit "these facts are correct" confirmation. */
+    userConfirmedAt?: string;
   };
 }
 
@@ -121,7 +149,9 @@ export type StoryVerificationIssueKind =
   | 'unsupported_emotion'
   | 'uncertain_presented_as_fact'
   | 'superseded_detail'
-  | 'low_evidence_sentence';
+  | 'negated_fact_reversed'
+  | 'low_evidence_sentence'
+  | 'user_excluded_detail';
 
 export interface StoryVerificationIssue {
   kind: StoryVerificationIssueKind;
@@ -184,9 +214,16 @@ export interface KeepsakeStory {
   hasManualEdits?: boolean;
   memoryRecord?: ConfirmedMemoryRecord;
   verification?: StoryVerificationResult;
+  /** Owner decisions from the fact confirmation gate (persisted so recompiles honor them). */
+  factDecisions?: FactDecisions;
+  /** ISO timestamp when the owner explicitly confirmed the fact list. */
+  factConfirmedAt?: string;
   cloudImageKey?: string;
+  cloudImageDataSignature?: string;
   cloudSyncedAt?: string;
 }
+
+export type CloudSyncStatus = 'off' | 'syncing' | 'synced' | 'error';
 
 export interface StoryEngineProvider {
   readonly configuredMode: 'live-llm' | 'contextual-simulation';
@@ -206,6 +243,13 @@ export interface StoryEngineProvider {
     object: KeepsakeObject;
     messages: ConversationMessage[];
   }): Promise<EngineActionResult<ConfirmedMemoryRecord>>;
+
+  /** Stage B only: compose a story from an already extracted (and owner-reviewed) record. */
+  synthesizeStoryFromRecord(params: {
+    object: KeepsakeObject;
+    messages: ConversationMessage[];
+    memoryRecord: ConfirmedMemoryRecord;
+  }): Promise<EngineActionResult<Omit<KeepsakeStory, 'id' | 'createdAt' | 'updatedAt'>>>;
 
   synthesizeStory(params: {
     object: KeepsakeObject;

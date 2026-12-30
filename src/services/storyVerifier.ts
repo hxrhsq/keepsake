@@ -4,21 +4,75 @@ import type {
   StoryVerificationResult,
 } from '../types/keepsake';
 import {
+  NEGATION_WORDS,
   allContentWordsPresent,
   contentTokens,
   emotionStemsIn,
   hasHedge,
+  hasLocalNegation,
   knownPlacesIn,
   normalizeForEvidence,
   numbersIn,
   relationshipGroupsIn,
+  splitEvidenceSegments,
   splitSentences,
+  spokenNumberDigits,
+  spokenNumberWordsIn,
   stemWord,
   stripPossessive,
   textContainsPhrase,
 } from './evidence';
 
 const IGNORED_CAPITALIZED = new Set(['I', "I'm", "I've", "I'd", "I'll", 'OK', 'Okay']);
+
+/** Grammatical or narrative openers that are not person names when capitalized at sentence start. */
+const IGNORED_SENTENCE_STARTERS = new Set([
+  'The', 'This', 'That', 'These', 'Those', 'A', 'An', 'It', 'We', 'You', 'He', 'She', 'They',
+  'My', 'Our', 'His', 'Her', 'Their', 'In', 'On', 'At', 'When', 'Where', 'Why', 'How', 'Who',
+  'What', 'After', 'Before', 'Every', 'One', 'Two', 'Three', 'There', 'Here', 'Sometimes',
+  'Often', 'Later', 'Even', 'Still', 'If', 'But', 'And', 'So', 'Though', 'Although', 'While',
+  'Because', 'During', 'Through', 'From', 'With', 'Without', 'Under', 'Over', 'Between', 'As',
+  'By', 'For', 'To', 'Of', 'Once', 'Now', 'Then', 'Years', 'Days', 'Long', 'Remembered',
+  'Remembering', 'Tied', 'Kept', 'Held', 'Carried', 'Growing', 'Looking', 'Thinking', 'Back',
+  // Negations and empty-state openers ("No confirmed memories were recorded …").
+  'No', 'Not', 'None', 'Nothing', 'Neither', 'Never', 'Nobody',
+]);
+
+const TITLE_COMMON_WORDS = new Set([
+  'story', 'memory', 'memories', 'keepsake', 'gift', 'object', 'thing', 'things', 'little',
+  'ordinary', 'everyday', 'days', 'years', 'summer', 'winter', 'spring', 'autumn', 'morning',
+  'afternoon', 'evening', 'night', 'home', 'house', 'journey', 'road', 'adventure', 'chapter',
+  'beginning', 'kept', 'held', 'carried', 'together', 'always', 'never', 'first', 'last', 'old',
+]);
+
+/** Extracts candidate proper nouns, including sentence-initial and Unicode names. */
+function candidateCapitalizedWords(text: string, mode: 'title' | 'prose'): string[] {
+  const tokens =
+    text
+      .replace(/[\u2018\u2019]/g, "'")
+      .match(/[\p{L}]+(?:'\p{L}+)*/gu) ?? [];
+  const found: string[] = [];
+  for (let i = 0; i < tokens.length; i++) {
+    const raw = tokens[i];
+    if (!/^\p{Lu}/u.test(raw)) continue;
+    const possessive = /'s$/i.test(raw);
+    const word = raw.replace(/'s$/i, '');
+    if (IGNORED_CAPITALIZED.has(raw) || IGNORED_CAPITALIZED.has(word)) continue;
+
+    if (mode === 'title') {
+      const prev = (tokens[i - 1] ?? '').toLowerCase();
+      const afterPreposition = i > 0 && /^(?:from|by|of|with|for|to)$/.test(prev);
+      // In Title Case headings, common nouns are capitalized too; check names that
+      // are possessives ("Margaret's Camera") or follow prepositions ("From Sarah").
+      if (!possessive && !afterPreposition) continue;
+      if (TITLE_COMMON_WORDS.has(word.toLowerCase())) continue;
+    } else if (i === 0 && IGNORED_SENTENCE_STARTERS.has(word)) {
+      continue;
+    }
+    found.push(word);
+  }
+  return found;
+}
 
 export interface StoryTextForVerification {
   title: string;
@@ -43,6 +97,7 @@ function buildEvidenceCorpus(
     record.confirmedLocations,
     record.confirmedEvents,
     record.confirmedDates,
+    record.userConfirmedDetails ?? [],
     record.uncertainDetails,
   ];
   for (const group of factGroups) {
@@ -52,19 +107,24 @@ function buildEvidenceCorpus(
   return parts.filter(Boolean).join('\n');
 }
 
-/** Capitalized words that are not the first word of the sentence or of a quotation. */
-function midSentenceCapitalizedWords(sentence: string): string[] {
-  const words = sentence.replace(/[\u2018\u2019]/g, "'").split(/\s+/);
-  const found: string[] = [];
-  for (let i = 1; i < words.length; i++) {
-    const rawWord = words[i];
-    if (/^["\u201c(]/.test(rawWord)) continue; // start of a quotation
-    if (/[:]$/.test(words[i - 1])) continue;
-    const word = rawWord.replace(/^["'(\u201c]+|[^A-Za-z']+$/g, '').replace(/'s$/, '');
-    if (!/^[A-Z][a-z']+$/.test(word) || IGNORED_CAPITALIZED.has(word)) continue;
-    found.push(word);
+/** Builds content-token signatures of clauses the user explicitly negated. */
+function buildNegatedSignatures(texts: string[]): string[][] {
+  const signatures: string[][] = [];
+  const seen = new Set<string>();
+  for (const text of texts) {
+    for (const segment of splitEvidenceSegments(text)) {
+      if (!hasLocalNegation(segment)) continue;
+      const tokens = Array.from(
+        new Set(contentTokens(segment).filter((t) => !NEGATION_WORDS.has(t)))
+      );
+      if (tokens.length < 2) continue;
+      const key = tokens.slice().sort().join('|');
+      if (seen.has(key)) continue;
+      seen.add(key);
+      signatures.push(tokens);
+    }
   }
-  return found;
+  return signatures;
 }
 
 /**
@@ -95,6 +155,7 @@ export function verifyStoryAgainstRecord(
       ...record.confirmedLocations,
       ...record.confirmedEvents,
       ...record.confirmedDates,
+      ...(record.userConfirmedDetails ?? []),
     ].map((f) => stripPossessive(f.value))
   );
   const correctedNorms = new Set(record.userCorrections.map((c) => stripPossessive(c.correctedValue)));
@@ -108,7 +169,16 @@ export function verifyStoryAgainstRecord(
 
   const uncertainValues = record.uncertainDetails
     .map((f) => f.value)
-    .filter((v) => v.length <= 40 && contentTokens(v).length > 0 && !confirmedNorms.has(stripPossessive(v)));
+    .filter((v) => contentTokens(v).length > 0 && !confirmedNorms.has(stripPossessive(v)));
+
+  const userExcludedValues = (record.verificationNotes?.userExcluded ?? []).filter(
+    (v) => v && contentTokens(v).length > 0
+  );
+
+  const negatedSignatures = buildNegatedSignatures([
+    ...record.directStatements.map((s) => s.text),
+    ...record.confirmedEvents.map((f) => f.excerpt),
+  ]);
 
   const issues: StoryVerificationIssue[] = [];
   const seen = new Set<string>();
@@ -137,6 +207,16 @@ export function verifyStoryAgainstRecord(
         }
       }
 
+      for (const spokenWord of spokenNumberWordsIn(sentence)) {
+        const digits = spokenNumberDigits(spokenWord);
+        const inCorpus =
+          corpusNorm.includes(` ${spokenWord} `) ||
+          (digits !== undefined && corpusNorm.includes(` ${digits} `));
+        if (!inCorpus) {
+          addIssue({ kind: 'unsupported_number', value: spokenWord, field, sentence });
+        }
+      }
+
       const places = knownPlacesIn(sentence);
       for (const place of places) {
         if (!textContainsPhrase(corpus, place)) {
@@ -156,15 +236,21 @@ export function verifyStoryAgainstRecord(
         }
       }
 
-      if (field === 'title') continue; // Titles are short and title-cased; only hard facts above apply.
+      for (const excludedValue of userExcludedValues) {
+        if (textContainsPhrase(sentence, excludedValue)) {
+          addIssue({ kind: 'user_excluded_detail', value: excludedValue, field, sentence });
+        }
+      }
 
-      for (const word of midSentenceCapitalizedWords(sentence)) {
+      for (const word of candidateCapitalizedWords(sentence, field === 'title' ? 'title' : 'prose')) {
         const norm = normalizeForEvidence(word);
         if (!norm || places.some((p) => textContainsPhrase(p, word))) continue;
         if (!corpusNorm.includes(` ${norm} `) && !corpusTokens.has(stemWord(norm))) {
           addIssue({ kind: 'unsupported_proper_noun', value: word, field, sentence });
         }
       }
+
+      if (field === 'title') continue; // Remaining checks target prose sentences.
 
       for (const emotion of emotionStemsIn(sentence)) {
         if (!corpusEmotions.has(emotion)) {
@@ -178,13 +264,28 @@ export function verifyStoryAgainstRecord(
             addIssue({ kind: 'uncertain_presented_as_fact', value, field, sentence });
           }
         }
+
+        if (!hasLocalNegation(sentence)) {
+          const sentenceTokens = new Set(contentTokens(sentence));
+          for (const signature of negatedSignatures) {
+            if (signature.every((tok) => sentenceTokens.has(tok))) {
+              addIssue({
+                kind: 'negated_fact_reversed',
+                value: signature.join(' '),
+                field,
+                sentence,
+              });
+              break;
+            }
+          }
+        }
       }
 
       if (field === 'body') {
         const tokens = contentTokens(sentence).filter((t) => !objectTokens.has(t));
         if (tokens.length >= 4) {
           const supported = tokens.filter((t) => corpusTokens.has(t)).length;
-          if (supported / tokens.length < 0.5) {
+          if (supported / tokens.length <= 0.5) {
             addIssue({
               kind: 'low_evidence_sentence',
               value: sentence.length > 80 ? `${sentence.slice(0, 77)}…` : sentence,
@@ -215,7 +316,9 @@ export function describeVerificationIssues(result: StoryVerificationResult, limi
     unsupported_emotion: 'emotion the owner never expressed',
     uncertain_presented_as_fact: 'uncertain detail stated as fact',
     superseded_detail: 'detail the owner corrected',
+    negated_fact_reversed: 'statement reverses a detail the owner explicitly negated',
     low_evidence_sentence: 'sentence with no clear source in the conversation',
+    user_excluded_detail: 'detail the owner chose to leave out of the story',
   };
   return result.issues.slice(0, limit).map((i) => `"${i.value}" — ${labels[i.kind]}`);
 }

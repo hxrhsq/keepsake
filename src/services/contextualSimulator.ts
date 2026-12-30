@@ -636,6 +636,24 @@ export class ContextualSimulatedEngine implements StoryEngineProvider {
     };
   }
 
+  async synthesizeStoryFromRecord(params: {
+    object: KeepsakeObject;
+    messages: ConversationMessage[];
+    memoryRecord: ConfirmedMemoryRecord;
+  }): Promise<EngineActionResult<Omit<KeepsakeStory, 'id' | 'createdAt' | 'updatedAt'>>> {
+    await this.pause();
+    const story = synthesizeGroundedStoryFromRecord(
+      params.object,
+      params.messages,
+      params.memoryRecord,
+      'contextual-simulation'
+    );
+    return {
+      data: story,
+      activeMode: 'contextual-simulation',
+    };
+  }
+
   async synthesizeStory(params: {
     object: KeepsakeObject;
     messages: ConversationMessage[];

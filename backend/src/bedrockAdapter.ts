@@ -1,6 +1,10 @@
+import {
+  BedrockRuntimeClient,
+  ConverseCommand,
+  type ConverseCommandInput,
+} from '@aws-sdk/client-bedrock-runtime';
 import type {
   ConfirmedMemoryRecord,
-  ConversationMemoryState,
   ConversationMessage,
   KeepsakeObject,
   StructuredConversationResponse,
@@ -11,6 +15,7 @@ import {
   buildObjectCharacterSystemPrompt,
   buildStorySynthesisSystemPrompt,
 } from '../../src/services/promptArchitecture';
+import { buildConversationMemoryState } from '../../src/services/memoryExtractor';
 import {
   buildUserMessageEvidence,
   validateConfirmedMemoryRecord,
@@ -35,35 +40,55 @@ export interface BedrockConverseInput {
   };
 }
 
+export interface BedrockCallOptions {
+  signal?: AbortSignal;
+}
+
+export interface BedrockRetryBudget extends BedrockCallOptions {
+  getRemainingTimeMs?: () => number;
+  minRetryRemainingMs?: number;
+}
+
+export const DEFAULT_BEDROCK_MODEL_ID = 'us.anthropic.claude-3-5-sonnet-20241022-v2:0';
+/** Minimum remaining Lambda budget required before starting a Stage B retry (audit P1-3). */
+export const MIN_STAGE_B_RETRY_REMAINING_MS = 8_000;
+const MIN_STAGE_A_RETRY_REMAINING_MS = 6_000;
+
+function canRunAnotherAttempt(options: BedrockRetryBudget | undefined, fallbackMinRemainingMs: number): boolean {
+  if (options?.signal?.aborted) return false;
+  const remaining = options?.getRemainingTimeMs?.();
+  if (typeof remaining === 'number' && Number.isFinite(remaining)) {
+    return remaining >= (options?.minRetryRemainingMs ?? fallbackMinRemainingMs);
+  }
+  return true;
+}
+
 export interface BedrockClientLike {
-  converse(input: BedrockConverseInput): Promise<string>;
+  converse(input: BedrockConverseInput, options?: BedrockCallOptions): Promise<string>;
 }
 
 /**
- * Default Amazon Bedrock Runtime invoker using AWS SDK v3 and the Lambda
- * execution IAM role (zero static credentials or API keys).
+ * Default Amazon Bedrock Runtime invoker using AWS SDK v3 (bundled at build time)
+ * and the Lambda execution IAM role (zero static credentials or API keys).
+ * Propagates AbortSignal into SDK request handler options to cancel in-flight calls.
  */
 export async function createDefaultBedrockClient(region?: string): Promise<BedrockClientLike> {
-  // Dynamic import keeps frontend unit tests decoupled from @aws-sdk/client-bedrock-runtime
-  const sdkName = '@aws-sdk/client-bedrock-runtime';
-  const sdk = (await import(/* @vite-ignore */ sdkName)) as {
-    BedrockRuntimeClient: new (cfg: { region: string }) => {
-      send: (cmd: unknown) => Promise<{
-        output?: { message?: { content?: Array<{ text?: string }> } };
-      }>;
-    };
-    ConverseCommand: new (input: BedrockConverseInput) => unknown;
-  };
-
-  const client = new sdk.BedrockRuntimeClient({
+  const client = new BedrockRuntimeClient({
     region: region || process.env.AWS_REGION || 'us-east-1',
   });
 
   return {
-    async converse(input: BedrockConverseInput): Promise<string> {
-      const response = await client.send(new sdk.ConverseCommand(input));
-      const blocks = response.output?.message?.content ?? [];
-      return blocks.map((b) => b.text ?? '').join('\n').trim();
+    async converse(input: BedrockConverseInput, options?: BedrockCallOptions): Promise<string> {
+      const response = await client.send(
+        new ConverseCommand(input as unknown as ConverseCommandInput),
+        options?.signal ? { abortSignal: options.signal } : undefined
+      );
+      const message = response.output && 'message' in response.output ? response.output.message : undefined;
+      const blocks = message?.content ?? [];
+      return blocks
+        .map((block) => ('text' in block && block.text ? block.text : ''))
+        .join('\n')
+        .trim();
     },
   };
 }
@@ -74,15 +99,13 @@ export class BedrockStoryModelAdapter {
 
   constructor(params: { client: BedrockClientLike; modelId?: string }) {
     this.client = params.client;
-    this.modelId =
-      params.modelId ||
-      process.env.BEDROCK_MODEL_ID ||
-      'anthropic.claude-3-5-sonnet-20241022-v2:0';
+    this.modelId = params.modelId || process.env.BEDROCK_MODEL_ID || DEFAULT_BEDROCK_MODEL_ID;
   }
 
   async generateOpening(
     object: KeepsakeObject,
-    language = 'en'
+    language = 'en',
+    options?: BedrockCallOptions
   ): Promise<StructuredConversationResponse> {
     const systemPrompt = buildObjectCharacterSystemPrompt({ object, language });
     const raw = await this.client.converse({
@@ -99,7 +122,7 @@ export class BedrockStoryModelAdapter {
         },
       ],
       inferenceConfig: { maxTokens: 450, temperature: 0.7 },
-    });
+    }, options);
 
     const validated = validateConversationModelOutput(raw, '', object.name);
     if (!validated) {
@@ -111,12 +134,14 @@ export class BedrockStoryModelAdapter {
   async generateReply(params: {
     object: KeepsakeObject;
     messages: ConversationMessage[];
-    memoryState?: ConversationMemoryState;
     language?: string;
-  }): Promise<StructuredConversationResponse> {
+  }, options?: BedrockCallOptions): Promise<StructuredConversationResponse> {
+    // Recompute memory state server-side from validated messages. Never trust a
+    // client-supplied memoryState blob to inject "confirmed facts" into system prompt.
+    const memoryState = buildConversationMemoryState(params.messages);
     const systemPrompt = buildObjectCharacterSystemPrompt({
       object: params.object,
-      memoryState: params.memoryState,
+      memoryState,
       language: params.language,
     });
 
@@ -145,7 +170,7 @@ export class BedrockStoryModelAdapter {
       system: [{ text: systemPrompt }],
       messages: bedrockMessages,
       inferenceConfig: { maxTokens: 550, temperature: 0.65 },
-    });
+    }, options);
 
     const userTranscript = params.messages
       .filter((m) => m.sender === 'person')
@@ -162,7 +187,7 @@ export class BedrockStoryModelAdapter {
   async extractConfirmedMemory(params: {
     object: KeepsakeObject;
     messages: ConversationMessage[];
-  }): Promise<ConfirmedMemoryRecord> {
+  }, options?: BedrockRetryBudget): Promise<ConfirmedMemoryRecord> {
     const systemPrompt = buildFactExtractionSystemPrompt(params.object);
     const userMessageEvidence = buildUserMessageEvidence(params.messages);
 
@@ -172,35 +197,36 @@ export class BedrockStoryModelAdapter {
       text: m.text,
     }));
 
-    const raw = await this.client.converse({
-      modelId: this.modelId,
-      system: [{ text: systemPrompt }],
-      messages: [
-        {
-          role: 'user',
-          content: [
-            {
-              text: `Extract the Stage A ConfirmedMemoryRecord strictly from the user messages in this transcript:\n${JSON.stringify(
-                transcriptPayload
-              )}`,
-            },
-          ],
-        },
-      ],
-      inferenceConfig: { maxTokens: 900, temperature: 0.1 },
-    });
+    const baseInstruction = `Extract the Stage A ConfirmedMemoryRecord strictly from the user messages in this transcript:\n${JSON.stringify(
+      transcriptPayload
+    )}`;
+    let promptText = baseInstruction;
 
-    const validated = validateConfirmedMemoryRecord(raw, userMessageEvidence);
-    if (!validated) {
-      throw new Error('Model returned invalid Stage A memory extraction JSON.');
+    // One generation plus at most one budget-gated retry on malformed JSON.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (attempt > 0 && !canRunAnotherAttempt(options, MIN_STAGE_A_RETRY_REMAINING_MS)) break;
+      const raw = await this.client.converse(
+        {
+          modelId: this.modelId,
+          system: [{ text: systemPrompt }],
+          messages: [{ role: 'user', content: [{ text: promptText }] }],
+          inferenceConfig: { maxTokens: 900, temperature: attempt === 0 ? 0.1 : 0 },
+        },
+        options
+      );
+
+      const validated = validateConfirmedMemoryRecord(raw, userMessageEvidence);
+      if (validated) return validated;
+      promptText = `${baseInstruction}\n\nYour previous answer was not valid JSON in the required schema. Return ONLY the JSON object matching the schema.`;
     }
-    return validated;
+
+    throw new Error('Model returned invalid Stage A memory extraction JSON.');
   }
 
   async synthesizeStory(params: {
     object: KeepsakeObject;
     memoryRecord: ConfirmedMemoryRecord;
-  }): Promise<StructuredStorySynthesisOutput> {
+  }, options?: BedrockRetryBudget): Promise<StructuredStorySynthesisOutput> {
     const systemPrompt = buildStorySynthesisSystemPrompt({
       object: params.object,
       memoryRecord: params.memoryRecord,
@@ -210,19 +236,24 @@ export class BedrockStoryModelAdapter {
       'Compose the Stage B truthful story card strictly from the Stage A ConfirmedMemoryRecord. Return ONLY valid JSON.';
     let feedback = '';
 
-    // One generation plus at most one corrective retry; never return an unverified story.
+    // One generation plus at most one corrective retry; skip retry when Lambda
+    // remaining time budget is insufficient (< 8s by default) or signal aborted.
     for (let attempt = 0; attempt < 2; attempt++) {
-      const raw = await this.client.converse({
-        modelId: this.modelId,
-        system: [{ text: systemPrompt }],
-        messages: [
-          {
-            role: 'user',
-            content: [{ text: feedback ? `${baseInstruction}\n\n${feedback}` : baseInstruction }],
-          },
-        ],
-        inferenceConfig: { maxTokens: 900, temperature: attempt === 0 ? 0.3 : 0.1 },
-      });
+      if (attempt > 0 && !canRunAnotherAttempt(options, MIN_STAGE_B_RETRY_REMAINING_MS)) break;
+      const raw = await this.client.converse(
+        {
+          modelId: this.modelId,
+          system: [{ text: systemPrompt }],
+          messages: [
+            {
+              role: 'user',
+              content: [{ text: feedback ? `${baseInstruction}\n\n${feedback}` : baseInstruction }],
+            },
+          ],
+          inferenceConfig: { maxTokens: 900, temperature: attempt === 0 ? 0.3 : 0.1 },
+        },
+        options
+      );
 
       const validated = validateStorySynthesisOutput(raw, params.memoryRecord);
       if (!validated) {

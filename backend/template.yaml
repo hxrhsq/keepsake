@@ -7,12 +7,24 @@ Description: >
 Parameters:
   AllowedOrigin:
     Type: String
-    Default: '*'
-    Description: Allowed CORS origin for the Keepsake frontend (restrict to your production domain).
+    MinLength: 9
+    AllowedPattern: '^https?://[^*,]+$'
+    ConstraintDescription: Must be an explicit http(s) origin without wildcard '*' or commas, e.g. https://your-keepsake-domain.com.
+    Description: Required explicit CORS origin for the Keepsake frontend (no default wildcard).
   BedrockModelId:
     Type: String
     Default: us.anthropic.claude-3-5-sonnet-20241022-v2:0
-    Description: Amazon Bedrock foundation model or cross-region inference profile ID invoked via Converse.
+    AllowedPattern: '^[a-zA-Z0-9.:/_-]+$'
+    Description: >
+      Cross-region inference profile ID (e.g. us.anthropic.claude-3-5-sonnet-20241022-v2:0),
+      full inference-profile ARN, or direct foundation model ID.
+  BedrockFoundationModelId:
+    Type: String
+    Default: anthropic.claude-3-5-sonnet-20241022-v2:0
+    AllowedPattern: '^[a-zA-Z0-9._:-]+$'
+    Description: >
+      Foundation model family ID (without region or profile prefix) allowed as the
+      target-region model across all AWS Regions for cross-region inference routing.
   EnableCloudPersistence:
     Type: String
     AllowedValues: ['true', 'false']
@@ -21,6 +33,7 @@ Parameters:
 
 Conditions:
   CreateCloudStorage: !Equals [!Ref EnableCloudPersistence, 'true']
+  BedrockModelIdIsArn: !Equals [!Select [0, !Split [':', !Ref BedrockModelId]], 'arn']
 
 Globals:
   Function:
@@ -67,14 +80,26 @@ Resources:
               Action:
                 - bedrock:InvokeModel
               Resource:
-                - !Sub arn:aws:bedrock:${AWS::Region}::foundation-model/*
-                - !Sub arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${BedrockModelId}
+                # Cross-region inference profiles route to foundation models in other
+                # Regions (e.g. us-east-1, us-east-2, us-west-2 for us.* profiles).
+                - !Sub arn:aws:bedrock:*::foundation-model/${BedrockFoundationModelId}
+                # Inference profile itself (handles full ARN without double-prefixing).
+                - !If
+                  - BedrockModelIdIsArn
+                  - !Ref BedrockModelId
+                  - !Sub arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${BedrockModelId}
+                # Direct in-region foundation-model invocation when a bare model ID is used.
+                - !If
+                  - BedrockModelIdIsArn
+                  - !Sub arn:aws:bedrock:${AWS::Region}::foundation-model/${BedrockFoundationModelId}
+                  - !Sub arn:aws:bedrock:${AWS::Region}::foundation-model/${BedrockModelId}
         - !If
           - CreateCloudStorage
           - Statement:
               - Sid: AllowStoriesTableAccess
                 Effect: Allow
                 Action:
+                  - dynamodb:GetItem
                   - dynamodb:PutItem
                   - dynamodb:Query
                   - dynamodb:DeleteItem
@@ -85,6 +110,7 @@ Resources:
                 Action:
                   - s3:PutObject
                   - s3:GetObject
+                  - s3:DeleteObject
                 Resource:
                   - !Sub ${KeepsakePhotosBucket.Arn}/photos/*
           - !Ref 'AWS::NoValue'
@@ -147,6 +173,8 @@ Resources:
   KeepsakePhotosBucket:
     Type: AWS::S3::Bucket
     Condition: CreateCloudStorage
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
       PublicAccessBlockConfiguration:
         BlockPublicAcls: true
@@ -157,6 +185,12 @@ Resources:
         ServerSideEncryptionConfiguration:
           - ServerSideEncryptionByDefault:
               SSEAlgorithm: AES256
+      LifecycleConfiguration:
+        Rules:
+          - Id: AbortIncompleteMultipartUploads
+            Status: Enabled
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 7
       CorsConfiguration:
         CorsRules:
           - AllowedMethods:
@@ -171,8 +205,15 @@ Resources:
   KeepsakeStoriesTable:
     Type: AWS::DynamoDB::Table
     Condition: CreateCloudStorage
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
       BillingMode: PAY_PER_REQUEST
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
       AttributeDefinitions:
         - AttributeName: clientId
           AttributeType: S

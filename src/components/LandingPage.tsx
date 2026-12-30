@@ -22,7 +22,7 @@ export function LandingPage({ onStartStory, onQuickSelectObject }: LandingPagePr
           </h1>
           <p className="landing-subheadline">
             Upload a photo of a keepsake or pick a sample. Answer a few grounded questions from its
-            point of view, and save an archival story card—with zero invented details.
+            point of view, and save an archival story card grounded in what you actually say.
           </p>
 
           <div className="landing-cta-group">
@@ -36,7 +36,7 @@ export function LandingPage({ onStartStory, onQuickSelectObject }: LandingPagePr
               <ArrowRight size={17} strokeWidth={1.9} />
             </button>
             <p className="landing-reassurance">
-              No account needed · Confirmed by you, never fabricated.
+              No account needed · Grounded in your own words.
             </p>
           </div>
         </div>
@@ -139,10 +139,10 @@ export function LandingPage({ onStartStory, onQuickSelectObject }: LandingPagePr
           </article>
           <article className="journey-step-item">
             <span className="journey-step-num">03</span>
-            <h2 className="journey-step-title">Keep a verified archival card</h2>
+            <h2 className="journey-step-title">Keep an archival story card</h2>
             <p className="journey-step-desc">
-              Compiled strictly from details you confirm—zero invented names, places, or dates,
-              and ready to edit, copy, or print.
+              Compiled from details you share and checked against your messages—ready to review,
+              edit, copy, or print.
             </p>
           </article>
         </div>

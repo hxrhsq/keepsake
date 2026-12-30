@@ -9,14 +9,18 @@ import {
   allContentWordsPresent,
   contentTokens,
   hasHedge,
+  isValueLocallyNegated,
   normalizeForEvidence,
   numbersIn,
   relationshipGroupsIn,
+  splitEvidenceSegments,
   splitSentences,
+  spokenNumberDigits,
+  spokenNumberWordsIn,
   stripPossessive,
   textContainsPhrase,
 } from './evidence';
-import { isNonAnswerOrDecline } from './memoryExtractor';
+import { extractCorrectionsFromMessage, isNonAnswerOrDecline } from './memoryExtractor';
 
 const VALID_TONES = new Set([
   'warm',
@@ -108,6 +112,12 @@ export function containsFabricatedObjectMemoryClaim(
   const objectNorm = ` ${normalizeForEvidence(objectName)} `;
   const transcriptGroups = relationshipGroupsIn(userTranscript);
   const ignoredCaps = new Set(['I', "I'm", "I've", "I'd", "I'll", 'OK', 'Okay']);
+  const sentenceStarterWords = new Set([
+    'The', 'This', 'That', 'These', 'Those', 'A', 'An', 'It', 'We', 'You', 'He', 'She',
+    'They', 'My', 'Our', 'His', 'Her', 'Their', 'In', 'On', 'At', 'When', 'Where', 'Why',
+    'How', 'Who', 'What', 'If', 'After', 'Before', 'Once', 'Still', 'Even', 'Sometimes',
+    'Years', 'Days', 'There', 'Here', 'From', 'With', 'For', 'Though', 'Because',
+  ]);
 
   for (const sentence of splitSentences(reply)) {
     if (!claimCue.test(sentence)) continue;
@@ -115,10 +125,16 @@ export function containsFabricatedObjectMemoryClaim(
     if (/\b(?:do|did|would|can|could)\s+you\s+(?:still\s+)?(?:remember|recall)\b/i.test(sentence)) continue;
     if (/\bI\s+wonder\b/i.test(sentence)) continue;
 
-    const words = sentence.replace(/[\u2018\u2019]/g, "'").split(/\s+/);
-    for (let i = 1; i < words.length; i++) {
-      const word = words[i].replace(/^["'(\u201c]+|[^A-Za-z']+$/g, '');
-      if (!/^[A-Z][a-z']+/.test(word) || ignoredCaps.has(word)) continue;
+    const words =
+      sentence
+        .replace(/[\u2018\u2019]/g, "'")
+        .match(/[\p{L}]+(?:'\p{L}+)*/gu) ?? [];
+    for (let i = 0; i < words.length; i++) {
+      const raw = words[i];
+      if (!/^\p{Lu}/u.test(raw)) continue;
+      const word = raw.replace(/'s$/i, '');
+      if (ignoredCaps.has(raw) || ignoredCaps.has(word)) continue;
+      if (i === 0 && sentenceStarterWords.has(word)) continue;
       const norm = normalizeForEvidence(word);
       if (!norm) continue;
       if (!transcriptNorm.includes(` ${norm} `) && !objectNorm.includes(` ${norm} `)) {
@@ -128,6 +144,16 @@ export function containsFabricatedObjectMemoryClaim(
 
     for (const num of numbersIn(sentence)) {
       if (!transcriptNorm.includes(` ${num} `) && !transcriptNorm.includes(` ${num}s `)) return true;
+    }
+
+    for (const spokenWord of spokenNumberWordsIn(sentence)) {
+      const digits = spokenNumberDigits(spokenWord);
+      if (
+        !transcriptNorm.includes(` ${spokenWord} `) &&
+        !(digits && transcriptNorm.includes(` ${digits} `))
+      ) {
+        return true;
+      }
     }
 
     for (const group of relationshipGroupsIn(sentence)) {
@@ -201,10 +227,10 @@ interface FactCheckContext {
   notes: { droppedUnverified: string[]; demotedToUncertain: string[] };
 }
 
-/** Sentences of the source message that mention the value. */
-function sentencesMentioning(source: string, value: string): string[] {
+/** Local clauses of the source message that actually mention the value. */
+function segmentsMentioning(source: string, value: string): string[] {
   const valueTokens = contentTokens(value);
-  return splitSentences(source).filter((s) => {
+  return splitEvidenceSegments(source).filter((s) => {
     if (textContainsPhrase(s, value)) return true;
     if (valueTokens.length === 0) return false;
     return allContentWordsPresent(value, s);
@@ -254,17 +280,28 @@ function verifyTraceableFacts(
       continue;
     }
 
-    const evidenceSentences = sentencesMentioning(source, value);
-    const excerpt = rawExcerpt || evidenceSentences[0] || value;
+    const localSegments = segmentsMentioning(source, value);
 
-    // 4. Hedged statements are never confirmed facts.
+    // 3b. Negated statements ("never gave me", "wasn't from") are not confirmed facts.
+    if (isValueLocallyNegated(value, source)) {
+      ctx.notes.droppedUnverified.push(value);
+      continue;
+    }
+
+    const excerpt = rawExcerpt || localSegments[0] || value;
+
+    // 4. Hedged statements are never confirmed facts. Scope the hedge check to
+    // the local clause(s) mentioning this value, not an unrelated clause in the
+    // same sentence or a broad model-supplied full-sentence excerpt.
     let confidence: 'confirmed' | 'uncertain' =
       rec.confidence === 'confirmed' || rec.confidence === 'uncertain'
         ? rec.confidence
         : defaultConfidence;
     if (defaultConfidence === 'uncertain') confidence = 'uncertain';
     const hedged =
-      hasHedge(excerpt) || evidenceSentences.some((s) => hasHedge(s));
+      localSegments.length > 0
+        ? localSegments.some((s) => hasHedge(s))
+        : hasHedge(excerpt);
     const wasConfirmed = confidence === 'confirmed';
     if (hedged) confidence = 'uncertain';
 
@@ -375,6 +412,24 @@ export function validateConfirmedMemoryRecord(
         category,
         rawText: source.trim(),
       });
+    }
+  }
+
+  // Merge deterministic correction extraction over the user's actual messages so
+  // a model that omits an explicit correction cannot leave stale values confirmed.
+  for (const [messageId, text] of userMessages) {
+    for (const localCorr of extractCorrectionsFromMessage({
+      id: messageId,
+      sender: 'person',
+      text,
+      timestamp: '',
+    })) {
+      const duplicate = userCorrections.some(
+        (c) =>
+          c.correctedValue.toLowerCase() === localCorr.correctedValue.toLowerCase() &&
+          (c.replacedValue ?? '').toLowerCase() === (localCorr.replacedValue ?? '').toLowerCase()
+      );
+      if (!duplicate) userCorrections.push(localCorr);
     }
   }
 

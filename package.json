@@ -8,9 +8,13 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "test": "vitest run",
+    "eval": "vitest run --config vitest.eval.config.ts",
+    "eval:types": "tsc --noEmit -p tsconfig.eval.json",
     "preview": "vite preview"
   },
   "dependencies": {
+    "idb-keyval": "^6.3.0",
+    "jszip": "^3.10.2",
     "lucide-react": "^1.94.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"

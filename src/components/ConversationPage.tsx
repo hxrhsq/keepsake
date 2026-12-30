@@ -1,5 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, BookOpen, Feather, Send } from 'lucide-react';
+import { ArrowLeft, BookOpen, Feather, Mic, MicOff, Send, Volume2, VolumeX } from 'lucide-react';
+import {
+  createSpeechSession,
+  grantVoiceConsent,
+  hasVoiceConsent,
+  isSpeechRecognitionSupported,
+  isSpeechSynthesisSupported,
+  mergeTranscript,
+  speakText,
+  stopSpeaking,
+} from '../services/speech';
+import type { SpeechSession } from '../services/speech';
 import type {
   ConversationMessage,
   EngineExecutionMode,
@@ -50,8 +61,17 @@ export function ConversationPage({
 }: ConversationPageProps) {
   const [draftInput, setDraftInput] = useState('');
   const [showOverwritePrompt, setShowOverwritePrompt] = useState(false);
+  const [isListening, setIsListening] = useState(false);
+  const [readQuestionsAloud, setReadQuestionsAloud] = useState(false);
+  const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
+  const [showVoiceConsent, setShowVoiceConsent] = useState(false);
+  const [speechInputSupported] = useState(() => isSpeechRecognitionSupported());
+  const [speechOutputSupported] = useState(() => isSpeechSynthesisSupported());
   const endOfMessagesRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const speechSessionRef = useRef<SpeechSession | null>(null);
+  const speechBaseRef = useRef('');
+  const spokenMessageIdRef = useRef<string | null>(null);
 
   const userTurnCount = messages.filter((m) => m.sender === 'person').length;
   const canGenerateStory = userTurnCount >= 1 && !isObjectThinking && !isSynthesizing;
@@ -60,10 +80,98 @@ export function ConversationPage({
     endOfMessagesRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
   }, [messages.length, isObjectThinking]);
 
+  // Voice is always optional: release the microphone and any playback on unmount.
+  useEffect(() => {
+    return () => {
+      speechSessionRef.current?.stop();
+      speechSessionRef.current = null;
+      stopSpeaking();
+    };
+  }, []);
+
+  // Read each new object question aloud, at most once per message.
+  useEffect(() => {
+    if (!readQuestionsAloud || !speechOutputSupported) return;
+
+    let latestObjectMessage: ConversationMessage | null = null;
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      if (messages[i].sender === 'object') {
+        latestObjectMessage = messages[i];
+        break;
+      }
+    }
+
+    if (!latestObjectMessage || spokenMessageIdRef.current === latestObjectMessage.id) return;
+    spokenMessageIdRef.current = latestObjectMessage.id;
+    speakText(latestObjectMessage.text);
+  }, [messages, readQuestionsAloud, speechOutputSupported]);
+
+  const stopListening = () => {
+    speechSessionRef.current?.stop();
+    speechSessionRef.current = null;
+    setIsListening(false);
+  };
+
+  const startListening = () => {
+    if (!speechInputSupported || isObjectThinking || isSynthesizing) return;
+    speechBaseRef.current = draftInput;
+    setVoiceNotice(null);
+
+    const session = createSpeechSession({
+      onTranscript: (text, isFinal) => {
+        if (isFinal) {
+          speechBaseRef.current = mergeTranscript(speechBaseRef.current, text);
+          setDraftInput(speechBaseRef.current);
+        } else {
+          setDraftInput(mergeTranscript(speechBaseRef.current, text));
+        }
+      },
+      onError: (message) => {
+        setVoiceNotice(message);
+        stopListening();
+      },
+      onEnd: () => {
+        speechSessionRef.current = null;
+        setIsListening(false);
+      },
+    });
+
+    if (!session) {
+      setVoiceNotice('Speech input is not available in this browser. You can keep typing.');
+      return;
+    }
+
+    speechSessionRef.current = session;
+    setIsListening(true);
+  };
+
+  const handleVoiceButtonClick = () => {
+    if (isListening) {
+      stopListening();
+      return;
+    }
+    if (hasVoiceConsent()) {
+      startListening();
+      return;
+    }
+    setShowVoiceConsent(true);
+  };
+
+  const handleToggleReadAloud = () => {
+    if (readQuestionsAloud) {
+      stopSpeaking();
+      setReadQuestionsAloud(false);
+      return;
+    }
+    setReadQuestionsAloud(true);
+  };
+
   const handleSend = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     const trimmed = draftInput.trim();
     if (!trimmed || isObjectThinking || isSynthesizing) return;
+    if (isListening) stopListening();
+    speechBaseRef.current = '';
     setDraftInput('');
     onSendMessage(trimmed);
     setTimeout(() => textareaRef.current?.focus(), 20);
@@ -146,6 +254,19 @@ export function ConversationPage({
             >
               <BookOpen size={15} />
               <span>Open Story Card</span>
+            </button>
+          )}
+
+          {speechOutputSupported && (
+            <button
+              id="toggle-read-aloud-btn"
+              type="button"
+              className="btn-ghost"
+              aria-pressed={readQuestionsAloud}
+              onClick={handleToggleReadAloud}
+            >
+              {readQuestionsAloud ? <VolumeX size={15} /> : <Volume2 size={15} />}
+              <span>{readQuestionsAloud ? 'Stop reading aloud' : 'Read questions aloud'}</span>
             </button>
           )}
         </div>
@@ -256,11 +377,30 @@ export function ConversationPage({
                   : 'Add a detail, or compile your card whenever you\'re ready...'
               }
               value={draftInput}
-              onChange={(e) => setDraftInput(e.target.value)}
+              onChange={(e) => {
+                setDraftInput(e.target.value);
+                // Keep the spoken-text anchor in sync when the user types mid-recording.
+                if (isListening) speechBaseRef.current = e.target.value;
+              }}
               onKeyDown={handleKeyDown}
               disabled={isObjectThinking || isSynthesizing}
               maxLength={2000}
             />
+            {speechInputSupported && (
+              <button
+                id="voice-input-btn"
+                type="button"
+                className={`btn-secondary${isListening ? ' voice-listening' : ''}`}
+                style={{ padding: '0.82rem 0.95rem', flexShrink: 0 }}
+                onClick={handleVoiceButtonClick}
+                disabled={isObjectThinking || isSynthesizing}
+                aria-pressed={isListening}
+                aria-label={isListening ? 'Stop speaking' : 'Speak your answer'}
+              >
+                {isListening ? <MicOff size={16} /> : <Mic size={16} />}
+                <span>{isListening ? 'Stop' : 'Speak'}</span>
+              </button>
+            )}
             <button
               id="send-memory-btn"
               type="submit"
@@ -273,6 +413,50 @@ export function ConversationPage({
               <span>Send</span>
             </button>
           </div>
+
+          {showVoiceConsent && (
+            <div className="voice-consent-box" role="alert">
+              <p>
+                Speaking uses your browser&apos;s built-in speech recognition. Keepsake does not
+                record or upload audio, but your browser vendor (for example Google in Chrome)
+                may process the audio on its own servers. You can keep typing instead.
+              </p>
+              <div className="voice-consent-actions">
+                <button
+                  id="voice-consent-accept-btn"
+                  type="button"
+                  className="btn-terracotta"
+                  onClick={() => {
+                    grantVoiceConsent();
+                    setShowVoiceConsent(false);
+                    startListening();
+                  }}
+                >
+                  Start speaking
+                </button>
+                <button
+                  id="voice-consent-cancel-btn"
+                  type="button"
+                  className="btn-ghost"
+                  onClick={() => setShowVoiceConsent(false)}
+                >
+                  Keep typing
+                </button>
+              </div>
+            </div>
+          )}
+
+          {isListening && (
+            <p className="voice-notice" role="status">
+              Listening… your words appear in the box above. Edit anything before sending.
+            </p>
+          )}
+
+          {voiceNotice && (
+            <p className="voice-notice" role="status">
+              {voiceNotice}
+            </p>
+          )}
         </form>
       </section>
     </main>

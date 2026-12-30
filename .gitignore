@@ -13,6 +13,9 @@ dist-ssr
 .eval-build
 *.local
 
+# Local evaluation reports (never uploaded, never committed)
+evals/reports/
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

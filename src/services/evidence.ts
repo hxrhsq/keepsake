@@ -72,10 +72,12 @@ const IRREGULAR_FORMS: Record<string, string> = {
 
 export function normalizeForEvidence(text: string): string {
   return text
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
     .toLowerCase()
     .replace(/[\u2018\u2019\u02bc]/g, "'")
     .replace(/[\u201c\u201d]/g, '"')
-    .replace(/[^a-z0-9'\s]/g, ' ')
+    .replace(/[^\p{L}\p{N}'\s]/gu, ' ')
     .replace(/'s\b/g, '')
     .replace(/(^|\s)'+|'+(?=\s|$)/g, ' ')
     .replace(/\s+/g, ' ')
@@ -237,6 +239,114 @@ export function knownPlacesIn(text: string): string[] {
 
 export function numbersIn(text: string): string[] {
   return Array.from(new Set(text.match(/\b\d+(?:s)?\b/g) ?? [])).map((n) => n.replace(/s$/, ''));
+}
+
+const SPOKEN_NUMBER_WORDS: Record<string, string> = {
+  two: '2', three: '3', four: '4', five: '5', six: '6', seven: '7', eight: '8', nine: '9',
+  ten: '10', eleven: '11', twelve: '12', thirteen: '13', fourteen: '14', fifteen: '15',
+  sixteen: '16', seventeen: '17', eighteen: '18', nineteen: '19', twenty: '20',
+  thirty: '30', forty: '40', fifty: '50', sixty: '60', seventy: '70', eighty: '80', ninety: '90',
+};
+
+/** Returns lowercase spelled-out number words (e.g. "seven", "twenty") found in text. */
+export function spokenNumberWordsIn(text: string): string[] {
+  const norm = normalizeForEvidence(text);
+  const found = new Set<string>();
+  for (const token of norm.split(' ')) {
+    if (SPOKEN_NUMBER_WORDS[token]) found.add(token);
+  }
+  return Array.from(found);
+}
+
+export function spokenNumberDigits(word: string): string | undefined {
+  return SPOKEN_NUMBER_WORDS[word.toLowerCase()];
+}
+
+export const NEGATION_WORDS = new Set([
+  'not', 'never', 'no', 'neither', 'nobody', 'none', 'nowhere',
+]);
+
+/** Expands common English contractions so "didn't" is seen as "did not". */
+function expandContractions(text: string): string {
+  return text
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/\bwon't\b/gi, 'will not')
+    .replace(/\bcan't\b/gi, 'can not')
+    .replace(/n't\b/gi, ' not');
+}
+
+export function hasLocalNegation(text: string): boolean {
+  const norm = normalizeForEvidence(expandContractions(text));
+  for (const token of norm.split(' ')) {
+    if (NEGATION_WORDS.has(token)) return true;
+  }
+  return false;
+}
+
+/**
+ * Splits a message into small local clauses at sentence punctuation, commas,
+ * dashes and contrast conjunctions, so a hedge/negation about one clause does
+ * not bleed into a different clause that states a certain fact.
+ */
+export function splitEvidenceSegments(text: string): string[] {
+  return text
+    .split(
+      /\s*,\s*(?:but|though|although|however|yet)\s+|\s*,\s*|(?<=[.!?;])\s*|\s*[—–]\s*|\s+(?:but|though|although|however|yet)\s+/i
+    )
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/**
+ * True when `value` is asserted with local negation in `source` (e.g. value
+ * "My dad gave me this camera" from "My dad never gave me this camera").
+ * A trailing negation belonging to another token ("Seattle not Portland" for
+ * value "Seattle") does not negate the leading value.
+ */
+export function isValueLocallyNegated(value: string, source: string): boolean {
+  const valueAnchors = contentTokens(value);
+  if (valueAnchors.length === 0) return false;
+
+  const segments = splitEvidenceSegments(source).filter(
+    (seg) => textContainsPhrase(seg, value) || allContentWordsPresent(value, seg)
+  );
+  const toCheck = segments.length > 0 ? segments : [source];
+
+  for (const segment of toCheck) {
+    const stems = normalizeForEvidence(expandContractions(segment))
+      .split(' ')
+      .filter(Boolean)
+      .map((w) => stemWord(w));
+
+    // Find ordered positions of the value's content anchors in the segment.
+    const positions: number[] = [];
+    let cursor = 0;
+    let matchedAll = true;
+    for (const anchor of valueAnchors) {
+      let found = -1;
+      for (let i = cursor; i < stems.length; i++) {
+        if (stems[i] === anchor || relationshipGroupForToken(stems[i]) === relationshipGroupForToken(anchor) && relationshipGroupForToken(anchor) !== null) {
+          found = i;
+          break;
+        }
+      }
+      if (found === -1) {
+        matchedAll = false;
+        break;
+      }
+      positions.push(found);
+      cursor = found + 1;
+    }
+    if (!matchedAll || positions.length === 0) continue;
+
+    const firstPos = positions[0];
+    const lastPos = positions[positions.length - 1];
+    const lowerBound = Math.max(0, firstPos - 4);
+    for (let i = lowerBound; i <= lastPos && i < stems.length; i++) {
+      if (NEGATION_WORDS.has(stems[i])) return true;
+    }
+  }
+  return false;
 }
 
 /** Drops a leading possessive like "my"/"our" so "my dad" and "dad" compare equal. */

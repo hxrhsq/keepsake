@@ -106,7 +106,7 @@ describe('Conversation Memory & Context Continuity', () => {
       expect(payload.object.archetype).toBe('jacket');
       expect(payload.object.personalityTraits).toContain('confident');
       expect(payload.messages).toHaveLength(2);
-      expect(payload.memoryState.entitiesConfirmed.places[0].value).toBe('Chicago');
+      expect(payload.memoryState).toBeUndefined();
 
       return new Response(
         JSON.stringify({

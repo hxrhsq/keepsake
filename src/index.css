@@ -1599,3 +1599,363 @@ textarea {
   }
 }
 
+
+/* ---- Fact confirmation gate ---- */
+.fact-gate-container {
+  max-width: 46rem;
+  margin: 0 auto;
+  padding: 2.5rem 1.5rem 4rem;
+}
+
+.fact-gate-header {
+  text-align: center;
+  margin-bottom: 2rem;
+}
+
+.fact-gate-group {
+  margin-bottom: 1.75rem;
+}
+
+.fact-gate-group-title {
+  font-size: 0.82rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #7a6f62;
+  margin-bottom: 0.75rem;
+  border-bottom: 1px solid #e3dccf;
+  padding-bottom: 0.4rem;
+}
+
+.fact-gate-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.fact-gate-row {
+  background: #fbf8f3;
+  border: 1px solid #e6dfd2;
+  border-radius: 8px;
+  padding: 0.75rem 0.9rem;
+}
+
+.fact-gate-row.is-excluded {
+  opacity: 0.55;
+}
+
+.fact-gate-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.fact-gate-check input {
+  margin-top: 0.25rem;
+}
+
+.fact-gate-value {
+  font-size: 1rem;
+}
+
+.fact-gate-excerpt {
+  margin: 0.35rem 0 0 1.6rem;
+  font-size: 0.86rem;
+  color: #6d6458;
+  font-style: italic;
+}
+
+.fact-gate-turn {
+  font-style: normal;
+  color: #8a8072;
+}
+
+.fact-gate-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0.4rem 0 0 1.6rem;
+  align-items: center;
+}
+
+.fact-badge {
+  font-size: 0.72rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 0.15rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid #d8cfc0;
+  color: #6d6458;
+  background: #fff;
+}
+
+.fact-badge.is-certain {
+  border-color: #9db89a;
+  color: #3f6a3c;
+}
+
+.fact-badge.is-uncertain {
+  border-color: #d9b98a;
+  color: #8a5a1d;
+}
+
+.fact-badge.is-excluded {
+  border-color: #c9c0b4;
+  color: #8b8377;
+}
+
+.fact-upgrade-btn {
+  font-size: 0.78rem;
+  padding: 0.2rem 0.55rem;
+}
+
+.fact-gate-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+  justify-content: center;
+  margin-top: 2rem;
+}
+
+.fact-gate-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+  color: #6d6458;
+}
+
+.fact-gate-empty {
+  text-align: center;
+  color: #6d6458;
+  padding: 1.5rem;
+  border: 1px dashed #d8cfc0;
+  border-radius: 8px;
+}
+
+.fact-gate-automatic .fact-gate-value {
+  font-weight: 600;
+}
+
+/* ---- Provenance highlights and transparency panel ---- */
+.provenance-wrap {
+  position: relative;
+  display: inline;
+}
+
+.provenance-mark {
+  background: none;
+  border: none;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  border-bottom: 1.5px dotted #b99a6b;
+  text-decoration: none;
+}
+
+.provenance-mark:hover,
+.provenance-mark.is-open {
+  background: #f6ecd8;
+  border-bottom-style: solid;
+}
+
+.provenance-popover {
+  position: absolute;
+  left: 0;
+  top: 1.6em;
+  z-index: 30;
+  display: block;
+  width: min(22rem, 78vw);
+  background: #fffdf8;
+  border: 1px solid #dccfb8;
+  border-radius: 8px;
+  padding: 0.65rem 0.8rem;
+  box-shadow: 0 8px 24px rgba(60, 45, 20, 0.16);
+  font-style: normal;
+  font-size: 0.85rem;
+  line-height: 1.45;
+  text-align: left;
+}
+
+.provenance-popover-title {
+  display: block;
+  font-weight: 600;
+  margin-bottom: 0.25rem;
+}
+
+.provenance-popover-quote {
+  display: block;
+  color: #5d554a;
+  font-style: italic;
+}
+
+.provenance-popover-meta {
+  display: block;
+  margin-top: 0.3rem;
+  font-size: 0.76rem;
+  color: #8a8072;
+}
+
+.provenance-panel {
+  margin: 1.5rem auto 0;
+  max-width: 38rem;
+  border-top: 1px solid #e3dccf;
+  padding-top: 0.9rem;
+}
+
+.provenance-panel > summary {
+  cursor: pointer;
+  font-size: 0.9rem;
+  color: #5d554a;
+}
+
+.provenance-panel-section {
+  margin-top: 0.9rem;
+}
+
+.provenance-panel-heading {
+  font-size: 0.78rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #7a6f62;
+  margin-bottom: 0.45rem;
+}
+
+.provenance-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.provenance-list li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: baseline;
+  font-size: 0.86rem;
+}
+
+.provenance-list-value {
+  font-weight: 600;
+}
+
+.provenance-list-quote {
+  color: #5d554a;
+  font-style: italic;
+}
+
+.provenance-list-meta {
+  font-size: 0.76rem;
+  color: #8a8072;
+}
+
+.provenance-panel-empty {
+  margin-top: 0.8rem;
+  font-size: 0.86rem;
+  color: #6d6458;
+}
+
+.provenance-panel-note {
+  margin-top: 0.8rem;
+  font-size: 0.85rem;
+  color: #3f6a3c;
+}
+
+/* ---- Draft resume banner and collection actions ---- */
+.draft-resume-banner {
+  max-width: 46rem;
+  margin: 1rem auto 0;
+  padding: 0.8rem 1rem;
+  background: #fbf8f3;
+  border: 1px solid #e0d6c4;
+  border-radius: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.draft-resume-text {
+  font-size: 0.9rem;
+  color: #4b443a;
+}
+
+.draft-resume-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.collection-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+}
+
+@media print {
+  .provenance-popover,
+  .fact-upgrade-btn,
+  .draft-resume-banner {
+    display: none !important;
+  }
+
+  .provenance-mark {
+    border-bottom: none !important;
+    background: none !important;
+  }
+}
+
+/* ---- Voice input and read-aloud controls ---- */
+.voice-listening {
+  border-color: #b5543a;
+  color: #8f3d27;
+  background: #fdf1ec;
+}
+
+.voice-consent-box {
+  margin-top: 0.7rem;
+  padding: 0.8rem 0.95rem;
+  background: #fbf8f3;
+  border: 1px solid #e0d6c4;
+  border-radius: 8px;
+  font-size: 0.88rem;
+  color: #4b443a;
+}
+
+.voice-consent-box p {
+  margin: 0 0 0.65rem;
+  line-height: 1.5;
+}
+
+.voice-consent-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+}
+
+.voice-notice {
+  margin: 0.55rem 0 0;
+  font-size: 0.84rem;
+  color: #6d6458;
+}
+
+@media print {
+  #voice-input-btn,
+  #toggle-read-aloud-btn,
+  #read-story-aloud-btn,
+  .voice-consent-box,
+  .voice-notice {
+    display: none !important;
+  }
+}

@@ -6,9 +6,9 @@
   "description": "AWS Lambda + Amazon API Gateway + Amazon Bedrock (+ optional S3 & DynamoDB) backend for Keepsake",
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "build": "npm run typecheck && esbuild src/handler.ts --bundle --platform=node --target=node22 --format=esm --outfile=dist/handler.mjs --external:@aws-sdk/*",
-    "eval:bedrock": "esbuild scripts/bedrock-eval.ts --bundle --platform=node --target=node22 --format=esm --outfile=.eval-build/bedrock-eval.mjs --external:@aws-sdk/* && node .eval-build/bedrock-eval.mjs",
-    "dev:api": "esbuild scripts/local-api.ts --bundle --platform=node --target=node22 --format=esm --outfile=.eval-build/local-api.mjs --external:@aws-sdk/* && node .eval-build/local-api.mjs"
+    "build": "npm run typecheck && esbuild src/handler.ts --bundle --platform=node --target=node22 --format=esm --minify --outfile=dist/handler.mjs --banner:js=\"import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);\"",
+    "eval:bedrock": "esbuild scripts/bedrock-eval.ts --bundle --platform=node --target=node22 --format=esm --outfile=.eval-build/bedrock-eval.mjs --banner:js=\"import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);\" && node .eval-build/bedrock-eval.mjs",
+    "dev:api": "esbuild scripts/local-api.ts --bundle --platform=node --target=node22 --format=esm --outfile=.eval-build/local-api.mjs --banner:js=\"import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);\" && node .eval-build/local-api.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-bedrock-runtime": "^3.700.0",

@@ -143,17 +143,45 @@ const NON_PLACE_PROPER_WORDS = new Set([
   'Nothing',
 ]);
 
+/**
+ * Unicode-aware building blocks.
+ *
+ * `[A-Z][a-z]+` and `\b` only understand ASCII letters, so an accented name or
+ * place used to be cut short (`Zoë` → `Zo`, `Montréal` → `Montr`). `\b` stays
+ * ASCII-only even under the `u` flag, so word boundaries are expressed as
+ * "not preceded / not followed by a letter or digit" look-arounds instead.
+ */
+const NAME_TOKEN = '\\p{Lu}\\p{Ll}+';
+const NAME_TOKEN_BOUNDED = '\\p{Lu}\\p{Ll}{2,18}';
+/** Characters allowed inside a short correction label ("Seattle", "my aunt Zoë"). */
+const LABEL_CHARS = "[\\p{L}\\p{N}'\\u2019\\s]";
+const NOT_AFTER_WORD = '(?<![\\p{L}\\p{N}])';
+const NOT_BEFORE_WORD = '(?![\\p{L}\\p{N}])';
+const unicodePattern = (source: string): RegExp => new RegExp(source, 'gu');
+
 const RELATIONSHIP_PATTERNS: RegExp[] = [
-  /\b[Mm]y\s+(?:late\s+)?(?:grandmother|grandma|nan|nana|oma)(?:\s+[A-Z][a-z]+)?\b/g,
-  /\b[Mm]y\s+(?:late\s+)?(?:grandfather|grandpa|granddad|opa)(?:\s+[A-Z][a-z]+)?\b/g,
-  /\b[Mm]y\s+(?:late\s+)?(?:dad|father|pop|pops)\b/g,
-  /\b[Mm]y\s+(?:late\s+)?(?:mom|mum|mother)\b/g,
-  /\b[Mm]y\s+(?:older\s+|younger\s+|twin\s+|little\s+|big\s+)?(?:sister|brother)(?:\s+[A-Z][a-z]+)?\b/g,
-  /\b[Mm]y\s+(?:best\s+friend|childhood\s+friend|close\s+friend|college\s+roommate|roommate|flatmate|housemate)(?:\s+[A-Z][a-z]+)?\b/g,
-  /\b[Mm]y\s+friend\s+[A-Z][a-z]+\b/g,
-  /\b[Mm]y\s+(?:partner|wife|husband|spouse|fianc[eé]e?|girlfriend|boyfriend|ex-partner|ex-boyfriend|ex-girlfriend|ex)\b/g,
-  /\b[Mm]y\s+(?:aunt|uncle|cousin|niece|nephew|daughter|son|parents|grandparents)(?:\s+[A-Z][a-z]+)?\b/g,
-  /\b(?:Aunt|Uncle|Grandma|Grandpa)\s+[A-Z][a-z]+\b/g,
+  unicodePattern(
+    `${NOT_AFTER_WORD}[Mm]y\\s+(?:late\\s+)?(?:grandmother|grandma|nan|nana|oma)(?:\\s+${NAME_TOKEN})?${NOT_BEFORE_WORD}`
+  ),
+  unicodePattern(
+    `${NOT_AFTER_WORD}[Mm]y\\s+(?:late\\s+)?(?:grandfather|grandpa|granddad|opa)(?:\\s+${NAME_TOKEN})?${NOT_BEFORE_WORD}`
+  ),
+  unicodePattern(`${NOT_AFTER_WORD}[Mm]y\\s+(?:late\\s+)?(?:dad|father|pop|pops)${NOT_BEFORE_WORD}`),
+  unicodePattern(`${NOT_AFTER_WORD}[Mm]y\\s+(?:late\\s+)?(?:mom|mum|mother)${NOT_BEFORE_WORD}`),
+  unicodePattern(
+    `${NOT_AFTER_WORD}[Mm]y\\s+(?:older\\s+|younger\\s+|twin\\s+|little\\s+|big\\s+)?(?:sister|brother)(?:\\s+${NAME_TOKEN})?${NOT_BEFORE_WORD}`
+  ),
+  unicodePattern(
+    `${NOT_AFTER_WORD}[Mm]y\\s+(?:best\\s+friend|childhood\\s+friend|close\\s+friend|college\\s+roommate|roommate|flatmate|housemate)(?:\\s+${NAME_TOKEN})?${NOT_BEFORE_WORD}`
+  ),
+  unicodePattern(`${NOT_AFTER_WORD}[Mm]y\\s+friend\\s+${NAME_TOKEN}${NOT_BEFORE_WORD}`),
+  unicodePattern(
+    `${NOT_AFTER_WORD}[Mm]y\\s+(?:partner|wife|husband|spouse|fianc[eé]e?|girlfriend|boyfriend|ex-partner|ex-boyfriend|ex-girlfriend|ex)${NOT_BEFORE_WORD}`
+  ),
+  unicodePattern(
+    `${NOT_AFTER_WORD}[Mm]y\\s+(?:aunt|uncle|cousin|niece|nephew|daughter|son|parents|grandparents)(?:\\s+${NAME_TOKEN})?${NOT_BEFORE_WORD}`
+  ),
+  unicodePattern(`${NOT_AFTER_WORD}(?:Aunt|Uncle|Grandma|Grandpa)\\s+${NAME_TOKEN}${NOT_BEFORE_WORD}`),
 ];
 
 const EVENT_PATTERNS: Array<{ regex: RegExp; label?: string }> = [
@@ -172,10 +200,35 @@ const EVENT_PATTERNS: Array<{ regex: RegExp; label?: string }> = [
 ];
 
 const UNCERTAINTY_CUE_REGEX =
-  /\b(maybe|perhaps|probably|possibly|i\s+think|i\s+believe|not\s+(?:really\s+)?sure|might\s+have\s+been|could\s+have\s+been|around\s+\d{4}|roughly|i\s+guess|can't\s+(?:really\s+)?remember|don't\s+(?:really\s+)?remember)\b/i;
+  /\b(maybe|perhaps|probably|possibly|i\s+think|i\s+believe|not\s+(?:really\s+)?sure|might\s+have\s+been|could\s+have\s+been|around\s+\d{4}|roughly|i\s+guess|can['\u2019]?t\s+(?:really\s+)?remember|don['\u2019]?t\s+(?:really\s+)?remember)\b/i;
 
-const NON_ANSWER_REGEX =
-  /^(?:honestly\s*,?\s*)?(?:i\s+)?(?:don'?t\s+(?:really\s+)?(?:remember|know|recall)|can'?t\s+(?:really\s+)?(?:remember|recall|say)|not\s+(?:really\s+)?sure|no\s+idea|hard\s+to\s+say|nothing\s+(?:specific|comes\s+to\s+mind)|i\s+forgot|skip|pass)[.!?]*$/i;
+/**
+ * Typographic apostrophes (`’`) are common in real transcripts and used to slip
+ * past every `don'?t` pattern, so they are normalised to `'` before matching.
+ */
+const NORMALIZE_APOSTROPHES = /[\u2018\u2019\u02BC]/g;
+
+const DECLINE_LEAD =
+  '(?:honestly|really|actually|truly|well|oh|um|hmm|yeah|yes|yep|no|nope|ok|okay|sorry)';
+const DECLINE_ADVERB = '(?:really|honestly|actually|truly|definitely)';
+const DECLINE_TAIL = '(?:\\s*,?\\s*(?:sorry|thanks|thank\\s+you|no\\s+worries))?';
+
+/**
+ * Whole-message declines only. The entire message must be a refusal to answer,
+ * optionally wrapped in filler words ("I really don't know.", "No, I can't
+ * recall, sorry."). Staying anchored is what keeps an answer that merely starts
+ * with a decline — "I don't know the name of the shop" — out of this pattern.
+ */
+const NON_ANSWER_REGEX = new RegExp(
+  `^(?:${DECLINE_LEAD}\\s*,?\\s*)*(?:i\\s+)?(?:${DECLINE_ADVERB}\\s+)*` +
+    `(?:don'?t\\s+(?:${DECLINE_ADVERB}\\s+)*(?:remember|know|recall)` +
+    `|can'?t\\s+(?:${DECLINE_ADVERB}\\s+)*(?:remember|recall|say)` +
+    `|not\\s+(?:${DECLINE_ADVERB}\\s+)*sure` +
+    `|no\\s+idea|hard\\s+to\\s+say|nothing\\s+(?:specific|comes\\s+to\\s+mind)` +
+    `|i\\s+forgot|skip|pass)` +
+    `${DECLINE_TAIL}[.!?]*$`,
+  'i'
+);
 
 function formatLabel(raw: string): string {
   const trimmed = raw.trim().replace(/[.,!?;:]+$/, '');
@@ -185,7 +238,7 @@ function formatLabel(raw: string): string {
 
 function splitIntoClauses(text: string): string[] {
   return text
-    .split(/(?<=[.!?])\s+|;\s+|\s+—\s+/)
+    .split(/(?<=[.!?])\s+|;\s*|\s+—\s+|,\s*(?:but|though|although)\s+/i)
     .map((s) => s.trim())
     .filter(Boolean);
 }
@@ -203,11 +256,14 @@ function isClauseUncertain(clause: string, value: string): boolean {
 }
 
 export function isNonAnswerOrDecline(text: string): boolean {
-  const cleaned = text.trim();
+  const cleaned = text.trim().replace(NORMALIZE_APOSTROPHES, "'");
   if (!cleaned) return true;
   if (NON_ANSWER_REGEX.test(cleaned)) return true;
 
-  // Short answers expressing inability to remember without adding new details
+  // Short answers expressing inability to remember without adding new details.
+  // "don't know" is deliberately absent here: "I don't know the name of the shop"
+  // is an answer with content, so only the anchored pattern above may treat a
+  // whole message as a decline.
   const words = cleaned.split(/\s+/);
   if (
     words.length <= 10 &&
@@ -261,8 +317,9 @@ export function extractPeopleFromText(text: string): string[] {
     }
   }
 
-  const namedPersonRegex =
-    /\b(?:with|from|named|called)\s+([A-Z][a-z]{2,18})(?:\s+and\s+([A-Z][a-z]{2,18}))?\b/g;
+  const namedPersonRegex = unicodePattern(
+    `${NOT_AFTER_WORD}(?:with|from|named|called)\\s+(${NAME_TOKEN_BOUNDED})(?:\\s+and\\s+(${NAME_TOKEN_BOUNDED}))?${NOT_BEFORE_WORD}`
+  );
   let match: RegExpExecArray | null;
   while ((match = namedPersonRegex.exec(text)) !== null) {
     const candidates = [match[1], match[2]].filter(Boolean) as string[];
@@ -291,15 +348,16 @@ export function extractPlacesFromText(text: string, knownPeople: string[] = []):
 
   for (const place of KNOWN_PLACES) {
     const escaped = place.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const re = new RegExp(`\\b${escaped}\\b`, 'i');
+    const re = new RegExp(`${NOT_AFTER_WORD}${escaped}${NOT_BEFORE_WORD}`, 'iu');
     const match = text.match(re);
     if (match) {
       pushUnique(match[0]);
     }
   }
 
-  const prepPlaceRegex =
-    /\b(?:in|to|across|around|near|outside|through|visit(?:ed|ing)?|left)\s+([A-Z][a-z]{2,18}(?:\s+[A-Z][a-z]{2,18})?)\b/g;
+  const prepPlaceRegex = unicodePattern(
+    `${NOT_AFTER_WORD}(?:in|to|across|around|near|outside|through|visit(?:ed|ing)?|left)\\s+(${NAME_TOKEN_BOUNDED}(?:\\s+${NAME_TOKEN_BOUNDED})?)${NOT_BEFORE_WORD}`
+  );
   let match: RegExpExecArray | null;
   while ((match = prepPlaceRegex.exec(text)) !== null) {
     const candidate = match[1].trim();
@@ -381,8 +439,10 @@ export function extractCorrectionsFromMessage(msg: ConversationMessage): UserCor
   const text = msg.text.trim();
 
   // Pattern 1: "<newValue>, not <oldValue>" or "<newValue> not <oldValue>"
-  const xNotYRegex =
-    /\b(?:actually|sorry|wait|no|i\s+meant|correction)[,:\s]+(?:it\s+was\s+|in\s+|from\s+)?([A-Za-z0-9'\s]{2,32}?),?\s+not\s+(?:in\s+|from\s+)?([A-Za-z0-9'\s]{2,32}?)(?:[.!?]|$)/gi;
+  const xNotYRegex = new RegExp(
+    `${NOT_AFTER_WORD}(?:actually|sorry|wait|no|i\\s+meant|correction)[,:\\s]+(?:it\\s+was\\s+|in\\s+|from\\s+)?(${LABEL_CHARS}{2,32}?),?\\s+not\\s+(?:in\\s+|from\\s+)?(${LABEL_CHARS}{2,32}?)(?:[.!?]|$)`,
+    'giu'
+  );
   let match: RegExpExecArray | null;
   while ((match = xNotYRegex.exec(text)) !== null) {
     const correctedValue = formatLabel(match[1]);
@@ -399,8 +459,10 @@ export function extractCorrectionsFromMessage(msg: ConversationMessage): UserCor
   }
 
   // Pattern 2: "not <oldValue> — <newValue>" / "not <oldValue>, it was <newValue>"
-  const notXButYRegex =
-    /\bnot\s+(?:in\s+|from\s+)?([A-Za-z0-9'\s]{2,28}?)(?:,\s*(?:it\s+was|but)\s+|\s+[—-]\s+|\s+but\s+)([A-Za-z0-9'\s]{2,28}?)(?:[.!?]|$)/gi;
+  const notXButYRegex = new RegExp(
+    `${NOT_AFTER_WORD}not\\s+(?:in\\s+|from\\s+)?(${LABEL_CHARS}{2,28}?)(?:,\\s*(?:it\\s+was|but)\\s+|\\s+[—-]\\s+|\\s+but\\s+)(${LABEL_CHARS}{2,28}?)(?:[.!?]|$)`,
+    'giu'
+  );
   while ((match = notXButYRegex.exec(text)) !== null) {
     const replacedValue = formatLabel(match[1]);
     const correctedValue = formatLabel(match[2]);
@@ -409,6 +471,36 @@ export function extractCorrectionsFromMessage(msg: ConversationMessage): UserCor
       replacedValue &&
       !corrections.some((c) => c.correctedValue.toLowerCase() === correctedValue.toLowerCase())
     ) {
+      corrections.push({
+        sourceMessageId: msg.id,
+        replacedValue,
+        correctedValue,
+        category: inferCorrectionCategory(correctedValue, replacedValue),
+        rawText: text,
+      });
+    }
+  }
+
+  // Pattern 1b: sentence-initial "<newValue>, not <oldValue>" without an explicit cue word,
+  // e.g. "It was Seattle, not Portland." or "Seattle, not Portland."
+  const plainXNotYRegex = new RegExp(
+    `(?:^|[.!?]\\s+)(?:it\\s+was\\s+|it\\s+is\\s+|in\\s+|from\\s+)?(\\p{L}[\\p{L}'\\u2019 -]{1,30}?)\\s*,?\\s+not\\s+(?:in\\s+|from\\s+)?(\\p{L}[\\p{L}'\\u2019 -]{1,30}?)(?:[.!?]|,|$)`,
+    'giu'
+  );
+  while ((match = plainXNotYRegex.exec(text)) !== null) {
+    const rawNew = match[1].trim();
+    const rawOld = match[2].trim();
+    const isConciseLabel = (v: string) =>
+      v.split(/\s+/).length <= 5 && !/\b(?:i|we|they)\b/i.test(v);
+    if (!isConciseLabel(rawNew) || !isConciseLabel(rawOld)) continue;
+    const correctedValue = formatLabel(rawNew);
+    const replacedValue = formatLabel(rawOld);
+    const duplicate = corrections.some(
+      (c) =>
+        c.correctedValue.toLowerCase() === correctedValue.toLowerCase() &&
+        (c.replacedValue ?? '').toLowerCase() === replacedValue.toLowerCase()
+    );
+    if (correctedValue && replacedValue && correctedValue.toLowerCase() !== replacedValue.toLowerCase() && !duplicate) {
       corrections.push({
         sourceMessageId: msg.id,
         replacedValue,
@@ -559,12 +651,10 @@ export function extractConfirmedMemoryRecord(
     if (!isNonAnswerOrDecline(trimmed)) {
       directStatements.push({ messageId: msg.id, text: trimmed });
     } else {
-      addUniqueFact(uncertainDetails, {
-        value: trimmed,
-        sourceMessageId: msg.id,
-        excerpt: trimmed,
-        confidence: 'uncertain',
-      });
+      // A refusal is not a fact. It used to be promoted into uncertainDetails,
+      // which put whole sentences like "I don't remember." into the fact
+      // confirmation list, provenance and the story card. Decline awareness now
+      // lives in ConversationMemoryState instead (see buildConversationMemoryState).
       continue;
     }
 
@@ -579,6 +669,10 @@ export function extractConfirmedMemoryRecord(
         removeSupersededFact(confirmedRelationships, corr.replacedValue);
         removeSupersededFact(confirmedLocations, corr.replacedValue);
         removeSupersededFact(confirmedDates, corr.replacedValue);
+        removeSupersededFact(confirmedEvents, corr.replacedValue);
+        // A corrected-away value must not survive as an uncertain detail either,
+        // otherwise the gate keeps offering it back to the owner.
+        removeSupersededFact(uncertainDetails, corr.replacedValue);
       }
     }
 
@@ -586,7 +680,10 @@ export function extractConfirmedMemoryRecord(
     for (const clause of clauses) {
       // Remove negated phrases like "not my dad" or "not Portland" before extracting entities
       const clauseWithoutNegated = clause.replace(
-        /\bnot\s+(?:in\s+|from\s+)?(?:my\s+)?[A-Za-z0-9'\s]{2,28}?(?=[,.;!?]|$)/gi,
+        new RegExp(
+          `${NOT_AFTER_WORD}not\\s+(?:in\\s+|from\\s+)?(?:my\\s+)?${LABEL_CHARS}{2,28}?(?=[,.;!?]|$)`,
+          'giu'
+        ),
         ''
       );
 
@@ -648,6 +745,7 @@ export function extractConfirmedMemoryRecord(
 
       const events = extractEventsFromText(clauseWithoutNegated);
       for (const ev of events) {
+        if (supersededInThisMessage.has(ev.toLowerCase())) continue;
         const uncertain = isClauseUncertain(clause, ev);
         const fact: TraceableFact = {
           value: ev,
@@ -680,6 +778,8 @@ export function extractConfirmedMemoryRecord(
         addUniqueFact(confirmedLocations, fact);
       } else if (corr.category === 'date') {
         addUniqueFact(confirmedDates, fact);
+      } else {
+        addUniqueFact(confirmedEvents, fact);
       }
     }
   }
@@ -811,6 +911,21 @@ export function buildConversationMemoryState(
       ])
     : [];
 
+  // Declines are conversation state, not facts: they never enter the memory
+  // record, but the object still needs to know the owner declined so it does not
+  // push the same question again.
+  const declineReferences: TraceableFact[] = messages
+    .filter((m) => m.sender === 'person' && m.text.trim() && isNonAnswerOrDecline(m.text))
+    .map((m) => {
+      const text = m.text.trim();
+      return {
+        value: text,
+        sourceMessageId: m.id,
+        excerpt: text,
+        confidence: 'uncertain' as const,
+      };
+    });
+
   const summaryParts: string[] = [];
   if (record.confirmedPeople.length > 0) {
     summaryParts.push(
@@ -833,8 +948,17 @@ export function buildConversationMemoryState(
     );
   }
   if (record.uncertainDetails.length > 0) {
+    summaryParts.push(`Uncertain details: ${record.uncertainDetails.length}.`);
+  }
+  if (declineReferences.length > 0) {
+    const countText =
+      declineReferences.length === 1
+        ? 'once'
+        : declineReferences.length === 2
+          ? 'twice'
+          : `${declineReferences.length} times`;
     summaryParts.push(
-      `Uncertain or unanswered items: ${record.uncertainDetails.length}.`
+      `The owner declined to answer ${countText}; accept it warmly and do not push.`
     );
   }
 
@@ -848,7 +972,7 @@ export function buildConversationMemoryState(
       events: record.confirmedEvents,
       dates: record.confirmedDates,
     },
-    unresolvedReferences: record.uncertainDetails,
+    unresolvedReferences: [...record.uncertainDetails, ...declineReferences],
     questionsAlreadyAsked: extractQuestionsAsked(messages),
     userCorrections: record.userCorrections,
     conversationSummary:

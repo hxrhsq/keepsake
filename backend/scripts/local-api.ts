@@ -12,6 +12,10 @@ import { createServer } from 'node:http';
 import { createLambdaHandler } from '../src/handler';
 
 const port = Number(process.env.PORT || 8787);
+// Bind to loopback only and allow only local Vite origins by default, so the
+// local API (backed by real AWS credentials) is not exposed to the LAN or
+// arbitrary websites open in the developer's browser.
+process.env.ALLOWED_ORIGIN ??= 'http://localhost:5173,http://127.0.0.1:5173';
 const handle = createLambdaHandler();
 
 const server = createServer((req, res) => {
@@ -33,6 +37,9 @@ const server = createServer((req, res) => {
     const result = await handle({
       rawPath: url.pathname,
       body: chunks.length ? Buffer.concat(chunks).toString('utf8') : null,
+      headers: Object.fromEntries(
+        Object.entries(req.headers).map(([k, v]) => [k, Array.isArray(v) ? v.join(', ') : v])
+      ),
       requestContext: {
         http: {
           method: req.method,
@@ -46,6 +53,6 @@ const server = createServer((req, res) => {
   });
 });
 
-server.listen(port, () => {
-  console.log(`Keepsake local API listening on http://localhost:${port}`);
+server.listen(port, '127.0.0.1', () => {
+  console.log(`Keepsake local API listening on http://127.0.0.1:${port} (loopback only)`);
 });
