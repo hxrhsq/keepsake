@@ -282,6 +282,27 @@ export async function writeReviewedStory(
 }
 
 /**
+ * The card with only what the owner settled, for a backend that would drop their choices: kept
+ * sentences, and edited ones in their new wording. The object's turns go too, because they may
+ * repeat something that was left out. The same card when nothing was left out or edited.
+ */
+export function settledCopyOf(story: KeepsakeStory): KeepsakeStory {
+  const settled = story.ownerStatements;
+  if (!settled) return story;
+  const words = { messages: story.conversation ?? [], note: story.ownerNote };
+  const isUntouched =
+    settled.length === listSentences(words).length && settled.every((s) => s.source !== 'edited');
+  if (isUntouched) return story;
+  return {
+    ...story,
+    conversation: messagesForStory(words, settled),
+    ownerNote: undefined,
+    ownerStatements: undefined,
+    ownerChoices: undefined,
+  };
+}
+
+/**
  * What the next interview turn may know once the owner has settled their sentences: those, and
  * everything they said since. Left-out sentences are gone and edited ones read as edited, in
  * the note too. The object's turns up to the review may repeat something that was left out, so
