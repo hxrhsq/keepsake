@@ -210,7 +210,9 @@ export class BackendStoryAdapter {
       await this.requestJson<unknown>('/ai-service', {
         method: 'GET',
         headers: { Accept: 'application/json' },
-      })
+      }),
+      // DEV is false in every build, so the public site can never accept the free tier.
+      { allowFreeTier: import.meta.env.DEV && Boolean(import.meta.env.VITE_KEEPSAKE_LOCAL_AI) }
     );
   }
 

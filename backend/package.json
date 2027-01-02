@@ -8,6 +8,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "build": "npm run typecheck && esbuild src/handler.ts --bundle --platform=node --target=node22 --format=esm --outfile=dist/handler.mjs --external:@aws-sdk/*",
     "eval:model": "esbuild scripts/model-eval.ts --bundle --platform=node --target=node22 --format=esm --outfile=.eval-build/model-eval.mjs --external:@aws-sdk/* && node .eval-build/model-eval.mjs",
+    "build:local-ai": "esbuild scripts/local-ai.ts --bundle --platform=node --target=node22 --format=esm --outfile=.eval-build/local-ai.mjs --external:@aws-sdk/* --log-level=warning",
     "dev:api": "esbuild scripts/local-api.ts --bundle --platform=node --target=node22 --format=esm --outfile=.eval-build/local-api.mjs --external:@aws-sdk/* && node .eval-build/local-api.mjs"
   },
   "dependencies": {

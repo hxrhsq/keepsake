@@ -4,6 +4,7 @@ import { ChooseObjectPage } from './components/ChooseObjectPage';
 import { CollectionPage } from './components/CollectionPage';
 import { ConversationPage } from './components/ConversationPage';
 import { LandingPage } from './components/LandingPage';
+import { LocalAiBar } from './components/LocalAiBar';
 import { SiteHeader } from './components/SiteHeader';
 import { StoryCardPage } from './components/StoryCardPage';
 import { UnsavedChangesDialog } from './components/UnsavedChangesDialog';
@@ -40,6 +41,7 @@ import {
   upsertStoryInCollection,
 } from './services/storage';
 import { findUnsavedWork, type UnsavedWork } from './services/unsavedWork';
+import { addWaitingStory, isSameVersion } from './services/waitingStories';
 import type {
   AppView,
   ConversationMessage,
@@ -66,7 +68,7 @@ export function App() {
   const viewRef = useRef(view);
   // A finished story that the owner has not seen yet, because they left while it was written.
   // It holds its own conversation, so it can be opened even after another interview began.
-  const [waitingStory, setWaitingStory] = useState<KeepsakeStory | null>(null);
+  const [waitingStories, setWaitingStories] = useState<KeepsakeStory[]>([]);
   const [savedStories, setSavedStories] = useState<KeepsakeStory[]>(() =>
     loadSavedStories()
   );
@@ -391,7 +393,7 @@ export function App() {
       if (status === 'dismissed' && isCurrentStorySaved) {
         handleSaveStoryToCollection(updated);
       } else {
-        setActiveStory(updated);
+        changeActiveStory(updated);
       }
     }
   };
@@ -478,7 +480,9 @@ export function App() {
       // Someone who went to look at something else is told, not pulled back, and the finished
       // story is kept even if they have begun another interview.
       if (viewRef.current !== 'before-we-write' || !isCurrent()) {
-        if (!syncQueue.isRemoved(nextStory.id)) setWaitingStory(nextStory);
+        if (!syncQueue.isRemoved(nextStory.id)) {
+          setWaitingStories((waiting) => addWaitingStory(waiting, nextStory));
+        }
       }
       if (!isCurrent()) return;
 
@@ -498,8 +502,14 @@ export function App() {
     }
   };
 
-  const handleUpdateActiveStory = (updated: KeepsakeStory) => {
+  /** Changes the open card, and its copy among the waiting stories. */
+  const changeActiveStory = (updated: KeepsakeStory) => {
+    setWaitingStories((waiting) => waiting.map((s) => (isSameVersion(s, activeStory) ? updated : s)));
     setActiveStory(updated);
+  };
+
+  const handleUpdateActiveStory = (updated: KeepsakeStory) => {
+    changeActiveStory(updated);
     if (activeObject && updated.objectName !== activeObject.name) {
       setActiveObject({
         ...activeObject,
@@ -512,7 +522,7 @@ export function App() {
   const handleSaveStoryToCollection = (storyToSave: KeepsakeStory): boolean => {
     const mutation = upsertStoryInCollection(savedStories, storyToSave);
     setSavedStories(mutation.stories);
-    setActiveStory(mutation.stories.find((s) => s.id === storyToSave.id) ?? storyToSave);
+    changeActiveStory(mutation.stories.find((s) => s.id === storyToSave.id) ?? storyToSave);
     setStorageError(mutation.persisted ? null : mutation.error ?? null);
 
     if (cloudStorySync.isConfigured) void syncQueue.save(storyToSave);
@@ -521,7 +531,7 @@ export function App() {
 
   const handleDeleteStoryFromCollection = (storyId: string) => {
     closeInterview();
-    setWaitingStory((waiting) => (waiting?.id === storyId ? null : waiting));
+    setWaitingStories((waiting) => waiting.filter((s) => s.id !== storyId));
     const mutation = deleteStoryFromCollection(savedStories, storyId);
     setSavedStories(mutation.stories);
     setStorageError(mutation.persisted ? null : mutation.error ?? null);
@@ -573,16 +583,18 @@ export function App() {
     setView('story-card');
   };
 
-  const openWaitingStory = () => {
-    if (!waitingStory) return;
-    if (waitingStory === activeStory) {
-      setWaitingStory(null);
+  const stopWaiting = (story: KeepsakeStory) =>
+    setWaitingStories((waiting) => waiting.filter((s) => !isSameVersion(s, story)));
+
+  const openWaitingStory = (story: KeepsakeStory) => {
+    if (isSameVersion(story, activeStory)) {
+      stopWaiting(story);
       setView('story-card');
       return;
     }
     leaveFor(() => {
-      setWaitingStory(null);
-      handleOpenSavedStory(waitingStory);
+      stopWaiting(story);
+      handleOpenSavedStory(story);
     });
   };
 
@@ -591,9 +603,9 @@ export function App() {
   const unsavedWork = findUnsavedWork(
     activeStory,
     messages,
-    waitingStory && waitingStory === activeStory ? [waitingStory] : savedStories
+    waitingStories.some((s) => isSameVersion(s, activeStory)) ? waitingStories : savedStories
   );
-  const wouldLoseSomething = unsavedWork !== null || waitingStory !== null;
+  const wouldLoseSomething = unsavedWork !== null || waitingStories.length > 0;
 
   /** Does something that gives up the current card or interview. Asks first when that loses work. */
   const leaveFor = (go: () => void) => {
@@ -656,6 +668,13 @@ export function App() {
 
   return (
     <div className="app-shell">
+      {/* DEV is false in every build, so this never reaches the public site. */}
+      {import.meta.env.DEV && import.meta.env.VITE_KEEPSAKE_LOCAL_AI && (
+        <LocalAiBar
+          apiBaseUrl={import.meta.env.VITE_KEEPSAKE_API_BASE_URL}
+          isRecording={import.meta.env.VITE_KEEPSAKE_LOCAL_AI === 'recording'}
+        />
+      )}
       <SiteHeader
         currentView={view}
         savedCount={savedStories.length}
@@ -663,12 +682,16 @@ export function App() {
       />
 
       <div className="main-stage">
-        {waitingStory && (
-          <div className="calm-notice-banner app-notice" id="story-ready-notice" role="status">
-            <span>Your story about “{waitingStory.objectName}” is ready.</span>
-            <button type="button" className="btn-ghost" onClick={openWaitingStory}>
-              Open it
-            </button>
+        {waitingStories.length > 0 && (
+          <div id="story-ready-notice" role="status">
+            {waitingStories.map((story) => (
+              <div className="calm-notice-banner app-notice" key={story.id}>
+                <span>Your story about “{story.objectName}” is ready.</span>
+                <button type="button" className="btn-ghost" onClick={() => openWaitingStory(story)}>
+                  Open it
+                </button>
+              </div>
+            ))}
           </div>
         )}
         {unsavedWork && activeObject && isOtherPage(view) && (
@@ -737,7 +760,7 @@ export function App() {
             }}
             onViewExistingDraft={() => {
               if (!activeStory) return;
-              setWaitingStory((waiting) => (waiting === activeStory ? null : waiting));
+              stopWaiting(activeStory);
               setView('story-card');
             }}
             onChangeObject={() => handleNavigate('choose-object')}

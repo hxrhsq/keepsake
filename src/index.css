@@ -1975,3 +1975,14 @@ textarea {
     align-items: stretch;
   }
 }
+
+/* Only in the local AI mode; see docs/LOCAL_AI.md. */
+.local-ai-bar {
+  margin: 0;
+  padding: 6px 16px;
+  background: #7a2e1d;
+  color: #fff;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  text-align: center;
+}
