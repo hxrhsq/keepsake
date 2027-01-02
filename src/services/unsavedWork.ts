@@ -23,7 +23,8 @@ export function hasNewChoices(
 ): boolean {
   const inCard = card?.ownerChoices ?? [];
   if (!choices || choices === inCard) return false;
-  const used = (list: OwnerChoice[]) => JSON.stringify(settleStatements(words, list).map((s) => [s.id, s.text]));
+  const used = (list: OwnerChoice[]) =>
+    JSON.stringify(settleStatements(words, list, card).map((s) => [s.id, s.text]));
   return used(choices) !== used(inCard);
 }
 

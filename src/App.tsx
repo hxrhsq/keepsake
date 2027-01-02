@@ -20,6 +20,7 @@ import {
 } from './services/aiService';
 import {
   interviewKey,
+  reviewedUpTo,
   settledCopyOf,
   takeStoryChoices,
   wordsForReply,
@@ -494,10 +495,7 @@ export function App() {
       const words = wordsForReply(
         { messages: updatedHistory, note: activeObject.userDescription },
         ownerChoices,
-        Math.max(
-          reviewedCounts[choicesKey] ?? 0,
-          activeStory?.ownerChoices ? activeStory.conversation.length : 0
-        )
+        reviewedUpTo(reviewedCounts[choicesKey], activeStory)
       );
       const result = await storyEngine.generateNextReply({
         object: { ...activeObject, userDescription: words.note },
