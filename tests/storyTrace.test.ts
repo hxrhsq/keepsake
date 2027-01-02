@@ -191,6 +191,14 @@ it.each(KNOWN_GAPS)('known gap: $said -> $sentence gets no reason', ({ said, sen
   expect(isFlagged(said, sentence)).toBe(false);
 });
 
+it.each(CONVERSATION_SCENARIOS)('the simulated story adds no words of its own: $id', async ({ object, userTurns }) => {
+  const words = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}'\u2019]+/gu) ?? [];
+  const { data } = await new ContextualSimulatedEngine(0).synthesizeStory({ object, messages: conversation(...userTurns) });
+  // The object may be named instead of called "you".
+  const allowed = new Set([...userTurns.flatMap(words), ...words(object.name), 'this', 'it']);
+  expect(words(`${data.introduction} ${data.body}`).filter((word) => !allowed.has(word))).toEqual([]);
+});
+
 it('truthful sentences that get a reason too: why the card shows no mark', async () => {
   const local: boolean[] = [];
   const modelStyle: boolean[] = [];
@@ -203,7 +211,7 @@ it('truthful sentences that get a reason too: why the card shows no mark', async
     modelStyle.push(...truthful.map((s) => isFlagged(scenario.userTurns, s.sentence, scenario.object.name)));
   }
   const count = (flags: boolean[]) => `${flags.filter(Boolean).length} of ${flags.length}`;
-  expect([count(local), count(modelStyle)]).toEqual(['11 of 17', '15 of 17']);
+  expect([count(local), count(modelStyle)]).toEqual(['5 of 11', '15 of 17']);
 });
 
 describe('cards', () => {

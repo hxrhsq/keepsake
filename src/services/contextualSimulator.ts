@@ -475,34 +475,6 @@ function buildGroundedTitle(
   return `A Memory of the ${titledObject}`;
 }
 
-function buildGroundedIntroduction(
-  object: KeepsakeObject,
-  record: ConfirmedMemoryRecord
-): string {
-  const segments: string[] = [];
-  const objLead = withIndefiniteArticle(object.name);
-  segments.push(objLead.charAt(0).toUpperCase() + objLead.slice(1) + '.');
-
-  if (record.confirmedPeople.length > 0) {
-    const formattedPeople = record.confirmedPeople.map((p) =>
-      p.value.replace(/^My\b/, 'my')
-    );
-    segments.push(`Remembered with ${formattedPeople.slice(0, 2).join(' and ')}.`);
-  }
-
-  if (record.confirmedLocations.length > 0) {
-    const formattedPlaces = record.confirmedLocations.map((pl) =>
-      pl.value.replace(/^(My|Our|A)\b/, (w) => w.toLowerCase())
-    );
-    segments.push(`Tied to ${formattedPlaces.slice(0, 2).join(' and ')}.`);
-  } else if (record.confirmedDates.length > 0) {
-    const marker = record.confirmedDates[0].value;
-    segments.push(marker.charAt(0).toUpperCase() + marker.slice(1) + '.');
-  }
-
-  return segments.join(' ');
-}
-
 export function synthesizeGroundedStoryFromRecord(
   object: KeepsakeObject,
   messages: ConversationMessage[],
@@ -554,7 +526,8 @@ export function synthesizeGroundedStoryFromRecord(
       : `No confirmed memories were recorded for ${withIndefiniteArticle(object.name)} yet.`;
 
   const title = buildGroundedTitle(object, record);
-  const introduction = buildGroundedIntroduction(object, record);
+  // No introduction: any line here would be a phrase the owner never said.
+  const introduction = '';
   const verification = verifyStoryAgainstRecord({ title, introduction, body }, record, object.name, {
     extraUserText: object.userDescription,
   });
