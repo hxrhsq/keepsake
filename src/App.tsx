@@ -3,6 +3,7 @@ import { BeforeWeWritePage } from './components/BeforeWeWritePage';
 import { ChooseObjectPage } from './components/ChooseObjectPage';
 import { CollectionPage } from './components/CollectionPage';
 import { ConversationPage } from './components/ConversationPage';
+import { FamilyArchivePage } from './components/FamilyArchivePage';
 import { LandingPage } from './components/LandingPage';
 import { LocalAiBar } from './components/LocalAiBar';
 import { SiteHeader } from './components/SiteHeader';
@@ -28,6 +29,7 @@ import {
 import { applyDraft, isDraftChanged, type CardDraft } from './services/cardDraft';
 import { cloudStorySync } from './services/cloudSync';
 import { demoDisclosureOf } from './services/demoLabel';
+import { leaveFamily, useFamilyRoute } from './services/familyRoute';
 import { OWN_SENTENCES_NOTICE, STANDARD_OPENING } from './services/ownerStory';
 import {
   removeDetailFromStory,
@@ -91,6 +93,13 @@ function makeId(prefix: string): string {
 }
 
 export function App() {
+  const familyRoute = useFamilyRoute();
+  const isFamilyOpen = familyRoute !== null;
+  /** The family pages lie over the rest of the app, so going anywhere else leaves them first. */
+  const fromFamily = (go: () => void) => {
+    if (isFamilyOpen) leaveFamily();
+    go();
+  };
   const [view, setView] = useState<AppView>('landing');
   const viewRef = useRef(view);
   // A finished story that the owner has not seen yet, because they left while it was written.
@@ -224,7 +233,11 @@ export function App() {
   }, [view, aiService]);
 
   useEffect(() => {
-    viewRef.current = view;
+    // On a family page the owner is elsewhere, so a story that finishes meanwhile waits.
+    viewRef.current = isFamilyOpen ? 'landing' : view;
+  }, [view, isFamilyOpen]);
+
+  useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, [view]);
 
@@ -438,6 +451,8 @@ export function App() {
         ...story,
         conversation: withdraw(activeStory.conversation),
         photoObservations: usable.length > 0 ? usable : undefined,
+        // A dismissed detail can change the card, and the family archive compares versions by this.
+        ...(status === 'dismissed' ? { updatedAt: new Date().toISOString() } : {}),
       };
       const inDraft =
         status === 'dismissed' && card && card !== activeStory
@@ -608,6 +623,8 @@ export function App() {
   };
 
   const handleOpenSavedStory = (story: KeepsakeStory) => {
+    // Here and not in the button, so a question about unsaved work appears over the family page.
+    if (isFamilyOpen) leaveFamily();
     void offerAi(beginSession(), story.conversation ?? []);
     setActiveStory(story);
     setChoicesByInterview((prev) => takeStoryChoices(prev, story));
@@ -655,7 +672,7 @@ export function App() {
   const openWaitingStory = (story: KeepsakeStory) => {
     if (isSameVersion(story, activeStory)) {
       stopWaiting(story);
-      setView('story-card');
+      fromFamily(() => setView('story-card'));
       return;
     }
     leaveFor(() => {
@@ -669,7 +686,7 @@ export function App() {
     const newest = newestVersionOf(story, waitingStories, writingIds);
     if (!newest) {
       // Still in the session that writes it: back to that page. Otherwise a line says so.
-      if (isSynthesizing && activeStory?.id === story.id) setView('before-we-write');
+      if (isSynthesizing && activeStory?.id === story.id) fromFamily(() => setView('before-we-write'));
       else {
         setBusyStory(story);
         window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -746,7 +763,7 @@ export function App() {
     setCardDraft(null);
     if (!handleSaveStoryToCollection(card)) {
       // The browser storage is full, and the card page says so.
-      setView('story-card');
+      fromFamily(() => setView('story-card'));
       return;
     }
     // The card is safe now. Answers and choices made after it was written may not be.
@@ -782,42 +799,53 @@ export function App() {
       <SiteHeader
         currentView={view}
         savedCount={savedStories.length}
-        onNavigate={handleNavigate}
+        isFamilyOpen={isFamilyOpen}
+        onNavigate={(target) => fromFamily(() => handleNavigate(target))}
       />
 
-      <div className="main-stage">
-        {waitingStories.length > 0 && (
-          <div id="story-ready-notice" role="status">
-            {waitingStories.map((story) => (
-              <div className="calm-notice-banner app-notice" key={story.id}>
-                <span>Your story about “{story.objectName}” is ready.</span>
-                <button type="button" className="btn-ghost" onClick={() => openWaitingStory(story)}>
-                  Open it
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-        {unsavedWork && activeObject && isOtherPage(view) && (
-          <div className="calm-notice-banner app-notice" id="unfinished-notice" role="status">
-            <span>{UNFINISHED[unsavedWork].text(activeObject.name)}</span>
-            <button
-              type="button"
-              className="btn-ghost"
-              onClick={() => setView(UNFINISHED[unsavedWork].view)}
-            >
-              {UNFINISHED[unsavedWork].back}
-            </button>
-          </div>
-        )}
-        {busyStory && writingIds.includes(busyStory.id) && isOtherPage(view) && (
-          <div className="calm-notice-banner app-notice" id="story-busy-notice" role="status">
-            <span>
-              A new version of your story about “{busyStory.objectName}” is being written. You can
-              open it in a moment.
-            </span>
-          </div>
-        )}
+      {waitingStories.length > 0 && (
+        <div id="story-ready-notice" role="status">
+          {waitingStories.map((story) => (
+            <div className="calm-notice-banner app-notice" key={story.id}>
+              <span>Your story about “{story.objectName}” is ready.</span>
+              <button type="button" className="btn-ghost" onClick={() => openWaitingStory(story)}>
+                Open it
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      {unsavedWork && activeObject && (isFamilyOpen || isOtherPage(view)) && (
+        <div className="calm-notice-banner app-notice" id="unfinished-notice" role="status">
+          <span>{UNFINISHED[unsavedWork].text(activeObject.name)}</span>
+          <button
+            type="button"
+            className="btn-ghost"
+            onClick={() => fromFamily(() => setView(UNFINISHED[unsavedWork].view))}
+          >
+            {UNFINISHED[unsavedWork].back}
+          </button>
+        </div>
+      )}
+      {busyStory && writingIds.includes(busyStory.id) && (isFamilyOpen || isOtherPage(view)) && (
+        <div className="calm-notice-banner app-notice" id="story-busy-notice" role="status">
+          <span>
+            A new version of your story about “{busyStory.objectName}” is being written. You can
+            open it in a moment.
+          </span>
+        </div>
+      )}
+
+      {familyRoute && (
+        <FamilyArchivePage
+          route={familyRoute}
+          browserStories={savedStories}
+          onOpenStory={(story) => openCard(story)}
+          onNavigate={(target) => fromFamily(() => handleNavigate(target))}
+        />
+      )}
+      {/* Hidden, not removed: what is open behind a family page is still there on the way back. */}
+      <div className="main-stage" hidden={isFamilyOpen}>
         {view === 'landing' && (
           <LandingPage
             aiService={aiService}

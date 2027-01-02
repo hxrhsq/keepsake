@@ -248,6 +248,15 @@ textarea {
   width: 100%;
 }
 
+.main-stage[hidden] {
+  display: none;
+}
+
+#family-archive {
+  flex: 1;
+  width: 100%;
+}
+
 .page-transition {
   animation: pageFadeIn 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }

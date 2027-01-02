@@ -1,0 +1,27 @@
+{
+  // Must match the name of the app that already exists in the owner's AWS account.
+  // Confirm it with `aws amplifygen3 app list` before the first CLI deploy: a
+  // different name here would create a second app.
+  "name": "keepsake",
+  "env": {
+    "production": {},
+    "preview": {}
+  },
+  "deploy": {
+    "install": "npm ci",
+    "build": "npm run build",
+    "output_directory": "dist"
+  },
+  // Family archive: Postgres, sign-in and the Data API. The schema is in migrations/.
+  "backend": {
+    "auth": {
+      "appName": "Keepsake",
+      "emailAndPassword": {
+        "enabled": true,
+        // Without this, whoever owns a mistyped address could reset the password and read the archive.
+        "requireEmailVerification": true,
+        "minPasswordLength": 10
+      }
+    }
+  }
+}

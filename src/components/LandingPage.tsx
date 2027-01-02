@@ -4,6 +4,7 @@ import { SAMPLE_OBJECTS } from '../data/sampleObjects';
 import { describeAiService, isNamedService, type AiServiceStatus } from '../services/aiService';
 import { builtInOpening } from '../services/builtInInterview';
 import type { KeepsakeObject } from '../types/keepsake';
+import { ExampleFamilyLink } from './ExampleFamilyLink';
 
 interface LandingPageProps {
   /** Undefined while asking. Null when the backend names nobody, and then nothing is sent to an AI. */
@@ -183,6 +184,7 @@ export function LandingPage({
             <span>Open Rose&apos;s Example Card</span>
             <ArrowRight size={16} strokeWidth={1.9} />
           </button>
+          <ExampleFamilyLink />
         </div>
       </aside>
 
