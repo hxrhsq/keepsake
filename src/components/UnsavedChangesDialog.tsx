@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 
 interface UnsavedChangesDialogProps {
   onSave: () => void;
@@ -10,8 +10,9 @@ interface UnsavedChangesDialogProps {
 export function UnsavedChangesDialog({ onSave, onLeave, onStay }: UnsavedChangesDialogProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
 
-  // A modal <dialog> keeps the focus inside and returns it afterwards.
-  useEffect(() => {
+  // A modal <dialog> keeps the focus inside. It returns the focus only when it is closed before
+  // it leaves the page, and a plain effect would clean up too late for that.
+  useLayoutEffect(() => {
     const dialog = dialogRef.current;
     dialog?.showModal();
     return () => dialog?.close();
