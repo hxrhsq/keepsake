@@ -10,14 +10,14 @@ import { EXAMPLE_OBJECT, EXAMPLE_STORY } from './data/exampleStory';
 import { inferArchetypeFromName, SAMPLE_OBJECTS } from './data/sampleObjects';
 import { CALM_FALLBACK_NOTICE, hasAnalyzablePhoto, storyEngine } from './services/aiEngine';
 import {
-  canSeePhotos,
-  dataNoticeOf,
   describeAiService,
+  isNamedService,
+  type AiServiceInfo,
   type AiServiceStatus,
 } from './services/aiService';
 import { interviewKey, takeStoryChoices, writeReviewedStory } from './services/beforeWeWrite';
 import { cloudStorySync } from './services/cloudSync';
-import { OWN_SENTENCES_NOTICE } from './services/ownerStory';
+import { OWN_SENTENCES_NOTICE, STANDARD_OPENING } from './services/ownerStory';
 import {
   removeDetailFromStory,
   usablePhotoObservations,
@@ -41,7 +41,7 @@ import type {
   OwnerChoice,
 } from './types/keepsake';
 
-/** How long to wait to learn whether photos are analysed before opening without. */
+/** How long to wait to learn who receives the words before starting without AI. */
 const AI_SERVICE_WAIT_MS = 2500;
 
 function makeId(prefix: string): string {
@@ -66,13 +66,19 @@ export function App() {
   const [storageError, setStorageError] = useState<string | null>(null);
   const [cloudSyncActive, setCloudSyncActive] = useState(false);
 
-  // Who receives the user's words and photo. Undefined while asking the backend.
+  // Who would receive the user's words and photo. Undefined while asking the backend.
   const [aiService, setAiService] = useState<AiServiceStatus | undefined>(
-    storyEngine.configuredMode === 'live-llm' ? undefined : 'off'
+    storyEngine.hasBackend ? undefined : 'off'
   );
-  const aiServiceRef = useRef<Promise<AiServiceStatus>>(Promise.resolve(null));
-  const isLiveMode = aiService !== 'off';
-  const [photoNoticeObject, setPhotoNoticeObject] = useState<KeepsakeObject | null>(null);
+  // Who receives them in this interview. Null: nobody, it is simulated locally.
+  const [interviewService, setInterviewService] = useState<AiServiceInfo | null>(null);
+  const wasToldRef = useRef(false);
+  const [openNotice, setOpenNotice] = useState<{
+    object: KeepsakeObject;
+    about: 'photo' | 'words';
+    service: AiServiceInfo;
+  } | null>(null);
+  const [analyzePhoto, setAnalyzePhoto] = useState(true);
   const [isLookingAtPhoto, setIsLookingAtPhoto] = useState(false);
   // One analysis per photo, including ones still running and ones that failed.
   const photoAttemptsRef = useRef(new Map<string, Promise<PhotoObservation[] | undefined>>());
@@ -140,13 +146,31 @@ export function App() {
     };
   }, []);
 
-  useEffect(() => {
-    aiServiceRef.current = storyEngine.getAiService();
-    void aiServiceRef.current.then((status) => {
+  /** Who receives the words, or null when nobody has been named in time. */
+  const askAiService = async (): Promise<AiServiceInfo | null> => {
+    const answer = storyEngine.getAiService().then((status) => {
       setAiService(status);
-      if (status === 'off') setActiveEngineMode('contextual-simulation');
+      return isNamedService(status) ? status : null;
     });
-  }, []);
+    const tooLate = new Promise<null>((resolve) => {
+      setTimeout(() => resolve(null), AI_SERVICE_WAIT_MS);
+    });
+    return Promise.race([answer, tooLate]);
+  };
+
+  /** From here on the interview's words go to this service, whose notice has been shown. */
+  const talkTo = (service: AiServiceInfo | null) => {
+    storyEngine.startInterview(service);
+    setInterviewService(service);
+  };
+
+  useEffect(() => {
+    if (view === 'landing' || view === 'choose-object') void askAiService();
+  }, [view]);
+
+  useEffect(() => {
+    if (view === 'choose-object' && isNamedService(aiService)) wasToldRef.current = true;
+  }, [view, aiService]);
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -189,15 +213,16 @@ export function App() {
     setIsObjectThinking(false);
     setIsSynthesizing(false);
     setIsLookingAtPhoto(false);
-    setPhotoNoticeObject(null);
+    setOpenNotice(null);
     setCalmNotice(null);
     setStorageError(null);
+    talkTo(null);
     return session.begin();
   };
 
   /** Opens the static example card: one click, no login, no AI call. */
   const handleOpenExampleStory = () => {
-    beginSession();
+    void resumeInterview(beginSession());
     setActiveObject(EXAMPLE_OBJECT);
     setActiveStory(EXAMPLE_STORY);
     setMessages(EXAMPLE_STORY.conversation);
@@ -205,26 +230,14 @@ export function App() {
     setView('story-card');
   };
 
-  /**
-   * Photo details for a new interview. Returns 'ask' when the user has not yet been
-   * told that the photo would be sent, and undefined when it is not analysed.
-   */
+  /** Photo details for a new interview, from the one analysis of this photo. */
   const lookAtPhoto = async (
     object: KeepsakeObject,
-    usePhoto: boolean | undefined,
     isCurrent: () => boolean
-  ): Promise<PhotoObservation[] | undefined | 'ask'> => {
-    if (usePhoto === false || !hasAnalyzablePhoto(object)) return undefined;
+  ): Promise<PhotoObservation[] | undefined> => {
+    if (!hasAnalyzablePhoto(object)) return undefined;
     const key = object.imageUrl;
     let attempt = photoAttemptsRef.current.get(key);
-    if (!attempt && usePhoto === undefined) {
-      const service = await Promise.race([
-        aiServiceRef.current,
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), AI_SERVICE_WAIT_MS)),
-      ]);
-      return canSeePhotos(service) ? 'ask' : undefined;
-    }
-
     if (!attempt) {
       attempt = storyEngine.observePhoto(object);
       photoAttemptsRef.current.set(key, attempt);
@@ -238,13 +251,25 @@ export function App() {
   /** Once AI stops for the visit, the app must not say that answers still go to it. */
   const noteEngineMode = (mode: EngineExecutionMode) => {
     setActiveEngineMode(mode);
-    if (storyEngine.configuredMode === 'live-llm') return;
+    if (storyEngine.hasBackend) return;
     setAiService('off');
-    aiServiceRef.current = Promise.resolve('off');
+    setInterviewService(null);
+  };
+
+  /** A reopened card: the notice appears by the reply box, before the next answer. */
+  const resumeInterview = async (isCurrent: () => boolean) => {
+    setActiveEngineMode('contextual-simulation');
+    const service = await askAiService();
+    if (!service || !isCurrent()) return;
+    talkTo(service);
+    setActiveEngineMode('live-llm');
   };
 
   /** `usePhoto` is the user's choice after seeing the photo notice; undefined means not shown yet. */
-  const handleStartWithObject = async (object: KeepsakeObject, usePhoto?: boolean) => {
+  const handleStartWithObject = async (
+    object: KeepsakeObject,
+    { usePhoto, withoutAi = false }: { usePhoto?: boolean; withoutAi?: boolean } = {}
+  ) => {
     // A second click on the same card while it opens is ignored.
     if (openingObjectIdRef.current === object.id) return;
     const isCurrent = beginSession();
@@ -259,14 +284,22 @@ export function App() {
     setView('conversation');
 
     try {
-      const observations = await lookAtPhoto(object, usePhoto, isCurrent);
+      const service = withoutAi ? null : await askAiService();
       if (!isCurrent()) return;
-      if (observations === 'ask') {
-        setPhotoNoticeObject(object);
-        return;
-      }
-      if (observations) {
-        selected = { ...object, photoObservations: observations };
+      if (service) {
+        const isNewPhoto =
+          service.seesPhotos &&
+          hasAnalyzablePhoto(object) &&
+          !photoAttemptsRef.current.has(object.imageUrl);
+        if (usePhoto === undefined && (isNewPhoto || !wasToldRef.current)) {
+          setOpenNotice({ object, about: isNewPhoto ? 'photo' : 'words', service });
+          return;
+        }
+        wasToldRef.current = true;
+        talkTo(service);
+        const observations = usePhoto === false ? undefined : await lookAtPhoto(object, isCurrent);
+        if (!isCurrent()) return;
+        if (observations) selected = { ...object, photoObservations: observations };
       }
 
       const result = await storyEngine.getOpeningGreeting(selected);
@@ -456,7 +489,7 @@ export function App() {
   };
 
   const handleOpenSavedStory = (story: KeepsakeStory) => {
-    const isCurrent = beginSession();
+    void resumeInterview(beginSession());
     setActiveStory(story);
     setChoicesByInterview((prev) => takeStoryChoices(prev, story));
 
@@ -482,19 +515,16 @@ export function App() {
     if (story.conversation && story.conversation.length > 0) {
       setMessages(story.conversation);
     } else {
-      setMessages([]);
-      storyEngine.getOpeningGreeting(restoredObject).then((res) => {
-        if (!isCurrent()) return;
-        setMessages([
-          {
-            id: makeId('msg'),
-            sender: 'object',
-            text: res.data.reply,
-            timestamp: story.createdAt,
-            photoObservationIds: res.data.photo_detail_ids ?? [],
-          },
-        ]);
-      });
+      // A fixed greeting: looking at a card must not send anything to the AI.
+      setMessages([
+        {
+          id: makeId('msg'),
+          sender: 'object',
+          text: STANDARD_OPENING,
+          timestamp: story.createdAt,
+          photoObservationIds: [],
+        },
+      ]);
     }
 
     setView('story-card');
@@ -516,6 +546,8 @@ export function App() {
     activeStory && savedStories.some((s) => s.id === activeStory.id)
   );
 
+  const namedService = openNotice?.service ?? interviewService;
+
   return (
     <div className="app-shell">
       <SiteHeader
@@ -535,9 +567,10 @@ export function App() {
 
         {view === 'choose-object' && (
           <ChooseObjectPage
-            isLiveMode={isLiveMode}
             aiService={aiService}
-            onSelectObject={handleStartWithObject}
+            analyzePhoto={analyzePhoto}
+            onChangeAnalyzePhoto={setAnalyzePhoto}
+            onSelectObject={(object, usePhoto) => void handleStartWithObject(object, { usePhoto })}
           />
         )}
 
@@ -547,11 +580,15 @@ export function App() {
             messages={messages}
             isObjectThinking={isObjectThinking}
             isLookingAtPhoto={isLookingAtPhoto}
-            aiRecipient={isLiveMode ? describeAiService(aiService) : null}
-            dataNotice={dataNoticeOf(aiService)}
-            isPhotoNoticeOpen={photoNoticeObject !== null}
-            onAnswerPhotoNotice={(usePhoto) => {
-              if (photoNoticeObject) void handleStartWithObject(photoNoticeObject, usePhoto);
+            aiRecipient={namedService && describeAiService(namedService)}
+            dataNotice={namedService?.dataNotice ?? ''}
+            openNotice={openNotice?.about ?? null}
+            onAnswerNotice={(answer) => {
+              if (!openNotice) return;
+              void handleStartWithObject(openNotice.object, {
+                usePhoto: answer === 'with-photo',
+                withoutAi: answer === 'without-ai',
+              });
             }}
             onReviewPhotoDetail={handleReviewPhotoDetail}
             isSynthesizing={isSynthesizing}

@@ -34,7 +34,7 @@ import {
   parsePhotoObservations,
   usablePhotoObservations,
 } from './photoObservations';
-import { parseAiServiceStatus, type AiServiceStatus } from './aiService';
+import { parseAiServiceStatus, type AiServiceInfo, type AiServiceStatus } from './aiService';
 import { preparePhotoForAnalysis, type AnalysisPhoto } from '../utils/imageUpload';
 
 export const CALM_FALLBACK_NOTICE =
@@ -206,7 +206,6 @@ export class BackendStoryAdapter {
     return {
       id: object.id,
       name: object.name,
-      subtitle: object.subtitle,
       archetype: object.archetype,
       categoryLabel: personality.categoryLabel,
       personalityTraits: personality.traits,
@@ -282,7 +281,12 @@ export class BackendStoryAdapter {
 export class ResilientStoryEngine implements StoryEngineProvider {
   readonly providerLabel: string;
   /** Cleared for the rest of the visit once the backend has no AI, or none left. */
-  private backendAdapter: BackendStoryAdapter | null;
+  private backend: BackendStoryAdapter | null;
+  /** Who the backend says receives the words. Null until it has named the expected service. */
+  private service: AiServiceInfo | null = null;
+  private asking: Promise<AiServiceStatus> | null = null;
+  /** The service the user was told about before this interview. Null: simulate locally. */
+  private disclosed: AiServiceInfo | null = null;
   /** Why AI stopped during photo analysis. Told with the next answer. */
   private untoldNotice: string | undefined;
   private readonly fallbackSimulator: ContextualSimulatedEngine;
@@ -296,21 +300,24 @@ export class ResilientStoryEngine implements StoryEngineProvider {
     simulatorDelayMs?: number;
     photoTimeoutMs?: number;
     preparePhoto?: (imageUrl: string) => Promise<AnalysisPhoto | null>;
+    /** Starts as if the user had already been told about this service. */
+    disclosedService?: AiServiceInfo;
   }) {
+    this.service = this.disclosed = options?.disclosedService ?? null;
     this.preparePhoto = options?.preparePhoto ?? preparePhotoForAnalysis;
     this.photoTimeoutMs = options?.photoTimeoutMs ?? PHOTO_ANALYSIS_TIMEOUT_MS;
     const cleanBaseUrl = options?.apiBaseUrl?.trim() || '';
     this.fallbackSimulator = new ContextualSimulatedEngine(options?.simulatorDelayMs ?? 450);
 
     if (cleanBaseUrl) {
-      this.backendAdapter = new BackendStoryAdapter({
+      this.backend = new BackendStoryAdapter({
         apiBaseUrl: cleanBaseUrl,
         timeoutMs: options?.timeoutMs,
         fetchImpl: options?.fetchImpl,
       });
       this.providerLabel = 'AI Storytelling Backend';
     } else {
-      this.backendAdapter = null;
+      this.backend = null;
       this.providerLabel = 'Local Simulation Mode';
     }
   }
@@ -319,12 +326,45 @@ export class ResilientStoryEngine implements StoryEngineProvider {
     return this.backendAdapter ? 'live-llm' : 'contextual-simulation';
   }
 
-  /** Asks who receives the user's words and photo, so the app can say so first. */
+  /** False when there is nobody to ask, or no AI left for this visit. */
+  get hasBackend(): boolean {
+    return this.backend !== null;
+  }
+
+  /**
+   * The only way to the AI. No word, note, name or photo may leave the browser before the
+   * backend has named who receives it and the user has been told, so every request for the
+   * AI goes through here.
+   */
+  private get backendAdapter(): BackendStoryAdapter | null {
+    return this.disclosed ? this.backend : null;
+  }
+
+  /**
+   * Who receives the user's words and photo. Asks again as long as nobody has been named:
+   * one failed request must not decide the whole visit.
+   */
   async getAiService(): Promise<AiServiceStatus> {
-    if (!this.backendAdapter) return 'off';
-    const status = await this.backendAdapter.requestAiService().catch(() => null);
-    if (status === 'off') this.backendAdapter = null;
+    if (!this.backend) return 'off';
+    if (this.service) return this.service;
+    this.asking ??= this.backend
+      .requestAiService()
+      .catch(() => null)
+      .finally(() => {
+        this.asking = null;
+      });
+    const status = await this.asking;
+    if (status === 'off') this.backend = null;
+    else this.service = status;
     return status;
+  }
+
+  /**
+   * Call at the start of every interview, with the service whose notice the user has seen,
+   * or null to simulate this interview locally.
+   */
+  startInterview(disclosed: AiServiceInfo | null): void {
+    this.disclosed = disclosed;
   }
 
   /**
@@ -336,11 +376,11 @@ export class ResilientStoryEngine implements StoryEngineProvider {
     fallbackNotice?: string;
   } {
     if (err instanceof AiOffError) {
-      this.backendAdapter = null;
+      this.backend = null;
       return { activeMode: 'contextual-simulation' };
     }
     if (err instanceof AiStoppedError) {
-      this.backendAdapter = null;
+      this.backend = null;
       return { activeMode: 'contextual-simulation', fallbackNotice: err.notice };
     }
     return { activeMode: 'fallback-simulation', fallbackNotice: CALM_FALLBACK_NOTICE };

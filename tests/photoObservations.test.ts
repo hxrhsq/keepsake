@@ -21,6 +21,7 @@ import type {
   KeepsakeObject,
   PhotoObservation,
 } from '../src/types/keepsake';
+import { GEMINI } from './fixtures/aiService';
 
 const camera = SAMPLE_OBJECTS[0];
 const DENT: PhotoObservation = {
@@ -481,6 +482,7 @@ describe('Interview engine with photos', () => {
       return new Response(JSON.stringify(await route(body ? JSON.parse(body) : {})));
     });
     const engine = new ResilientStoryEngine({
+      disclosedService: GEMINI,
       apiBaseUrl: 'https://api.example.test',
       fetchImpl: fetchImpl as unknown as typeof fetch,
       simulatorDelayMs: 0,
@@ -510,7 +512,7 @@ describe('Interview engine with photos', () => {
     });
     vi.stubGlobal('fetch', strictFetch);
     try {
-      const engine = new ResilientStoryEngine({ apiBaseUrl: 'https://api.example.test' });
+      const engine = new ResilientStoryEngine({ disclosedService: GEMINI, apiBaseUrl: 'https://api.example.test' });
       expect((await engine.getOpeningGreeting(camera)).activeMode).toBe('live-llm');
     } finally {
       vi.unstubAllGlobals();

@@ -20,6 +20,7 @@ import {
   VISITOR_LIMIT_NOTICE,
 } from '../src/services/ownerStory';
 import type { ConversationMessage } from '../src/types/keepsake';
+import { GEMINI } from './fixtures/aiService';
 
 const ENV = {
   GEMINI_API_KEY: 'test-key',
@@ -223,6 +224,7 @@ describe('AI calls under the daily limit', () => {
         }),
     });
     const engine = new ResilientStoryEngine({
+      disclosedService: GEMINI,
       apiBaseUrl: 'https://api.example.test',
       simulatorDelayMs: 0,
       preparePhoto: async () => ({

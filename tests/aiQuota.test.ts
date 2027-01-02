@@ -15,6 +15,7 @@ import {
   STANDARD_QUESTIONS,
 } from '../src/services/ownerStory';
 import type { ConversationMessage } from '../src/types/keepsake';
+import { GEMINI } from './fixtures/aiService';
 
 const camera = SAMPLE_OBJECTS[0];
 const SAID = 'My sister gave you to me in Dublin.';
@@ -62,6 +63,7 @@ function appWith(google: () => Response) {
     return new Response(res.body, { status: res.statusCode });
   });
   const engine = new ResilientStoryEngine({
+    disclosedService: GEMINI,
     apiBaseUrl: 'https://api.example.test',
     fetchImpl: fetchImpl as unknown as typeof fetch,
     simulatorDelayMs: 0,

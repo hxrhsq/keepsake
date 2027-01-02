@@ -24,6 +24,7 @@ import {
   buildStorySystemPrompt,
 } from '../src/services/promptArchitecture';
 import type { ConversationMessage } from '../src/types/keepsake';
+import { GEMINI } from './fixtures/aiService';
 
 const camera = SAMPLE_OBJECTS[0];
 
@@ -348,6 +349,7 @@ describe('The app after an unusable answer', () => {
         : new Response(JSON.stringify(response));
     });
     const engine = new ResilientStoryEngine({
+      disclosedService: GEMINI,
       apiBaseUrl: 'https://api.example.test',
       fetchImpl: fetchImpl as unknown as typeof fetch,
       simulatorDelayMs: 0,
