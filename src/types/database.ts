@@ -130,6 +130,7 @@ export type Database = {
           body: string
           created_at?: string
           id?: string
+          quote_withdrawn?: boolean
           quoted_line?: string | null
           story_id: string
           updated_at?: string
@@ -139,6 +140,7 @@ export type Database = {
           body?: string
           created_at?: string
           id?: string
+          quote_withdrawn?: boolean
           quoted_line?: string | null
           story_id?: string
           updated_at?: string
