@@ -161,7 +161,7 @@ export function FamilyAuthForm({ initialMode = 'sign-in', isInvited = false, onS
             required
           />
           {mode === 'sign-up' && (
-            <p className="family-hint">At least {MIN_PASSWORD_LENGTH} characters.</p>
+            <p className="family-hint">At least {MIN_PASSWORD_LENGTH} characters. Keepsake is for adults (18+).</p>
           )}
         </div>
       )}

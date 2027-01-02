@@ -1,10 +1,18 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
+import { SAMPLE_OBJECTS } from '../src/data/sampleObjects';
+import { ResilientStoryEngine } from '../src/services/aiEngine';
 import {
   buildSnapshot,
   hasOnlyKeptSentences,
   rejoinInterview,
 } from '../src/services/archiveSnapshot';
-import { chooseForSentence, listReviewSentences, settleStatements } from '../src/services/beforeWeWrite';
+import {
+  chooseForSentence,
+  listReviewSentences,
+  settleStatements,
+  writeReviewedStory,
+} from '../src/services/beforeWeWrite';
 import { asReplacementFor, restoreStory } from '../src/services/familyArchive';
 import type { ConversationMessage, KeepsakeStory, OwnerChoice } from '../src/types/keepsake';
 
@@ -82,6 +90,26 @@ describe('sentences the owner left out', () => {
     expect(snapshot.textBeforeEdits?.body).toBe('Dad bought it in Chicago.');
   });
 
+  it('stay out of a story written and written again the way the app does it', async () => {
+    const write = async (choices: OwnerChoice[], previousStory: KeepsakeStory | null) => {
+      const { data } = await writeReviewedStory(new ResilientStoryEngine({ simulatorDelayMs: 0 }), {
+        object: { ...SAMPLE_OBJECTS[0], userDescription: NOTE },
+        messages: MESSAGES,
+        choices,
+        previousStory,
+      });
+      return { ...data, id: 'story-1', createdAt: '2027-01-01T10:00:00.000Z', updatedAt: '2027-01-01T11:00:00.000Z' };
+    };
+    const first = await write([], null);
+    expect(textOf(buildSnapshot(first))).toContain('zeppelin');
+    const second = await write(LEFT_OUT, first);
+    expect(textOf(second)).toContain('zeppelin');
+    expect(textOf(buildSnapshot(second))).not.toContain('zeppelin');
+    // What relatives see is sent apart from the snapshot.
+    const card = [second.title, second.introduction, second.body, second.people, second.places, second.objectName];
+    expect(textOf(card)).not.toContain('zeppelin');
+  });
+
   it('stay out when only the choices were saved, not their result', () => {
     expect(textOf(buildSnapshot(storyWith(LEFT_OUT, { ownerStatements: undefined })))).not.toContain('zeppelin');
   });
@@ -131,8 +159,8 @@ describe('what the archive does keep', () => {
     const words = { messages: back.conversation, note: back.ownerNote };
     expect(marks(settleStatements(words, back.ownerChoices ?? []))).toEqual(expected);
     for (const sentence of listReviewSentences(words, back.ownerChoices ?? [], back)) {
-      expect(sentence.notes).not.toContain('New since your last card.');
-      expect(sentence.notes).not.toContain('This answer changed after you last looked.');
+      expect(sentence.isNew).toBe(false);
+      expect(sentence.reason ?? '').not.toMatch(/changed/);
     }
   });
 
@@ -201,5 +229,18 @@ describe('a card that comes back from the archive', () => {
   it('keeps the archive version as it is when this browser has no interview either', () => {
     const back = restoreStory(buildSnapshot(storyWith(LEFT_OUT)), 'story-1', null);
     expect(rejoinInterview(back, back)).toBe(back);
+  });
+});
+
+describe('the AI', () => {
+  it('is out of reach of the code that handles relatives\u2019 words', () => {
+    const files = [
+      'services/familyArchive', 'services/exampleFamily', 'services/familyRoute', 'services/storyLines',
+      'components/FamilyArchivePage', 'components/FamilyStoryView', 'components/FamilyAuthForm',
+    ];
+    for (const file of files) {
+      const path = `src/${file}.ts${file.startsWith('components') ? 'x' : ''}`;
+      expect(readFileSync(path, 'utf8'), path).not.toMatch(/\/(aiEngine|aiService|cloudSync)'|KEEPSAKE_API_BASE_URL/);
+    }
   });
 });

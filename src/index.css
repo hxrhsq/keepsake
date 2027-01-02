@@ -1122,6 +1122,122 @@ textarea {
   padding-left: 1.1rem;
 }
 
+/* Photo notice and details seen in the photo */
+.photo-panel {
+  padding: 0.95rem 1.05rem;
+  background-color: var(--bg-paper);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+}
+
+.photo-panel-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.photo-panel-text {
+  margin: 0.3rem 0 0;
+  font-size: 0.82rem;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+}
+
+.photo-panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-top: 0.85rem;
+}
+
+.photo-detail-list {
+  list-style: none;
+  margin: 0.6rem 0 0;
+  padding: 0;
+}
+
+.photo-detail {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem 0.9rem;
+  padding: 0.4rem 0;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.photo-detail-text {
+  font-size: 0.9rem;
+  line-height: 1.45;
+  color: var(--ink-primary);
+  overflow-wrap: anywhere;
+}
+
+.photo-detail-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 0.25rem;
+}
+
+.photo-detail-btn {
+  min-height: 36px;
+  padding: 0.3rem 0.6rem;
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--accent-terracotta);
+  cursor: pointer;
+}
+
+.photo-detail-btn:hover:not(:disabled) {
+  background-color: var(--accent-terracotta-soft);
+}
+
+.photo-detail-btn:disabled {
+  color: var(--ink-muted);
+  cursor: default;
+}
+
+.ai-disclosure {
+  max-width: 660px;
+  margin: 0 0 0.85rem;
+  font-size: 0.86rem;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+}
+
+.ai-disclosure.composer-disclosure {
+  max-width: none;
+  margin: 0 0 0.7rem;
+  font-size: 0.78rem;
+}
+
+.photo-analysis-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  max-width: 660px;
+  margin: 0 0 1.5rem;
+  font-size: 0.86rem;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+  cursor: pointer;
+}
+
+.photo-analysis-choice input {
+  width: 18px;
+  height: 18px;
+  margin: 0.1rem 0 0;
+  flex-shrink: 0;
+  accent-color: var(--accent-terracotta);
+}
+
 /* Composer Footer */
 .dialogue-composer {
   border-top: 1px solid var(--border-hairline);
@@ -1788,4 +1904,19 @@ textarea {
 
 .provenance-user-note {
   color: var(--accent-terracotta);
+}
+
+.not-ai-card-note {
+  max-width: 720px;
+  margin: 24px auto 0;
+  padding: 0 24px;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  text-align: center;
+}
+
+@media print {
+  .not-ai-card-note {
+    margin-top: 0;
+  }
 }

@@ -3,7 +3,8 @@
 One object, remembered by several people. The owner keeps a story in an archive that follows
 them across devices, and invites relatives to add their own memory of the same object. Every
 memory stays under its author's name, word for word. When two people remember something
-differently, both versions stay, side by side. No AI touches them.
+differently, both versions stay, side by side. A relative's words are never
+sent to an AI. Keepsake's AI, Google Gemini, is used only in the owner's interview and for writing the owner's card.
 
 It is built with [AWS Amplify Gen 3](AMPLIFY_SKILL_LOG.md): email and password sign-in, Postgres
 with row level security, and the Data API. There is no server code: the browser calls the
@@ -51,7 +52,9 @@ can repeat an answer, and the list of what was left out. A field added to a stor
 lists it there. Stories written before this step existed are copied with their whole interview, as before.
 
 - "Update the archive copy" replaces the copy, so a sentence left out since then goes from there too. The archive
-  doesn't change by itself: until the owner presses it, the earlier version stays.
+  doesn't change by itself: until the owner presses it, the earlier version stays. The archive list, the
+  family story page and the card all tell the owner when their card has changed since the last copy. This compares
+  with the card in the browser they are using, so another browser can't tell.
 - A line that a relative pinned goes from their memory when the owner changes or removes it. Their own words stay,
   with a note that they were about a line that has changed. If a relative repeated the sentence in their own
   words, only they can take that out.
@@ -189,6 +192,11 @@ run out. Open the site shortly before judging, and check `aws amplifygen3 app ge
 
 ## Known limits
 
+- If a relative repeated a sentence that the owner later left out, it stays in the relative's memory until they
+  change it. The database's automatic backups can also hold an earlier copy until they expire.
+- Stories written before "Before we write" existed are copied with their whole interview.
+- When a card reworded on another device replaces the older one here, a new wording that shares no longer word
+  with the old one may be paired with the wrong sentence. "Before we write" shows both wordings.
 - Whether a password reset signs out other devices is not known yet. The sign-in settings have no option
   for it.
 - Accounts are free, so many accounts together could still fill the database. Each is held to 50 stories.

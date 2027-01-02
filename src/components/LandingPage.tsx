@@ -52,7 +52,7 @@ export function LandingPage({
               <span>See an Example Card</span>
             </button>
             <p className="landing-reassurance">
-              No account needed · You have the last word on every card.
+              For adults (18+) · No account needed · You have the last word on every card.
             </p>
           </div>
         </div>

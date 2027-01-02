@@ -2,44 +2,53 @@ AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: >
   Keepsake Phase 2 AWS Serverless Backend
-  (Amazon API Gateway HTTP API + AWS Lambda + Amazon Bedrock + optional S3 & DynamoDB)
+  (Amazon API Gateway HTTP API + AWS Lambda + DynamoDB, optional S3; AI by Google Gemini)
 
 Parameters:
   AllowedOrigin:
     Type: String
     Default: '*'
     Description: Allowed CORS origin for the Keepsake frontend (restrict to your production domain).
-  BedrockModelId:
-    Type: String
-    Default: us.amazon.nova-pro-v1:0
-    Description: >-
-      Amazon Bedrock model invoked via Converse: a foundation model ID available in
-      the stack's Region, or a US cross-region inference profile ID (us.*). The IAM
-      policy below does not cover eu.*, apac.* or global.* profiles.
-    # The value goes into IAM resource ARNs, so wildcards must be rejected. Geographic
-    # prefixes are two letters, apac, global or us-gov; only us. is supported.
-    AllowedPattern: '^(us\.)?(?!([a-z]{2}|apac|global|us-gov)\.)[a-z0-9-]+\.[A-Za-z0-9.:-]+$'
-    ConstraintDescription: >-
-      Use a foundation model ID (amazon.nova-pro-v1:0) or a US inference profile ID
-      (us.amazon.nova-pro-v1:0). Wildcards, ARNs and other geographic prefixes are
-      not accepted.
-  ModelProvider:
-    Type: String
-    AllowedValues: ['bailian', 'bedrock']
-    Default: 'bailian'
-    Description: >-
-      Model provider. 'bailian' calls Alibaba Cloud Bailian (Qwen) and needs
-      BailianApiKey; 'bedrock' calls Amazon Bedrock via the Lambda IAM role
-      (requires Bedrock model access / allowlisting on the account).
-  BailianApiKey:
+  GeminiApiKey:
     Type: String
     Default: ''
     NoEcho: true
-    Description: DashScope API key for the Bailian provider. Fill at deploy time; never commit.
-  BailianModelId:
+    Description: >-
+      Gemini API key from a Google Cloud project with billing enabled. Without it, AI is
+      off and the app uses local simulation. Never commit it.
+  # No default on purpose: whoever deploys has to answer.
+  GeminiPaidTierConfirmed:
     Type: String
-    Default: qwen-plus
-    Description: Bailian (Qwen) model ID used when ModelProvider=bailian.
+    AllowedValues: ['yes', 'no']
+    Description: >-
+      Answer 'yes' only after checking in Google AI Studio that the key's project is on a
+      paid tier. With 'no', AI stays off. On the free tier, Google may use what visitors
+      write to improve its products, and people may read it.
+  # No default on purpose: whoever deploys has to choose what a day may cost.
+  AiDailyLimitUsd:
+    Type: Number
+    MinValue: 0
+    MaxValue: 100
+    Description: >-
+      The most that AI may cost per day in US dollars, for all visitors together. 3 is a
+      good start; below 1 is too little for normal use. With 0, AI stays off.
+  GeminiModelId:
+    Type: String
+    Default: gemini-3.6-flash
+    AllowedPattern: '^gemini-[a-z0-9.-]+$'
+    Description: >-
+      Gemini model for text and photos. It must support the 'minimal' thinking level.
+      With another model, also set both prices below, or AI stays off.
+  GeminiInputPrice:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^\d+(\.\d+)?$'
+    Description: US dollars per million input tokens. Empty uses the price of the default model.
+  GeminiOutputPrice:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^\d+(\.\d+)?$'
+    Description: US dollars per million output tokens, thinking included. Empty as above.
   EnableCloudPersistence:
     Type: String
     AllowedValues: ['true', 'false']
@@ -48,8 +57,6 @@ Parameters:
 
 Conditions:
   CreateCloudStorage: !Equals [!Ref EnableCloudPersistence, 'true']
-  UsesUsInferenceProfile: !Equals [!Select [0, !Split ['.', !Ref BedrockModelId]], 'us']
-  IsUsWest1: !Equals [!Ref 'AWS::Region', 'us-west-1']
 
 Globals:
   Function:
@@ -77,6 +84,11 @@ Resources:
       DefaultRouteSettings:
         ThrottlingBurstLimit: 20
         ThrottlingRateLimit: 10
+      # Shared by all visitors. Photo analysis is the one route that sends an image.
+      RouteSettings:
+        'POST /photos/observe':
+          ThrottlingBurstLimit: 3
+          ThrottlingRateLimit: 1
 
   KeepsakeStoryFunction:
     Type: AWS::Serverless::Function
@@ -86,51 +98,23 @@ Resources:
       Environment:
         Variables:
           ALLOWED_ORIGIN: !Ref AllowedOrigin
-          BEDROCK_MODEL_ID: !Ref BedrockModelId
-          MODEL_PROVIDER: !Ref ModelProvider
-          DASHSCOPE_API_KEY: !Ref BailianApiKey
-          BAILIAN_MODEL_ID: !Ref BailianModelId
+          GEMINI_API_KEY: !Ref GeminiApiKey
+          GEMINI_PAID_TIER_CONFIRMED: !Ref GeminiPaidTierConfirmed
+          GEMINI_MODEL_ID: !Ref GeminiModelId
+          GEMINI_INPUT_PRICE: !Ref GeminiInputPrice
+          GEMINI_OUTPUT_PRICE: !Ref GeminiOutputPrice
+          AI_DAILY_LIMIT_USD: !Ref AiDailyLimitUsd
+          AI_BUDGET_TABLE_NAME: !Ref KeepsakeAiBudgetTable
           STORIES_TABLE_NAME: !If [CreateCloudStorage, !Ref KeepsakeStoriesTable, !Ref 'AWS::NoValue']
           PHOTOS_BUCKET_NAME: !If [CreateCloudStorage, !Ref KeepsakePhotosBucket, !Ref 'AWS::NoValue']
       Policies:
-        # A cross-region profile needs permission on the profile itself and on the
-        # foundation model in every Region it can route to. Destination Regions for
-        # us.amazon.nova-pro-v1:0 (re-check them when changing the model):
-        # https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-pro.html
-        - !If
-          - UsesUsInferenceProfile
-          - Statement:
-              - Sid: AllowBedrockInferenceProfile
-                Effect: Allow
-                Action:
-                  - bedrock:InvokeModel
-                Resource:
-                  - !Sub arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${BedrockModelId}
-              - Sid: AllowBedrockModelViaInferenceProfile
-                Effect: Allow
-                Action:
-                  - bedrock:InvokeModel
-                # Each Join swaps the leading "us." for the ARN prefix, for example
-                # us.amazon.nova-pro-v1:0 -> <ARN prefix>amazon.nova-pro-v1:0
-                Resource:
-                  - !Join ['arn:aws:bedrock:us-east-1::foundation-model/', !Split ['^us.', !Sub '^${BedrockModelId}']]
-                  - !Join ['arn:aws:bedrock:us-east-2::foundation-model/', !Split ['^us.', !Sub '^${BedrockModelId}']]
-                  - !Join ['arn:aws:bedrock:us-west-2::foundation-model/', !Split ['^us.', !Sub '^${BedrockModelId}']]
-                  # us-west-1 is a destination only for requests that start there.
-                  - !If
-                    - IsUsWest1
-                    - !Join ['arn:aws:bedrock:us-west-1::foundation-model/', !Split ['^us.', !Sub '^${BedrockModelId}']]
-                    - !Ref 'AWS::NoValue'
-                Condition:
-                  StringEquals:
-                    bedrock:InferenceProfileArn: !Sub arn:aws:bedrock:${AWS::Region}:${AWS::AccountId}:inference-profile/${BedrockModelId}
-          - Statement:
-              - Sid: AllowBedrockFoundationModel
-                Effect: Allow
-                Action:
-                  - bedrock:InvokeModel
-                Resource:
-                  - !Sub arn:aws:bedrock:${AWS::Region}::foundation-model/${BedrockModelId}
+        - Statement:
+            - Sid: AllowAiBudgetCounter
+              Effect: Allow
+              Action:
+                - dynamodb:UpdateItem
+              Resource:
+                - !GetAtt KeepsakeAiBudgetTable.Arn
         - !If
           - CreateCloudStorage
           - Statement:
@@ -169,17 +153,23 @@ Resources:
             ApiId: !Ref KeepsakeHttpApi
             Path: /reply
             Method: POST
-        ExtractRoute:
-          Type: HttpApi
-          Properties:
-            ApiId: !Ref KeepsakeHttpApi
-            Path: /story/extract
-            Method: POST
         SynthesizeRoute:
           Type: HttpApi
           Properties:
             ApiId: !Ref KeepsakeHttpApi
             Path: /story/synthesize
+            Method: POST
+        AiServiceRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref KeepsakeHttpApi
+            Path: /ai-service
+            Method: GET
+        PhotoObserveRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref KeepsakeHttpApi
+            Path: /photos/observe
             Method: POST
         PhotoUploadUrlRoute:
           Type: HttpApi
@@ -205,6 +195,21 @@ Resources:
             ApiId: !Ref KeepsakeHttpApi
             Path: /stories/delete
             Method: POST
+
+  # Always created: without it there is no daily limit, and without the limit no AI.
+  KeepsakeAiBudgetTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
 
   KeepsakePhotosBucket:
     Type: AWS::S3::Bucket

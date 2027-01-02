@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { BeforeWeWritePage } from './components/BeforeWeWritePage';
 import { ChooseObjectPage } from './components/ChooseObjectPage';
 import { CollectionPage } from './components/CollectionPage';
 import { ConversationPage } from './components/ConversationPage';
@@ -8,10 +9,24 @@ import { SiteHeader } from './components/SiteHeader';
 import { StoryCardPage } from './components/StoryCardPage';
 import { EXAMPLE_OBJECT, EXAMPLE_STORY } from './data/exampleStory';
 import { inferArchetypeFromName, SAMPLE_OBJECTS } from './data/sampleObjects';
-import { CALM_FALLBACK_NOTICE, storyEngine } from './services/aiEngine';
+import { CALM_FALLBACK_NOTICE, hasAnalyzablePhoto, storyEngine } from './services/aiEngine';
+import {
+  canSeePhotos,
+  dataNoticeOf,
+  describeAiService,
+  type AiServiceStatus,
+} from './services/aiService';
+import { interviewKey, takeStoryChoices, writeReviewedStory } from './services/beforeWeWrite';
 import { cloudStorySync } from './services/cloudSync';
 import { leaveFamily, useFamilyRoute } from './services/familyRoute';
-import { buildConversationMemoryState } from './services/memoryExtractor';
+import { OWN_SENTENCES_NOTICE } from './services/ownerStory';
+import {
+  removeDetailFromStory,
+  usablePhotoObservations,
+  withdrawDismissedDetail,
+} from './services/photoObservations';
+import { createSessionGuard } from './services/interviewSession';
+import { createStorySyncQueue, mergeSyncFields } from './services/storySyncQueue';
 import {
   deleteStoryFromCollection,
   loadSavedStories,
@@ -24,7 +39,12 @@ import type {
   EngineExecutionMode,
   KeepsakeObject,
   KeepsakeStory,
+  PhotoObservation,
+  OwnerChoice,
 } from './types/keepsake';
+
+/** How long to wait to learn whether photos are analysed before opening without. */
+const AI_SERVICE_WAIT_MS = 2500;
 
 function makeId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -48,6 +68,41 @@ export function App() {
   const [calmNotice, setCalmNotice] = useState<string | null>(null);
   const [storageError, setStorageError] = useState<string | null>(null);
   const [cloudSyncActive, setCloudSyncActive] = useState(false);
+
+  // Who receives the user's words and photo. Undefined while asking the backend.
+  const [aiService, setAiService] = useState<AiServiceStatus | undefined>(
+    storyEngine.configuredMode === 'live-llm' ? undefined : 'off'
+  );
+  const aiServiceRef = useRef<Promise<AiServiceStatus>>(Promise.resolve(null));
+  const isLiveMode = aiService !== 'off';
+  const [photoNoticeObject, setPhotoNoticeObject] = useState<KeepsakeObject | null>(null);
+  const [isLookingAtPhoto, setIsLookingAtPhoto] = useState(false);
+  // One analysis per photo, including ones still running and ones that failed.
+  const photoAttemptsRef = useRef(new Map<string, Promise<PhotoObservation[] | undefined>>());
+  // What the owner confirmed or dismissed, which always wins over an analysis result.
+  const photoReviewsRef = useRef(new Map<string, PhotoObservation[]>());
+  const [session] = useState(createSessionGuard);
+  const openingObjectIdRef = useRef<string | null>(null);
+
+  const [syncQueue] = useState(() =>
+    createStorySyncQueue(cloudStorySync, (storyId, fields) => {
+      setCloudSyncActive(true);
+      setSavedStories((current) => {
+        const merged = mergeSyncFields(current, storyId, fields);
+        if (!merged) return current;
+        persistSavedStories(merged);
+        return merged;
+      });
+      setActiveStory((current) =>
+        current?.id === storyId ? { ...current, ...fields } : current
+      );
+    })
+  );
+
+  // The owner's choices on "Before we write", by interview, so they survive going back.
+  const [choicesByInterview, setChoicesByInterview] = useState<Record<string, OwnerChoice[]>>({});
+  const choicesKey = interviewKey(messages);
+  const ownerChoices = choicesByInterview[choicesKey] ?? activeStory?.ownerChoices ?? [];
 
   // Prevents accidental duplicate message submissions or overlapping async requests
   const requestInFlightRef = useRef(false);
@@ -89,6 +144,14 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    aiServiceRef.current = storyEngine.getAiService();
+    void aiServiceRef.current.then((status) => {
+      setAiService(status);
+      if (status === 'off') setActiveEngineMode('contextual-simulation');
+    });
+  }, []);
+
+  useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, [view]);
 
@@ -105,6 +168,9 @@ export function App() {
           ? `${activeObject.name} Speaks — Keepsake`
           : 'Conversation — Keepsake';
         break;
+      case 'before-we-write':
+        document.title = 'Before We Write — Keepsake';
+        break;
       case 'story-card':
         document.title = activeStory
           ? `${activeStory.title} — Keepsake`
@@ -116,31 +182,100 @@ export function App() {
     }
   }, [view, activeObject, activeStory]);
 
+  /**
+   * Every switch to another object goes through here. Work started for the previous one
+   * can no longer write anything, so its flags are cleared now rather than when it ends.
+   */
+  const beginSession = (): (() => boolean) => {
+    requestInFlightRef.current = false;
+    openingObjectIdRef.current = null;
+    setIsObjectThinking(false);
+    setIsSynthesizing(false);
+    setIsLookingAtPhoto(false);
+    setPhotoNoticeObject(null);
+    setCalmNotice(null);
+    setStorageError(null);
+    return session.begin();
+  };
+
   /** Opens the static example card: one click, no login, no AI call. */
   const handleOpenExampleStory = () => {
+    beginSession();
     setActiveObject(EXAMPLE_OBJECT);
     setActiveStory(EXAMPLE_STORY);
     setMessages(EXAMPLE_STORY.conversation);
-    setCalmNotice(null);
-    setStorageError(null);
+    setChoicesByInterview((prev) => takeStoryChoices(prev, EXAMPLE_STORY));
     setView('story-card');
   };
 
-  const handleStartWithObject = async (selected: KeepsakeObject) => {
-    if (requestInFlightRef.current) return;
-    requestInFlightRef.current = true;
+  /**
+   * Photo details for a new interview. Returns 'ask' when the user has not yet been
+   * told that the photo would be sent, and undefined when it is not analysed.
+   */
+  const lookAtPhoto = async (
+    object: KeepsakeObject,
+    usePhoto: boolean | undefined,
+    isCurrent: () => boolean
+  ): Promise<PhotoObservation[] | undefined | 'ask'> => {
+    if (usePhoto === false || !hasAnalyzablePhoto(object)) return undefined;
+    const key = object.imageUrl;
+    let attempt = photoAttemptsRef.current.get(key);
+    if (!attempt && usePhoto === undefined) {
+      const service = await Promise.race([
+        aiServiceRef.current,
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), AI_SERVICE_WAIT_MS)),
+      ]);
+      return canSeePhotos(service) ? 'ask' : undefined;
+    }
 
+    if (!attempt) {
+      attempt = storyEngine.observePhoto(object);
+      photoAttemptsRef.current.set(key, attempt);
+    }
+    setIsLookingAtPhoto(true);
+    const observations = await attempt;
+    if (isCurrent()) setIsLookingAtPhoto(false);
+    return photoReviewsRef.current.get(key) ?? observations;
+  };
+
+  /** Once AI stops for the visit, the app must not say that answers still go to it. */
+  const noteEngineMode = (mode: EngineExecutionMode) => {
+    setActiveEngineMode(mode);
+    if (storyEngine.configuredMode === 'live-llm') return;
+    setAiService('off');
+    aiServiceRef.current = Promise.resolve('off');
+  };
+
+  /** `usePhoto` is the user's choice after seeing the photo notice; undefined means not shown yet. */
+  const handleStartWithObject = async (object: KeepsakeObject, usePhoto?: boolean) => {
+    // A second click on the same card while it opens is ignored.
+    if (openingObjectIdRef.current === object.id) return;
+    const isCurrent = beginSession();
+    requestInFlightRef.current = true;
+    openingObjectIdRef.current = object.id;
+
+    let selected = object;
     setActiveObject(selected);
     setActiveStory(null);
     setMessages([]);
-    setCalmNotice(null);
-    setStorageError(null);
     setIsObjectThinking(true);
     setView('conversation');
 
     try {
+      const observations = await lookAtPhoto(object, usePhoto, isCurrent);
+      if (!isCurrent()) return;
+      if (observations === 'ask') {
+        setPhotoNoticeObject(object);
+        return;
+      }
+      if (observations) {
+        selected = { ...object, photoObservations: observations };
+      }
+
       const result = await storyEngine.getOpeningGreeting(selected);
-      setActiveEngineMode(result.activeMode);
+      if (!isCurrent()) return;
+      setActiveObject(selected);
+      noteEngineMode(result.activeMode);
       if (result.fallbackNotice) {
         setCalmNotice(result.fallbackNotice);
       }
@@ -150,13 +285,58 @@ export function App() {
         sender: 'object',
         text: result.data.reply,
         timestamp: new Date().toISOString(),
+        photoObservationIds: result.data.photo_detail_ids ?? [],
       };
       setMessages([openingMsg]);
     } catch {
-      setCalmNotice(CALM_FALLBACK_NOTICE);
+      if (isCurrent()) setCalmNotice(CALM_FALLBACK_NOTICE);
     } finally {
-      setIsObjectThinking(false);
-      requestInFlightRef.current = false;
+      if (isCurrent()) {
+        setIsObjectThinking(false);
+        requestInFlightRef.current = false;
+        openingObjectIdRef.current = null;
+      }
+    }
+  };
+
+  const handleReviewPhotoDetail = (id: string, status: 'confirmed' | 'dismissed') => {
+    if (!activeObject?.photoObservations || requestInFlightRef.current) return;
+    const next = activeObject.photoObservations.map((o) => (o.id === id ? { ...o, status } : o));
+    const reviewed = next.find((o) => o.id === id);
+    if (!reviewed) return;
+
+    photoReviewsRef.current.set(activeObject.imageUrl, next);
+    setActiveObject({ ...activeObject, photoObservations: next });
+
+    const usable = usablePhotoObservations(next);
+    const withdraw = (list: ConversationMessage[]) =>
+      status === 'dismissed'
+        ? withdrawDismissedDetail(list, reviewed, usable, activeObject.name)
+        : list;
+    setMessages(withdraw(messages));
+
+    if (activeStory) {
+      const { story, toCheck } =
+        status === 'dismissed'
+          ? removeDetailFromStory(activeStory, reviewed, activeObject.userDescription)
+          : { story: activeStory, toCheck: [] };
+      const updated: KeepsakeStory = {
+        ...story,
+        conversation: withdraw(activeStory.conversation),
+        photoObservations: usable.length > 0 ? usable : undefined,
+        // A dismissed detail can change the card, and the family archive compares versions by this.
+        ...(status === 'dismissed' ? { updatedAt: new Date().toISOString() } : {}),
+      };
+      if (toCheck.length > 0) {
+        setCalmNotice(
+          `You edited this story card, so it was not changed. It may still mention the detail you removed: “${toCheck[0]}”`
+        );
+      }
+      if (status === 'dismissed' && isCurrentStorySaved) {
+        handleSaveStoryToCollection(updated);
+      } else {
+        setActiveStory(updated);
+      }
     }
   };
 
@@ -164,6 +344,7 @@ export function App() {
     const cleaned = text.trim();
     if (!activeObject || !cleaned || requestInFlightRef.current) return;
 
+    const isCurrent = session.current();
     requestInFlightRef.current = true;
     setCalmNotice(null);
 
@@ -179,14 +360,13 @@ export function App() {
     setIsObjectThinking(true);
 
     try {
-      const memoryState = buildConversationMemoryState(updatedHistory);
       const result = await storyEngine.generateNextReply({
         object: activeObject,
         messages: updatedHistory,
-        memoryState,
       });
+      if (!isCurrent()) return;
 
-      setActiveEngineMode(result.activeMode);
+      noteEngineMode(result.activeMode);
       if (result.fallbackNotice) {
         setCalmNotice(result.fallbackNotice);
       }
@@ -196,31 +376,36 @@ export function App() {
         sender: 'object',
         text: result.data.reply,
         timestamp: new Date().toISOString(),
+        photoObservationIds: result.data.photo_detail_ids ?? [],
       };
       setMessages((prev) => [...prev, objectReply]);
     } catch {
-      setCalmNotice(CALM_FALLBACK_NOTICE);
+      if (isCurrent()) setCalmNotice(CALM_FALLBACK_NOTICE);
     } finally {
-      setIsObjectThinking(false);
-      requestInFlightRef.current = false;
+      if (isCurrent()) {
+        setIsObjectThinking(false);
+        requestInFlightRef.current = false;
+      }
     }
   };
 
-  const handleGenerateStory = async (allowOverwriteManualEdits = false) => {
+  const handleGenerateStory = async () => {
     if (!activeObject || requestInFlightRef.current) return;
+    const isCurrent = session.current();
     requestInFlightRef.current = true;
     setIsSynthesizing(true);
     setCalmNotice(null);
 
     try {
-      const result = await storyEngine.synthesizeStory({
+      const result = await writeReviewedStory(storyEngine, {
         object: activeObject,
         messages,
-        existingStory: activeStory,
-        allowOverwriteManualEdits,
+        choices: ownerChoices,
+        previousStory: activeStory,
       });
+      if (!isCurrent()) return;
 
-      setActiveEngineMode(result.activeMode);
+      noteEngineMode(result.activeMode);
       if (result.fallbackNotice) {
         setCalmNotice(result.fallbackNotice);
       }
@@ -231,17 +416,16 @@ export function App() {
         id: activeStory ? activeStory.id : makeId('story'),
         createdAt: activeStory ? activeStory.createdAt : nowIso,
         updatedAt: nowIso,
-        hasManualEdits: allowOverwriteManualEdits
-          ? false
-          : activeStory?.hasManualEdits ?? false,
       };
       setActiveStory(nextStory);
       setView('story-card');
     } catch {
-      setCalmNotice(CALM_FALLBACK_NOTICE);
+      if (isCurrent()) setCalmNotice(CALM_FALLBACK_NOTICE);
     } finally {
-      setIsSynthesizing(false);
-      requestInFlightRef.current = false;
+      if (isCurrent()) {
+        setIsSynthesizing(false);
+        requestInFlightRef.current = false;
+      }
     }
   };
 
@@ -262,37 +446,24 @@ export function App() {
     setActiveStory(storyToSave);
     setStorageError(mutation.persisted ? null : mutation.error ?? null);
 
-    if (cloudStorySync.isEnabled) {
-      void cloudStorySync.saveStory(storyToSave).then((res) => {
-        if (!res.synced) return;
-        setCloudSyncActive(true);
-        const syncedStory: KeepsakeStory = {
-          ...storyToSave,
-          cloudImageKey: res.cloudImageKey ?? storyToSave.cloudImageKey,
-          cloudSyncedAt: res.cloudSyncedAt,
-        };
-        const updated = upsertStoryInCollection(syncedStory);
-        setSavedStories(updated.stories);
-        setActiveStory((curr) => (curr && curr.id === syncedStory.id ? syncedStory : curr));
-      });
-    }
+    if (cloudStorySync.isEnabled) void syncQueue.save(storyToSave);
   };
 
   const handleDeleteStoryFromCollection = (storyId: string) => {
+    beginSession();
     const mutation = deleteStoryFromCollection(storyId);
     setSavedStories(mutation.stories);
     setStorageError(mutation.persisted ? null : mutation.error ?? null);
     setActiveStory(null);
     setView('collection');
 
-    if (cloudStorySync.isEnabled) {
-      void cloudStorySync.deleteStory(storyId);
-    }
+    if (cloudStorySync.isEnabled) void syncQueue.remove(storyId);
   };
 
   const handleOpenSavedStory = (story: KeepsakeStory) => {
+    const isCurrent = beginSession();
     setActiveStory(story);
-    setStorageError(null);
+    setChoicesByInterview((prev) => takeStoryChoices(prev, story));
 
     const matchedSample = SAMPLE_OBJECTS.find((s) => s.id === story.objectId);
     const restoredObject: KeepsakeObject = matchedSample
@@ -304,20 +475,28 @@ export function App() {
           archetype: inferArchetypeFromName(story.objectName),
           imageUrl: story.imageUrl,
           editorialCaption: '',
+          userDescription: story.ownerNote,
           isCustom: true,
         };
+
+    if (story.photoObservations) {
+      restoredObject.photoObservations = usablePhotoObservations(story.photoObservations);
+    }
 
     setActiveObject(restoredObject);
     if (story.conversation && story.conversation.length > 0) {
       setMessages(story.conversation);
     } else {
+      setMessages([]);
       storyEngine.getOpeningGreeting(restoredObject).then((res) => {
+        if (!isCurrent()) return;
         setMessages([
           {
             id: makeId('msg'),
             sender: 'object',
             text: res.data.reply,
             timestamp: story.createdAt,
+            photoObservationIds: res.data.photo_detail_ids ?? [],
           },
         ]);
       });
@@ -368,13 +547,17 @@ export function App() {
         {view === 'landing' && (
           <LandingPage
             onStartStory={() => setView('choose-object')}
-            onQuickSelectObject={handleStartWithObject}
+            onQuickSelectObject={(object) => handleStartWithObject(object)}
             onOpenExampleStory={handleOpenExampleStory}
           />
         )}
 
         {view === 'choose-object' && (
-          <ChooseObjectPage onSelectObject={handleStartWithObject} />
+          <ChooseObjectPage
+            isLiveMode={isLiveMode}
+            aiService={aiService}
+            onSelectObject={handleStartWithObject}
+          />
         )}
 
         {view === 'conversation' && activeObject && (
@@ -382,6 +565,14 @@ export function App() {
             object={activeObject}
             messages={messages}
             isObjectThinking={isObjectThinking}
+            isLookingAtPhoto={isLookingAtPhoto}
+            aiRecipient={isLiveMode ? describeAiService(aiService) : null}
+            dataNotice={dataNoticeOf(aiService)}
+            isPhotoNoticeOpen={photoNoticeObject !== null}
+            onAnswerPhotoNotice={(usePhoto) => {
+              if (photoNoticeObject) void handleStartWithObject(photoNoticeObject, usePhoto);
+            }}
+            onReviewPhotoDetail={handleReviewPhotoDetail}
             isSynthesizing={isSynthesizing}
             activeEngineMode={activeEngineMode}
             calmNotice={calmNotice}
@@ -389,11 +580,38 @@ export function App() {
             hasManualEditsOnDraft={Boolean(activeStory?.hasManualEdits)}
             onDismissNotice={() => setCalmNotice(null)}
             onSendMessage={handleSendUserMessage}
-            onGenerateStory={handleGenerateStory}
+            onGenerateStory={() => {
+              setCalmNotice(null);
+              setView('before-we-write');
+            }}
             onViewExistingDraft={() => {
               if (activeStory) setView('story-card');
             }}
             onChangeObject={() => setView('choose-object')}
+          />
+        )}
+
+        {view === 'story-card' &&
+          activeStory?.engineMode === 'fallback-simulation' &&
+          !activeStory.isDemo &&
+          !activeStory.hasManualEdits && (
+            <p className="not-ai-card-note" id="not-ai-card-note" role="status">
+              {OWN_SENTENCES_NOTICE}
+            </p>
+          )}
+        {view === 'before-we-write' && activeObject && (
+          <BeforeWeWritePage
+            object={activeObject}
+            messages={messages}
+            choices={ownerChoices}
+            previousStory={activeStory}
+            isWriting={isSynthesizing}
+            notice={calmNotice}
+            onChangeChoices={(choices) =>
+              setChoicesByInterview((prev) => ({ ...prev, [choicesKey]: choices }))
+            }
+            onWriteStory={handleGenerateStory}
+            onBack={() => setView('conversation')}
           />
         )}
 

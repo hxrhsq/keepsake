@@ -629,6 +629,12 @@
   color: var(--ink-muted);
 }
 
+.family-card-people.family-card-changed {
+  margin-top: 0.3rem;
+  color: var(--ink-secondary);
+  font-weight: 500;
+}
+
 /* ---- under a saved story card ---- */
 
 .family-panel {

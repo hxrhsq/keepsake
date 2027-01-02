@@ -127,6 +127,8 @@ export function FamilyStoryView({
   const storyLines = new Set([...splitIntoLines(story.introduction), ...splitIntoLines(story.body)]);
   const differing = story.contributions.filter((c) => c.quotedLine && storyLines.has(c.quotedLine));
   const alongside = story.contributions.filter((c) => !differing.includes(c));
+  const ownCard = isOwner ? browserStories.find((s) => s.id === story.localId) : undefined;
+  const hasNewerCard = compareBrowserCopy(ownCard, story.sourceUpdatedAt) === 'browser-newer';
   const rememberers = [
     story.ownerName,
     ...story.contributions.map((c) => (isExample && c.authorId === viewerId ? 'you' : nameOf(c))),
@@ -210,6 +212,27 @@ export function FamilyStoryView({
           onOpenSeparately={() => openArchived(asSeparateCard)}
           onCancel={() => setDifferingCopy(null)}
         />
+      )}
+
+      {ownCard && hasNewerCard && !differingCopy && (
+        <div id="family-card-changed" className="family-version-choice" role="note">
+          <p>
+            <strong>Your card has changed since this copy was saved.</strong> This page
+            {story.memberNames.length > 0 ? `, and what ${joinNames(story.memberNames)} can see,` : ''} is still the
+            version from {formatMoment(story.sourceUpdatedAt)}. Anything you’ve left out since then is still in it. To
+            replace it, open your card and choose “Update the archive copy” below it.
+          </p>
+          <div className="family-form-actions">
+            <button
+              id="family-open-changed-card"
+              type="button"
+              className="btn-primary family-small-btn"
+              onClick={() => onOpenInBrowser(ownCard)}
+            >
+              Open my card
+            </button>
+          </div>
+        </div>
       )}
 
       <header className="family-hero">
@@ -698,7 +721,7 @@ function MemoryForm({
       <p className="family-quiet">
         {isExample
           ? 'Play a relative who knew this bear, or write about one of your own. It appears beside the others, exactly as you type it.'
-          : `Who was holding it? Where was it kept? What did it sound like, or smell like? Write it the way you’d say it. It appears under your name, ${displayName}, exactly as you type it.`}
+          : `Who was holding it? Where was it kept? What did it sound like, or smell like? Write it the way you’d say it. It appears under your name, ${displayName}, exactly as you type it. It is never sent to an AI.`}
       </p>
 
       <label htmlFor="memory-body" className="field-label">

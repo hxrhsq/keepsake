@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { EXAMPLE_VISITOR_ID, exampleStore } from '../services/exampleFamily';
 import {
   acceptInvite,
+  compareBrowserCopy,
   archiveStore,
   deleteMemory,
   getAccount,
@@ -352,7 +353,7 @@ function InviteLanding({
         </p>
         <p className="family-quiet">
           What you write appears under your name, exactly as you type it. {preview.ownerName} and the people
-          invited to this story can read it. Only you can change it.
+          invited to this story can read it. Only you can change it. It is never sent to an AI.
         </p>
         <button id="invite-dismiss" type="button" className="family-text-link" onClick={() => onDone(null)}>
           Not now. The link works until it’s used or expires.
@@ -462,6 +463,11 @@ function ArchiveHome({ account, browserStories }: { account: Account; browserSto
   const own = items.filter((i) => i.ownerId === account.id);
   const shared = items.filter((i) => i.ownerId !== account.id);
   const archivedLocalIds = new Set(own.map((i) => i.localId));
+  const changedIds = new Set(
+    own
+      .filter((i) => compareBrowserCopy(browserStories.find((s) => s.id === i.localId), i.sourceUpdatedAt) === 'browser-newer')
+      .map((i) => i.id)
+  );
   const notYetArchived = browserStories.filter((s) => !isFictionalExample(s) && !archivedLocalIds.has(s.id));
 
   return (
@@ -488,7 +494,7 @@ function ArchiveHome({ account, browserStories }: { account: Account; browserSto
       )}
 
       {own.length > 0 ? (
-        <StoryGrid label="Stories you keep" items={own} />
+        <StoryGrid label="Stories you keep" items={own} changedIds={changedIds} />
       ) : (
         <p className="family-quiet" id="family-empty">
           You haven’t added a story yet.
@@ -572,7 +578,16 @@ function ArchiveHome({ account, browserStories }: { account: Account; browserSto
   );
 }
 
-function StoryGrid({ label, items }: { label: string; items: ArchiveListItem[] }) {
+function StoryGrid({
+  label,
+  items,
+  changedIds,
+}: {
+  label: string;
+  items: ArchiveListItem[];
+  /** Stories whose card in this browser is newer than the archive copy. */
+  changedIds?: Set<string>;
+}) {
   return (
     <section className="collection-grid" aria-label={label}>
       {items.map((item) => (
@@ -594,6 +609,9 @@ function StoryGrid({ label, items }: { label: string; items: ArchiveListItem[] }
               ? `${joinNames([item.ownerName, ...item.memberNames])} · ${item.memoryCount} ${item.memoryCount === 1 ? 'memory' : 'memories'} added`
               : 'Only you can see this'}
           </p>
+          {changedIds?.has(item.id) && (
+            <p className="family-card-people family-card-changed">Your card has changed since this copy</p>
+          )}
         </button>
       ))}
     </section>
