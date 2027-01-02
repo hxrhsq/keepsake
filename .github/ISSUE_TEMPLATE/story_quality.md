@@ -12,4 +12,4 @@ labels: truthfulness
 
 **Where it appeared**: opening / reply / photo details / story card
 
-**Mode**, as shown next to the conversation: AI mode / Local simulation / Local simulation (fallback)
+**Mode**, as shown next to the conversation: AI mode / Built-in questions / Not written by AI (fallback)

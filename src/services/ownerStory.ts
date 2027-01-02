@@ -119,6 +119,22 @@ export function peopleAndPlacesIn(
   };
 }
 
+const SHORT_PARAGRAPH_CHARS = 160;
+
+/** Puts short answers that follow each other into one paragraph, so the card reads as a text. */
+function joinShortAnswers(answers: string[]): string[] {
+  const paragraphs: string[] = [];
+  for (const answer of answers) {
+    const last = paragraphs.length - 1;
+    if (last >= 0 && paragraphs[last].length + answer.length < SHORT_PARAGRAPH_CHARS) {
+      paragraphs[last] += ` ${answer}`;
+    } else {
+      paragraphs.push(answer);
+    }
+  }
+  return paragraphs;
+}
+
 /**
  * A card made of the owner's sentences, all of them and in order. With `retell`, the ones said
  * to the object are told about it instead; see retelling.ts. Otherwise they stay unchanged.
@@ -128,9 +144,10 @@ export function ownSentencesStory(
   messages: ConversationMessage[],
   { retell = false }: { retell?: boolean } = {}
 ): StructuredStorySynthesisOutput {
-  const body = ownerMessages(messages)
-    .map((m) => (retell ? retellForObject(m.text, objectName) : m.text.trim()))
-    .join('\n\n');
+  const answers = ownerMessages(messages).map((m) => m.text.trim());
+  const body = (
+    retell ? joinShortAnswers(answers.map((text) => retellForObject(text, objectName))) : answers
+  ).join('\n\n');
   return {
     title: objectName,
     introduction: introductionFor(objectName),

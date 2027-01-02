@@ -43,7 +43,7 @@ function getUnobtrusiveModeLabel(mode: EngineExecutionMode): string {
     case 'fallback-simulation':
       return 'Not written by AI (fallback)';
     default:
-      return 'Local simulation';
+      return 'Built-in questions';
   }
 }
 
@@ -226,6 +226,12 @@ export function ConversationPage({
       <section className="dialogue-sheet" aria-label={`Conversation with ${object.name}`}>
         <div className="dialogue-scroll">
           <DemoDisclosure text={demoDisclosure} />
+          {!aiRecipient && !demoDisclosure && (
+            <p className="ai-disclosure builtin-note" id="builtin-questions-note">
+              Live AI is not switched on right now, so the object asks built-in questions. What you
+              write is not sent to an AI. It becomes your card, in your own words.
+            </p>
+          )}
           {isPhotoNoticeOpen && (
             <section className="photo-panel" aria-labelledby="photo-notice-heading">
               <h2 id="photo-notice-heading" className="photo-panel-heading">

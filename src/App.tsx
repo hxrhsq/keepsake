@@ -559,6 +559,7 @@ export function App() {
       <div className="main-stage">
         {view === 'landing' && (
           <LandingPage
+            aiService={aiService}
             onStartStory={() => setView('choose-object')}
             onQuickSelectObject={(object) => handleStartWithObject(object)}
             onOpenExampleStory={handleOpenExampleStory}

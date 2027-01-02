@@ -19,7 +19,7 @@ const OLD_DEMO: KeepsakeStory = {
   imageUrl: '/images/objects/custom-keepsake.jpg',
   title: 'The Hems That Held Us Together',
   introduction: '',
-  body: 'Rose hemmed every school uniform in the family.',
+  body: '[Interview] Rose hemmed every school uniform in the family.\n\n[User note] It sits in the hall.',
   people: ['Rose'],
   places: [],
   createdAt: '2026-01-12T10:00:00.000Z',
@@ -95,6 +95,7 @@ describe('The fictional label', () => {
     for (const copy of [OLD_DEMO, bear, { ...OLD_DEMO, id: 'story-2' }]) {
       expect(labelKnownDemo(copy)).toMatchObject({ isDemo: true, demoDisclosure: DEMO_STORY_DISCLOSURE });
     }
+    expect(labelKnownDemo(OLD_DEMO).body).toBe('Rose hemmed every school uniform in the family.\n\nIt sits in the hall.');
     expect(labelKnownDemo(REAL)).toBe(REAL);
     expect(labelKnownDemo(EXAMPLE_STORY)).toBe(EXAMPLE_STORY);
   });
@@ -115,7 +116,7 @@ describe('The fictional label', () => {
 describe('The landing page', () => {
   it('promises no automatic matching', () => {
     const html = renderToStaticMarkup(
-      createElement(LandingPage, { onStartStory: () => {}, onQuickSelectObject: () => {}, onOpenExampleStory: () => {} })
+      createElement(LandingPage, { aiService: 'off', onStartStory: () => {}, onQuickSelectObject: () => {}, onOpenExampleStory: () => {} })
     );
     expect(html).not.toMatch(/flags|source-labelled|verified|can’t match/i);
     expect(html).toContain('you keep, reword or leave out each of your sentences');

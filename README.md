@@ -6,11 +6,26 @@ Keepsake helps an adult who is sorting through a parent's things and doesn't kno
 
 *Before the story is written, you decide what goes in. The interview shown is invented.*
 
-Live app: https://keepsake-k8ri6g.amplify.app/. During an interview it shows whether AI is on ("AI mode") or off ("Local simulation").
+Live app: https://keepsake-k8ri6g.amplify.app/
+
+## The public demo runs without live AI for now
+
+Our Gemini key is on Google's free tier. There, Google may use what is sent to improve its products, and people may read it. Visitors share family memories here, so we don't send them on those terms.
+
+In the public demo this means:
+
+- The object asks built-in questions, and it doesn't look at its photo.
+- The card holds your own sentences, in the order you said them. No AI writes it.
+- Everything else works the same, including your last word on every sentence.
+- Nothing you write or upload is sent to an AI.
+
+The home page and the interview say so too. Live AI needs a key on Google's paid tier, set up on the backend as described in [Deploy it](#deploy-it). The app then shows who receives your words, without a change to its code.
+
+<!-- LOCAL AI: describe the one-command way to run with real AI on your own computer here. -->
 
 ## What makes it different
 
-- **The object asks about its own photo.** If you agree, an AI looks at the photo and lists a few marks or materials it can see, and the object may ask about them. The list is shown to you as the AI's, not as your words, and you can remove anything it got wrong.
+- **The object asks about its own photo** (with live AI only). If you agree, an AI looks at the photo and lists a few marks or materials it can see, and the object may ask about them. The list is shown to you as the AI's, not as your words, and you can remove anything it got wrong.
 - **You have the last word on every sentence.** Before the story is written, you see every sentence you said. You can keep it, reword it or leave it out. The story is written from what you kept.
 - **You can compare the story with your own words.** Select any sentence on the card, and Keepsake shows the closest thing you said. It doesn't claim that the sentence is right. That is for you to judge.
 
@@ -20,11 +35,11 @@ To see a finished card without an interview, choose "See an Example Card" on the
 
 ## How it uses AI
 
-The AI is **Google Gemini**. It describes the photo, writes the object's questions and writes the card.
+The AI is **Google Gemini**. When it is switched on, it describes the photo, writes the object's questions and writes the card.
 
 The object can't remember anything, so the backend usually rejects an answer in which it claims a memory. It also usually rejects names, places, numbers and relatives that you never mentioned. A rejected answer gets one more try. If that fails too, you get a standard question, or a card made of your own sentences, and the app says that AI did not write it.
 
-Without AI, the app runs in local simulation. The questions are built in, and the card holds the sentences you kept, in the order you said them. In that mode nothing looks at the photo.
+Without AI, the app runs in local simulation, as the public demo does now.
 
 ## What happens to your photos and words
 
@@ -50,7 +65,7 @@ Without AI, the app runs in local simulation. The questions are built in, and th
 - **The AI check misses things.** It looks for names, places, numbers, relatives and claimed memories. It doesn't notice an invented event, feeling or reason, and can miss an unfamiliar name at the start of a sentence.
 - **Contradictions are not noticed.** If you say "Mom bought it" and later "Dad bought it", nothing points that out.
 - **"Worth a look" is a hint.** It finds only some signs, such as "I think", "never" or a correction. A sentence it doesn't point out can still be wrong.
-- **Local simulation is simple.** It turns "I wore you" into "I wore this jacket" only where a short list of patterns applies. Other sentences stay as you said them.
+- **Local simulation is simple.** Its questions are fixed and only partly follow what you say. If you answer just "Yes.", the card says "Yes." too, unless you leave it out. It turns "I wore you" into "I wore this jacket" only where a short list of patterns applies. Other sentences stay as you said them.
 - **The card's lists of people and places can be incomplete.** They leave out names from sentences that sound unsure, deny something or were corrected.
 - **English only.**
 

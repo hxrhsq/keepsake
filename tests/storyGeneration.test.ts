@@ -4,7 +4,8 @@ import { ResilientStoryEngine } from '../src/services/aiEngine';
 import { ContextualSimulatedEngine } from '../src/services/contextualSimulator';
 import { extractConfirmedMemoryRecord } from '../src/services/memoryExtractor';
 import { checkStory } from '../src/services/modelValidation';
-import { retellForObject } from '../src/services/retelling';
+import { ownSentencesStory } from '../src/services/ownerStory';
+import { retellForObject, titleFor } from '../src/services/retelling';
 import type { ConversationMessage, KeepsakeStory } from '../src/types/keepsake';
 
 const oldCamera = SAMPLE_OBJECTS[0];
@@ -70,9 +71,9 @@ describe('Story Truthfulness', () => {
     });
     // The owner settled these sentences on "Before we write". Nothing decides for them here.
     expect(story.body).toBe(
-      'My dad bought this old camera in Portland.\n\nActually it was my uncle, not my dad. Sorry, Seattle not Portland.'
+      'My dad bought this old camera in Portland. Actually it was my uncle, not my dad. Sorry, Seattle not Portland.'
     );
-    expect(story.title).toBe('Old Camera');
+    expect(story.title).toBe('The Old Camera');
     expect(story.people).toEqual([]);
     expect(story.places).toEqual([]);
   });
@@ -136,7 +137,7 @@ describe('Story Truthfulness', () => {
       existingStory: manuallyEditedStory,
       allowOverwriteManualEdits: true,
     });
-    expect(rebuilt.data.title).toBe('Old Camera');
+    expect(rebuilt.data.title).toBe('The Old Camera');
     expect(rebuilt.data.body).toBe('We went to Maine.');
     expect(rebuilt.data.places).toEqual(['Maine']);
   });
@@ -188,6 +189,23 @@ describe('Story Truthfulness', () => {
     });
 
     it.each([
+      ['Old Camera', 'The Old Camera'],
+      ['My old camera', 'My old camera'],
+      ['my Nikon', 'My Nikon'],
+      ['The Blue Guitar', 'The Blue Guitar'],
+      ["Mom's ring", "Mom's ring"],
+      ["grandpa's watch", "Grandpa's watch"],
+    ])('makes a title of "%s" that reads well', (name, title) => {
+      expect(titleFor(name)).toBe(title);
+    });
+
+    it('keeps capitals the owner typed in a name', () => {
+      expect(tell('I took you to Big Sur.', 'My old Nikon')).toBe('I took this old Nikon to Big Sur.');
+      expect(ownSentencesStory('My old camera', []).introduction).toBe('My old camera.');
+      expect(ownSentencesStory('Paris Scarf', []).introduction).toBe('A Paris scarf.');
+    });
+
+    it.each([
       'It made you feel safe.',
       'Songs like that stay with you.',
       'He said you should never throw things away.',
@@ -224,7 +242,7 @@ describe('Story Truthfulness', () => {
 
     it('does not put a place on the card that the owner denied', async () => {
       const story = await simulate('I never went to Paris. I took it to Boston.');
-      expect(story.title).toBe('Camera');
+      expect(story.title).toBe('The Camera');
       expect(story.body).toBe('I never went to Paris. I took it to Boston.');
       expect(story.places).toEqual(['Boston']);
     });
@@ -243,7 +261,12 @@ describe('Story Truthfulness', () => {
     });
 
     it('keeps an answer that is nothing but "I don\u2019t know"', async () => {
-      expect((await simulate("I don't remember.", 'It sits by the door.')).body).toBe("I don't remember.\n\nIt sits by the door.");
+      expect((await simulate("I don't remember.", 'It sits by the door.')).body).toBe("I don't remember. It sits by the door.");
+    });
+
+    it('starts a new paragraph once the answers get longer', async () => {
+      const long = `We drove to Maine ${'and then a little further '.repeat(6)}that summer.`;
+      expect((await simulate('Mom bought it.', long, 'It rained.')).body).toBe(`Mom bought it.\n\n${long}\n\nIt rained.`);
     });
   });
 });
