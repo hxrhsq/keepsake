@@ -21,7 +21,7 @@ import {
 import {
   buildUserMessageEvidence,
   validateConfirmedMemoryRecord,
-  validateInterviewReply,
+  withPhotoSources,
   validateStorySynthesisOutput,
 } from './modelValidation';
 import { verifyStoryAgainstRecord } from './storyVerifier';
@@ -175,7 +175,7 @@ export class BackendStoryAdapter {
       object: this.buildInterviewObjectPayload(object),
       language: 'en',
     });
-    const validated = validateInterviewReply(
+    const validated = withPhotoSources(
       raw,
       '',
       object.name,
@@ -204,7 +204,7 @@ export class BackendStoryAdapter {
       language: 'en',
     });
 
-    const validated = validateInterviewReply(
+    const validated = withPhotoSources(
       raw,
       userTranscript,
       params.object.name,

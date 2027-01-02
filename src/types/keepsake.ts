@@ -52,6 +52,8 @@ export interface ConversationMessage {
   sender: 'object' | 'person';
   text: string;
   timestamp: string;
+  /** Photo details an object message was, or may have been, based on. */
+  photoObservationIds?: string[];
 }
 
 export type EmotionalRegister =
@@ -158,6 +160,8 @@ export interface StructuredConversationResponse {
   };
   emotional_tone: string;
   suggested_follow_up: boolean;
+  /** Photo details this reply is, or may be, based on. */
+  photo_detail_ids?: string[];
 }
 
 export interface StructuredStorySynthesisOutput {

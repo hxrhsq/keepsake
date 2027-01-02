@@ -24,7 +24,7 @@ import { usablePhotoObservations } from '../../src/services/photoObservations';
 import type { AiServiceInfo } from '../../src/services/aiService';
 import { ModelProviderError } from './modelProviderError';
 import {
-  CONVERSATION_SCHEMA,
+  conversationSchema,
   MEMORY_RECORD_SCHEMA,
   STORY_SCHEMA,
   type JsonSchema,
@@ -88,7 +88,7 @@ export async function createDefaultBedrockClient(region?: string): Promise<Bedro
   // Dynamic import keeps frontend unit tests decoupled from @aws-sdk/client-bedrock-runtime
   const sdkName = '@aws-sdk/client-bedrock-runtime';
   const sdk = (await import(/* @vite-ignore */ sdkName)) as {
-    BedrockRuntimeClient: new (cfg: { region: string }) => {
+    BedrockRuntimeClient: new (cfg: { region: string; maxAttempts?: number }) => {
       send: (cmd: unknown, options?: { abortSignal?: AbortSignal }) => Promise<{
         output?: { message?: { content?: Array<{ text?: string }> } };
       }>;
@@ -98,6 +98,11 @@ export async function createDefaultBedrockClient(region?: string): Promise<Bedro
 
   const client = new sdk.BedrockRuntimeClient({
     region: region || process.env.AWS_REGION || 'us-east-1',
+  });
+  // The SDK retries up to three times by default; a photo is sent once.
+  const photoClient = new sdk.BedrockRuntimeClient({
+    region: region || process.env.AWS_REGION || 'us-east-1',
+    maxAttempts: 1,
   });
 
   return {
@@ -109,7 +114,7 @@ export async function createDefaultBedrockClient(region?: string): Promise<Bedro
     service: { name: 'Amazon Bedrock' },
     vision: {
       async describePhoto(input: PhotoVisionInput): Promise<string> {
-        const response = await client.send(
+        const response = await photoClient.send(
           new sdk.ConverseCommand({
             modelId: input.modelId,
             system: [{ text: input.systemPrompt }],
@@ -215,13 +220,13 @@ export class BedrockStoryModelAdapter {
           role: 'user',
           content: [
             {
-              text: `Greet your owner for the first time as "${object.name}" and ask one warm, natural opening question. Remember: never claim to remember unshared events.${photoInstruction} Return ONLY valid JSON.`,
+              text: `Greet your owner for the first time as the object and ask one warm, natural opening question. Remember: never claim to remember unshared events.${photoInstruction} Return ONLY valid JSON.`,
             },
           ],
         },
       ],
       inferenceConfig: { maxTokens: 450, temperature: 0.7 },
-      responseSchema: CONVERSATION_SCHEMA,
+      responseSchema: conversationSchema(details.map((o) => o.id)),
     });
 
     const validated = validateInterviewReply(raw, '', object.name, details);
@@ -267,12 +272,13 @@ export class BedrockStoryModelAdapter {
       });
     }
 
+    const details = usablePhotoObservations(params.object.photoObservations);
     const raw = await this.client.converse({
       modelId: this.modelId,
       system: [{ text: systemPrompt }],
       messages: bedrockMessages,
       inferenceConfig: { maxTokens: 550, temperature: 0.65 },
-      responseSchema: CONVERSATION_SCHEMA,
+      responseSchema: conversationSchema(details.map((o) => o.id)),
     });
 
     const userTranscript = params.messages
@@ -280,7 +286,6 @@ export class BedrockStoryModelAdapter {
       .map((m) => m.text)
       .join(' ');
 
-    const details = usablePhotoObservations(params.object.photoObservations);
     const validated = validateInterviewReply(
       raw,
       userTranscript,

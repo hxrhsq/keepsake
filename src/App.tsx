@@ -16,7 +16,13 @@ import {
 } from './services/aiService';
 import { cloudStorySync } from './services/cloudSync';
 import { buildConversationMemoryState } from './services/memoryExtractor';
-import { usablePhotoObservations, withdrawDismissedDetail } from './services/photoObservations';
+import {
+  removeDetailFromStory,
+  usablePhotoObservations,
+  withdrawDismissedDetail,
+} from './services/photoObservations';
+import { createSessionGuard } from './services/interviewSession';
+import { createStorySyncQueue, mergeSyncFields } from './services/storySyncQueue';
 import {
   deleteStoryFromCollection,
   loadSavedStories,
@@ -65,10 +71,27 @@ export function App() {
   const isLiveMode = aiService !== 'off';
   const [photoNoticeObject, setPhotoNoticeObject] = useState<KeepsakeObject | null>(null);
   const [isLookingAtPhoto, setIsLookingAtPhoto] = useState(false);
-  // One analysis per photo per session. Also remembers which details were dismissed.
-  const photoObservationsRef = useRef(new Map<string, PhotoObservation[]>());
-  const interviewRef = useRef(0);
+  // One analysis per photo, including ones still running and ones that failed.
+  const photoAttemptsRef = useRef(new Map<string, Promise<PhotoObservation[] | undefined>>());
+  // What the owner confirmed or dismissed, which always wins over an analysis result.
+  const photoReviewsRef = useRef(new Map<string, PhotoObservation[]>());
+  const [session] = useState(createSessionGuard);
   const openingObjectIdRef = useRef<string | null>(null);
+
+  const [syncQueue] = useState(() =>
+    createStorySyncQueue(cloudStorySync, (storyId, fields) => {
+      setCloudSyncActive(true);
+      setSavedStories((current) => {
+        const merged = mergeSyncFields(current, storyId, fields);
+        if (!merged) return current;
+        persistSavedStories(merged);
+        return merged;
+      });
+      setActiveStory((current) =>
+        current?.id === storyId ? { ...current, ...fields } : current
+      );
+    })
+  );
 
   // Prevents accidental duplicate message submissions or overlapping async requests
   const requestInFlightRef = useRef(false);
@@ -145,14 +168,28 @@ export function App() {
     }
   }, [view, activeObject, activeStory]);
 
+  /**
+   * Every switch to another object goes through here. Work started for the previous one
+   * can no longer write anything, so its flags are cleared now rather than when it ends.
+   */
+  const beginSession = (): (() => boolean) => {
+    requestInFlightRef.current = false;
+    openingObjectIdRef.current = null;
+    setIsObjectThinking(false);
+    setIsSynthesizing(false);
+    setIsLookingAtPhoto(false);
+    setPhotoNoticeObject(null);
+    setCalmNotice(null);
+    setStorageError(null);
+    return session.begin();
+  };
+
   /** Opens the static example card: one click, no login, no AI call. */
   const handleOpenExampleStory = () => {
+    beginSession();
     setActiveObject(EXAMPLE_OBJECT);
     setActiveStory(EXAMPLE_STORY);
     setMessages(EXAMPLE_STORY.conversation);
-    setCalmNotice(null);
-    setStorageError(null);
-    setPhotoNoticeObject(null);
     setView('story-card');
   };
 
@@ -166,9 +203,9 @@ export function App() {
     isCurrent: () => boolean
   ): Promise<PhotoObservation[] | undefined | 'ask'> => {
     if (usePhoto === false || !hasAnalyzablePhoto(object)) return undefined;
-    const known = photoObservationsRef.current.get(object.imageUrl);
-    if (known) return known;
-    if (usePhoto === undefined) {
+    const key = object.imageUrl;
+    let attempt = photoAttemptsRef.current.get(key);
+    if (!attempt && usePhoto === undefined) {
       const service = await Promise.race([
         aiServiceRef.current,
         new Promise<null>((resolve) => setTimeout(() => resolve(null), AI_SERVICE_WAIT_MS)),
@@ -176,35 +213,28 @@ export function App() {
       return canSeePhotos(service) ? 'ask' : undefined;
     }
 
+    if (!attempt) {
+      attempt = storyEngine.observePhoto(object);
+      photoAttemptsRef.current.set(key, attempt);
+    }
     setIsLookingAtPhoto(true);
-    const observations = await storyEngine.observePhoto(object);
-    if (observations) photoObservationsRef.current.set(object.imageUrl, observations);
+    const observations = await attempt;
     if (isCurrent()) setIsLookingAtPhoto(false);
-    return observations;
+    return photoReviewsRef.current.get(key) ?? observations;
   };
 
   /** `usePhoto` is the user's choice after seeing the photo notice; undefined means not shown yet. */
   const handleStartWithObject = async (object: KeepsakeObject, usePhoto?: boolean) => {
-    // A second click on the same card is ignored; another object replaces an opening in progress.
-    if (
-      requestInFlightRef.current &&
-      (openingObjectIdRef.current === null || openingObjectIdRef.current === object.id)
-    ) {
-      return;
-    }
-    const interview = ++interviewRef.current;
-    const isCurrent = () => interviewRef.current === interview;
+    // A second click on the same card while it opens is ignored.
+    if (openingObjectIdRef.current === object.id) return;
+    const isCurrent = beginSession();
     requestInFlightRef.current = true;
     openingObjectIdRef.current = object.id;
 
     let selected = object;
-    setIsLookingAtPhoto(false);
-    setPhotoNoticeObject(null);
     setActiveObject(selected);
     setActiveStory(null);
     setMessages([]);
-    setCalmNotice(null);
-    setStorageError(null);
     setIsObjectThinking(true);
     setView('conversation');
 
@@ -232,6 +262,7 @@ export function App() {
         sender: 'object',
         text: result.data.reply,
         timestamp: new Date().toISOString(),
+        photoObservationIds: result.data.photo_detail_ids ?? [],
       };
       setMessages([openingMsg]);
     } catch {
@@ -251,7 +282,7 @@ export function App() {
     const reviewed = next.find((o) => o.id === id);
     if (!reviewed) return;
 
-    photoObservationsRef.current.set(activeObject.imageUrl, next);
+    photoReviewsRef.current.set(activeObject.imageUrl, next);
     setActiveObject({ ...activeObject, photoObservations: next });
 
     const usable = usablePhotoObservations(next);
@@ -262,11 +293,20 @@ export function App() {
     setMessages(withdraw(messages));
 
     if (activeStory) {
+      const { story, toCheck } =
+        status === 'dismissed'
+          ? removeDetailFromStory(activeStory, reviewed, activeObject.userDescription)
+          : { story: activeStory, toCheck: [] };
       const updated: KeepsakeStory = {
-        ...activeStory,
+        ...story,
         conversation: withdraw(activeStory.conversation),
         photoObservations: usable.length > 0 ? usable : undefined,
       };
+      if (toCheck.length > 0) {
+        setCalmNotice(
+          `You edited this story card, so it was not changed. It may still mention the detail you removed: “${toCheck[0]}”`
+        );
+      }
       if (status === 'dismissed' && isCurrentStorySaved) {
         handleSaveStoryToCollection(updated);
       } else {
@@ -279,6 +319,7 @@ export function App() {
     const cleaned = text.trim();
     if (!activeObject || !cleaned || requestInFlightRef.current) return;
 
+    const isCurrent = session.current();
     requestInFlightRef.current = true;
     setCalmNotice(null);
 
@@ -300,6 +341,7 @@ export function App() {
         messages: updatedHistory,
         memoryState,
       });
+      if (!isCurrent()) return;
 
       setActiveEngineMode(result.activeMode);
       if (result.fallbackNotice) {
@@ -311,18 +353,22 @@ export function App() {
         sender: 'object',
         text: result.data.reply,
         timestamp: new Date().toISOString(),
+        photoObservationIds: result.data.photo_detail_ids ?? [],
       };
       setMessages((prev) => [...prev, objectReply]);
     } catch {
-      setCalmNotice(CALM_FALLBACK_NOTICE);
+      if (isCurrent()) setCalmNotice(CALM_FALLBACK_NOTICE);
     } finally {
-      setIsObjectThinking(false);
-      requestInFlightRef.current = false;
+      if (isCurrent()) {
+        setIsObjectThinking(false);
+        requestInFlightRef.current = false;
+      }
     }
   };
 
   const handleGenerateStory = async (allowOverwriteManualEdits = false) => {
     if (!activeObject || requestInFlightRef.current) return;
+    const isCurrent = session.current();
     requestInFlightRef.current = true;
     setIsSynthesizing(true);
     setCalmNotice(null);
@@ -334,6 +380,7 @@ export function App() {
         existingStory: activeStory,
         allowOverwriteManualEdits,
       });
+      if (!isCurrent()) return;
 
       setActiveEngineMode(result.activeMode);
       if (result.fallbackNotice) {
@@ -353,10 +400,12 @@ export function App() {
       setActiveStory(nextStory);
       setView('story-card');
     } catch {
-      setCalmNotice(CALM_FALLBACK_NOTICE);
+      if (isCurrent()) setCalmNotice(CALM_FALLBACK_NOTICE);
     } finally {
-      setIsSynthesizing(false);
-      requestInFlightRef.current = false;
+      if (isCurrent()) {
+        setIsSynthesizing(false);
+        requestInFlightRef.current = false;
+      }
     }
   };
 
@@ -377,38 +426,23 @@ export function App() {
     setActiveStory(storyToSave);
     setStorageError(mutation.persisted ? null : mutation.error ?? null);
 
-    if (cloudStorySync.isEnabled) {
-      void cloudStorySync.saveStory(storyToSave).then((res) => {
-        if (!res.synced) return;
-        setCloudSyncActive(true);
-        const syncedStory: KeepsakeStory = {
-          ...storyToSave,
-          cloudImageKey: res.cloudImageKey ?? storyToSave.cloudImageKey,
-          cloudSyncedAt: res.cloudSyncedAt,
-        };
-        const updated = upsertStoryInCollection(syncedStory);
-        setSavedStories(updated.stories);
-        setActiveStory((curr) => (curr && curr.id === syncedStory.id ? syncedStory : curr));
-      });
-    }
+    if (cloudStorySync.isEnabled) void syncQueue.save(storyToSave);
   };
 
   const handleDeleteStoryFromCollection = (storyId: string) => {
+    beginSession();
     const mutation = deleteStoryFromCollection(storyId);
     setSavedStories(mutation.stories);
     setStorageError(mutation.persisted ? null : mutation.error ?? null);
     setActiveStory(null);
     setView('collection');
 
-    if (cloudStorySync.isEnabled) {
-      void cloudStorySync.deleteStory(storyId);
-    }
+    if (cloudStorySync.isEnabled) void syncQueue.remove(storyId);
   };
 
   const handleOpenSavedStory = (story: KeepsakeStory) => {
+    const isCurrent = beginSession();
     setActiveStory(story);
-    setStorageError(null);
-    setPhotoNoticeObject(null);
 
     const matchedSample = SAMPLE_OBJECTS.find((s) => s.id === story.objectId);
     const restoredObject: KeepsakeObject = matchedSample
@@ -431,13 +465,16 @@ export function App() {
     if (story.conversation && story.conversation.length > 0) {
       setMessages(story.conversation);
     } else {
+      setMessages([]);
       storyEngine.getOpeningGreeting(restoredObject).then((res) => {
+        if (!isCurrent()) return;
         setMessages([
           {
             id: makeId('msg'),
             sender: 'object',
             text: res.data.reply,
             timestamp: story.createdAt,
+            photoObservationIds: res.data.photo_detail_ids ?? [],
           },
         ]);
       });

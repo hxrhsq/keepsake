@@ -18,7 +18,7 @@ import {
   textContainsPhrase,
 } from './evidence';
 import { isNonAnswerOrDecline } from './memoryExtractor';
-import { claimsHistoryFromPhoto, parsePhotoObservations } from './photoObservations';
+import { claimsHistoryFromPhoto, parsePhotoObservations, photoSourcesOf } from './photoObservations';
 
 const VALID_TONES = new Set([
   'warm',
@@ -208,11 +208,32 @@ export function validateInterviewReply(
   objectName: string,
   photoObservations: PhotoObservation[]
 ): StructuredConversationResponse | null {
-  const validated = validateConversationModelOutput(raw, userTranscript, objectName);
+  const validated = withPhotoSources(raw, userTranscript, objectName, photoObservations);
   if (!validated || photoObservations.length === 0) return validated;
   return claimsHistoryFromPhoto(validated.reply, photoObservations, userTranscript, objectName)
     ? null
     : validated;
+}
+
+/** validateConversationModelOutput, plus which photo details the reply may be based on. */
+export function withPhotoSources(
+  raw: unknown,
+  userTranscript: string,
+  objectName: string,
+  photoObservations: PhotoObservation[]
+): StructuredConversationResponse | null {
+  const validated = validateConversationModelOutput(raw, userTranscript, objectName);
+  if (!validated || photoObservations.length === 0) return validated;
+  return {
+    ...validated,
+    photo_detail_ids: photoSourcesOf({
+      text: validated.reply,
+      declared: extractJsonObject(raw)?.photo_detail_ids,
+      offered: photoObservations,
+      ownerTranscript: userTranscript,
+      objectName,
+    }),
+  };
 }
 
 /** Accepts either a Map of user messageId → text, or a list of messages. */

@@ -9,6 +9,7 @@
 import type {
   ConfirmedMemoryRecord,
   ConversationMessage,
+  KeepsakeStory,
   PhotoObservation,
 } from '../types/keepsake';
 import {
@@ -99,6 +100,15 @@ const NOT_A_CLAIM =
 const SPELLED_YEAR_OR_COUNT =
   /\b(?:eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand)\b/gi;
 
+/** A question that leaves the answer to the owner: "How did I get it?", "Do you know…?" */
+const OPEN_QUESTION =
+  /(?:^|[,;:\u2014-]\s*)(?:and |so |but )?(?:how|what|where|who|when|why|which|do you (?:know|remember)|can you tell)\b/i;
+/** …unless it goes on to supply one: "What happened when you dropped me?" */
+const PRESUPPOSES =
+  /\b(?:when|after|because|since|while|during|from)\s+(?:you|we|he|she|they|i|it|my|your|our|his|her|a|an|the|that|someone)\b|\bhow did (?:you|we|he|she|they)\b/i;
+const CREDITS_OWNER =
+  /\byou(?:'ve| have)?\s+(?:already\s+|once\s+)?(?:told|said|mentioned|described|explained|showed)\b/i;
+
 /** Capitalized words that read as names: mid-sentence, or a leading possessive ("Margaret's"). */
 function namesIn(sentence: string): string[] {
   const words = sentence.replace(/[\u2018\u2019]/g, "'").split(/\s+/);
@@ -116,8 +126,9 @@ function namesIn(sentence: string): string[] {
 /**
  * True when a reply turns the photo into history: it states a cause, age, owner, name
  * or place that neither the owner nor the visible detail supplied, or "remembers" the
- * detail. Asking about a detail is fine. Stricter than the general guard on purpose:
- * the cost of a false alarm is one reply written without the photo.
+ * detail. Asking openly about a detail is fine; a question that supplies a cause, or
+ * credits the owner with mentioning the detail, is not. Strict on purpose: the cost of a
+ * false alarm is one reply written without the photo.
  */
 export function claimsHistoryFromPhoto(
   reply: string,
@@ -152,18 +163,56 @@ export function claimsHistoryFromPhoto(
         if (!sourcedGroups.has(group)) return true;
       }
     }
-    if (!isClaim || !aboutDetail) continue;
-
-    if (MEMORY_CLAIM.test(sentence) && tokens.some((t) => detailTokens.has(t) && !userTokens.has(t))) {
+    if (!aboutDetail) continue;
+    const added = tokens.filter((t) => !detailTokens.has(t));
+    const allFromOwner = added.length > 0 && added.every((t) => userTokens.has(t));
+    const newToOwner = tokens.some((t) => detailTokens.has(t) && !userTokens.has(t));
+    if (CREDITS_OWNER.test(sentence) && (newToOwner || !allFromOwner)) return true;
+    const isQuestion = /\?["'\u201d\u2019]?$/.test(sentence);
+    if (isQuestion && !allFromOwner && (!OPEN_QUESTION.test(sentence) || PRESUPPOSES.test(sentence))) {
       return true;
     }
+    if (!isClaim) continue;
+
+    if (MEMORY_CLAIM.test(sentence) && newToOwner) return true;
     if (HISTORY_CLAIM.test(sentence)) {
-      const added = tokens.filter((t) => !detailTokens.has(t));
       const unsourced = added.filter((t) => !userTokens.has(t));
       if (userTokens.size === 0 || unsourced.length > added.length / 2) return true;
     }
   }
   return false;
+}
+
+/** Words that say where a mark is. One of these alone does not point to a detail. */
+const POSITION_WORDS = new Set(
+  contentTokens(
+    'above across along around back below beside between bottom centre center corner edge front inner inside left lower middle near outer outside part rear right side surface top under underside upper'
+  )
+);
+
+/** True when a sentence uses a detail's own words and the owner never used them. */
+function statesPhotoDetail(
+  sentence: string,
+  observation: PhotoObservation,
+  ownerTokens: Set<string>
+): boolean {
+  const spoken = new Set(contentTokens(sentence));
+  const fromPhoto = Array.from(new Set(contentTokens(observation.detail))).filter(
+    (t) => spoken.has(t) && !ownerTokens.has(t)
+  );
+  return fromPhoto.length >= 2 || fromPhoto.some((t) => !POSITION_WORDS.has(t));
+}
+
+function ownerTokensOf(record: ConfirmedMemoryRecord | undefined, ownerText: string): Set<string> {
+  return new Set(
+    contentTokens(
+      [
+        ownerText,
+        ...(record?.directStatements ?? []).map((s) => s.text),
+        ...(record?.userCorrections ?? []).map((c) => c.rawText),
+      ].join('\n')
+    )
+  );
 }
 
 /**
@@ -176,40 +225,100 @@ export function findPhotoDetailInStoryText(
   observations: PhotoObservation[] | undefined,
   ownerText: string
 ): PhotoObservation | null {
-  const ownerTokens = new Set(
-    contentTokens(
-      [
-        ownerText,
-        ...record.directStatements.map((s) => s.text),
-        ...record.userCorrections.map((c) => c.rawText),
-      ].join('\n')
-    )
+  const ownerTokens = ownerTokensOf(record, ownerText);
+  const sentences = splitSentences([story.title, story.introduction, story.body].join('\n'));
+  return (
+    (observations ?? []).find((o) => sentences.some((s) => statesPhotoDetail(s, o, ownerTokens))) ??
+    null
   );
-  const sentences = splitSentences([story.title, story.introduction, story.body].join('\n')).map(
-    (s) => new Set(contentTokens(s))
+}
+
+/**
+ * Takes a dismissed detail out of an existing story. Sentences the app wrote are
+ * dropped. Text the owner has edited is never changed; the sentences that still
+ * mention the detail are returned so the owner can be asked to check them.
+ */
+export function removeDetailFromStory(
+  story: KeepsakeStory,
+  dismissed: PhotoObservation,
+  ownerNote = ''
+): { story: KeepsakeStory; toCheck: string[] } {
+  const ownerTokens = ownerTokensOf(
+    story.memoryRecord,
+    [
+      story.objectName,
+      ownerNote,
+      ...story.conversation.filter((m) => m.sender === 'person').map((m) => m.text),
+    ].join('\n')
   );
-  for (const observation of observations ?? []) {
-    const onlyInPhoto = Array.from(new Set(contentTokens(observation.detail))).filter(
-      (t) => !ownerTokens.has(t)
-    );
-    if (onlyInPhoto.length === 0) continue;
-    const needed = Math.min(2, onlyInPhoto.length);
-    if (sentences.some((s) => onlyInPhoto.filter((t) => s.has(t)).length >= needed)) {
-      return observation;
-    }
+  const isAffected = (sentence: string) => statesPhotoDetail(sentence, dismissed, ownerTokens);
+  if (story.hasManualEdits) {
+    const text = [story.title, story.introduction, story.body].join('\n');
+    return { story, toCheck: splitSentences(text).filter(isAffected) };
   }
-  return null;
+
+  const clean = (text: string) =>
+    text
+      .split(/\n{2,}/)
+      .map((paragraph) => splitSentences(paragraph).filter((s) => !isAffected(s)).join(' '))
+      .filter(Boolean)
+      .join('\n\n');
+  const ownWords = (story.memoryRecord?.directStatements ?? []).map((s) => s.text).join('\n\n');
+  return {
+    story: {
+      ...story,
+      title: isAffected(story.title) ? story.objectName : story.title,
+      introduction: clean(story.introduction),
+      body: clean(story.body) || ownWords,
+    },
+    toCheck: [],
+  };
+}
+
+/**
+ * Which of the details on offer an object message is, or may be, based on.
+ *
+ * The model is asked to name them, but it can leave one out or paraphrase it. So its
+ * answer only ever adds: a detail whose words appear counts too, and a question that
+ * picks up nothing the owner said counts as possibly based on every detail on offer.
+ */
+export function photoSourcesOf(params: {
+  text: string;
+  declared: unknown;
+  offered: PhotoObservation[];
+  ownerTranscript: string;
+  objectName: string;
+}): string[] {
+  const { offered } = params;
+  if (offered.length === 0) return [];
+  const ownerTokens = new Set(contentTokens(params.ownerTranscript));
+  const nameTokens = new Set(contentTokens(params.objectName));
+  const spoken = new Set(
+    contentTokens(params.text).filter((t) => !ownerTokens.has(t) && !nameTokens.has(t))
+  );
+  const declared = new Set(Array.isArray(params.declared) ? params.declared : []);
+  const named = offered.filter(
+    (o) => declared.has(o.id) || contentTokens(o.detail).some((t) => spoken.has(t))
+  );
+  if (named.length > 0) return named.map((o) => o.id);
+
+  const sentences = splitSentences(params.text);
+  const questions = sentences.filter((s) => /\?["'\u201d\u2019]?$/.test(s));
+  const isAboutOwnersWords = (s: string) => contentTokens(s).some((t) => ownerTokens.has(t));
+  return (questions.length > 0 ? questions : sentences).every(isAboutOwnersWords)
+    ? []
+    : offered.map((o) => o.id);
 }
 
 export const WITHDRAWN_MESSAGE =
-  'I thought I saw something in my photo, but I had it wrong. Never mind that one.';
+  'This may have been about a photo detail you removed, so I am taking it back.';
 export const WITHDRAWN_QUESTION =
   'I misread my photo there, so never mind that question.\n\nWhat would you like to tell me about us instead?';
 
 /**
- * Takes back what the object said about a dismissed detail, so the wrong detail is
- * gone from the transcript that later prompts, stories and saves are built from.
- * The owner's own messages are never changed.
+ * Takes back every object message that was, or may have been, based on a dismissed
+ * detail, so it is gone from the transcript that later prompts, stories and saves are
+ * built from. The owner's own messages are never changed.
  */
 export function withdrawDismissedDetail(
   messages: ConversationMessage[],
@@ -217,26 +326,29 @@ export function withdrawDismissedDetail(
   remaining: PhotoObservation[],
   objectName: string
 ): ConversationMessage[] {
-  const nameTokens = new Set(contentTokens(objectName));
-  const all = contentTokens(dismissed.detail).filter((t) => !nameTokens.has(t));
-  const shared = new Set(remaining.flatMap((o) => contentTokens(o.detail)));
-  const distinctive = all.filter((t) => !shared.has(t));
-  const detailTokens = distinctive.length > 0 ? distinctive : all;
-
-  const saidByOwner = new Set<string>();
+  let ownerTranscript = '';
   let changed = false;
   const next = messages.map((msg, index) => {
     if (msg.sender === 'person') {
-      for (const token of contentTokens(msg.text)) saidByOwner.add(token);
+      ownerTranscript += `${msg.text}\n`;
       return msg;
     }
-    const spoken = new Set(contentTokens(msg.text));
-    // A word the owner had already used is theirs, not the photo's.
-    if (!detailTokens.some((t) => spoken.has(t) && !saidByOwner.has(t))) return msg;
+    // Messages saved before sources were recorded are judged by their words alone.
+    const sources =
+      msg.photoObservationIds ??
+      photoSourcesOf({
+        text: msg.text,
+        declared: undefined,
+        offered: [dismissed, ...remaining],
+        ownerTranscript,
+        objectName,
+      });
+    if (!sources.includes(dismissed.id)) return msg;
     changed = true;
     return {
       ...msg,
       text: index === messages.length - 1 ? WITHDRAWN_QUESTION : WITHDRAWN_MESSAGE,
+      photoObservationIds: [],
     };
   });
   return changed ? next : messages;

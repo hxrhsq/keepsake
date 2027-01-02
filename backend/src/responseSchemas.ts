@@ -20,7 +20,7 @@ const fact = object({
   confidence: { type: 'string', enum: ['confirmed', 'uncertain'] },
 });
 
-export const CONVERSATION_SCHEMA: JsonSchema = object({
+const conversationProperties = {
   reply: text,
   detected_entities: object({ people: list(text), places: list(text), events: list(text) }),
   emotional_tone: {
@@ -36,7 +36,19 @@ export const CONVERSATION_SCHEMA: JsonSchema = object({
     ],
   },
   suggested_follow_up: { type: 'boolean' },
-});
+};
+
+/** With photo details on offer, the answer must also say which ones it is based on. */
+export function conversationSchema(photoDetailIds: string[]): JsonSchema {
+  return object(
+    photoDetailIds.length > 0
+      ? {
+          ...conversationProperties,
+          photo_detail_ids: list({ type: 'string', enum: photoDetailIds }),
+        }
+      : conversationProperties
+  );
+}
 
 export const MEMORY_RECORD_SCHEMA: JsonSchema = object({
   confirmedPeople: list(fact),

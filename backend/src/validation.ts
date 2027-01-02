@@ -5,6 +5,7 @@ import type {
   KeepsakeObject,
   ObjectArchetype,
 } from '../../src/types/keepsake';
+import { buildConversationMemoryState } from '../../src/services/memoryExtractor';
 import { parsePhotoObservations, usablePhotoObservations } from '../../src/services/photoObservations';
 import type { PhotoMimeType } from './bedrockAdapter';
 
@@ -147,7 +148,19 @@ function validateMessagesField(input: unknown): ConversationMessage[] {
         ? rec.timestamp.trim().slice(0, 40)
         : new Date().toISOString();
 
-    validated.push({ id, sender, text, timestamp });
+    const photoObservationIds = Array.isArray(rec.photoObservationIds)
+      ? rec.photoObservationIds
+          .filter((v): v is string => typeof v === 'string' && /^[a-zA-Z0-9_-]{1,40}$/.test(v))
+          .slice(0, 8)
+      : undefined;
+
+    validated.push({
+      id,
+      sender,
+      text,
+      timestamp,
+      ...(photoObservationIds ? { photoObservationIds } : {}),
+    });
   }
   return validated;
 }
@@ -197,6 +210,10 @@ export function validatePhotoObserveRequest(
   if (bytes.length === 0 || bytes.toString('base64') !== base64) {
     throw new RequestValidationError('Photo data must be valid base64.', 400);
   }
+  // Base64 length is rounded up to a multiple of four, so it alone is off by two bytes.
+  if (bytes.length > MAX_ANALYSIS_PHOTO_BYTES) {
+    throw new RequestValidationError('Photo exceeds the allowed size for analysis.', 413);
+  }
   if (sniffImageType(bytes) !== mimeType) {
     throw new RequestValidationError('Photo content does not match its declared type.', 415);
   }
@@ -227,10 +244,9 @@ export function validateReplyRequest(body: Record<string, unknown>): ValidatedRe
   return {
     object,
     messages,
-    memoryState:
-      body.memoryState && typeof body.memoryState === 'object'
-        ? (body.memoryState as ConversationMemoryState)
-        : undefined,
+    // Derived here, not taken from the request: it goes into the system prompt as what
+    // the owner confirmed.
+    memoryState: buildConversationMemoryState(messages),
     language:
       typeof body.language === 'string' && body.language.trim()
         ? body.language.trim().slice(0, 40)

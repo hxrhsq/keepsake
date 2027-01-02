@@ -96,6 +96,11 @@ Resources:
       DefaultRouteSettings:
         ThrottlingBurstLimit: 20
         ThrottlingRateLimit: 10
+      # Shared by all visitors. Photo analysis is the one route that sends an image.
+      RouteSettings:
+        'POST /photos/observe':
+          ThrottlingBurstLimit: 3
+          ThrottlingRateLimit: 1
 
   KeepsakeStoryFunction:
     Type: AWS::Serverless::Function
