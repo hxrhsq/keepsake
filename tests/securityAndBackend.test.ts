@@ -150,37 +150,13 @@ describe('Security & Backend Request Safety', () => {
     expect(failRes.body).not.toContain('AccessDeniedException');
   });
 
-  it('executes /opening, /story/extract, and /story/synthesize end-to-end and enforces rate limits', async () => {
+  it('executes /opening and /story/synthesize end-to-end and enforces rate limits', async () => {
     const responses = [
       JSON.stringify({
         reply: 'Good morning. How did I find my way to your kitchen table?',
         detected_entities: { people: [], places: [], events: [] },
         emotional_tone: 'warm',
         suggested_follow_up: true,
-      }),
-      JSON.stringify({
-        confirmedPeople: [
-          {
-            value: 'My sister',
-            sourceMessageId: 'm2',
-            excerpt: 'My sister gave you to me in Dublin.',
-            confidence: 'confirmed',
-          },
-        ],
-        confirmedRelationships: [],
-        confirmedLocations: [
-          {
-            value: 'Dublin',
-            sourceMessageId: 'm2',
-            excerpt: 'My sister gave you to me in Dublin.',
-            confidence: 'confirmed',
-          },
-        ],
-        confirmedEvents: [],
-        confirmedDates: [],
-        directStatements: [{ messageId: 'm2', text: 'My sister gave you to me in Dublin.' }],
-        uncertainDetails: [],
-        userCorrections: [],
       }),
       JSON.stringify({
         title: 'The Coffee Mug & Dublin',
@@ -210,8 +186,8 @@ describe('Security & Backend Request Safety', () => {
     expect(openRes.statusCode).toBe(200);
     expect(JSON.parse(openRes.body).reply).toContain('kitchen table');
 
-    const extractRes = await handler({
-      requestContext: { http: { method: 'POST', path: '/story/extract' } },
+    const synthRes = await handler({
+      requestContext: { http: { method: 'POST', path: '/story/synthesize' } },
       body: JSON.stringify({
         object: { id: 'coffee-mug', name: 'Coffee Mug', archetype: 'mug' },
         messages: [
@@ -220,20 +196,9 @@ describe('Security & Backend Request Safety', () => {
         ],
       }),
     });
-    expect(extractRes.statusCode).toBe(200);
-    const extracted = JSON.parse(extractRes.body);
-    expect(extracted.confirmedLocations[0].value).toBe('Dublin');
-
-    const synthRes = await handler({
-      requestContext: { http: { method: 'POST', path: '/story/synthesize' } },
-      body: JSON.stringify({
-        object: { id: 'coffee-mug', name: 'Coffee Mug', archetype: 'mug' },
-        memoryRecord: extracted,
-      }),
-    });
     expect(synthRes.statusCode).toBe(200);
     const story = JSON.parse(synthRes.body);
-    // Invented Person and Invented City must be stripped by Stage B validator
+    // People and places come from the owner's messages, not from the model
     expect(story.people).toEqual(['My sister']);
     expect(story.places).toEqual(['Dublin']);
 

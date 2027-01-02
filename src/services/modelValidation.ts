@@ -1,34 +1,27 @@
 import type {
-  ConfirmedMemoryRecord,
+  ConversationMessage,
   PhotoObservation,
   StructuredConversationResponse,
   StructuredStorySynthesisOutput,
-  TraceableFact,
-  UserCorrection,
 } from '../types/keepsake';
 import {
-  allContentWordsPresent,
-  contentTokens,
-  hasHedge,
-  normalizeForEvidence,
-  numbersIn,
-  relationshipGroupsIn,
-  splitSentences,
-  stripPossessive,
-  textContainsPhrase,
-} from './evidence';
-import { isNonAnswerOrDecline } from './memoryExtractor';
+  findInventionsInReply,
+  findInventionsInStory,
+  isTitleFromOwner,
+  type Invention,
+} from './answerCheck';
+import { introductionFor, ownerTextOf, peopleAndPlacesIn } from './ownerStory';
 import { claimsHistoryFromPhoto, parsePhotoObservations, photoSourcesOf } from './photoObservations';
 
-const VALID_TONES = new Set([
-  'warm',
-  'nostalgic',
-  'funny_ordinary',
-  'bittersweet',
-  'adventurous',
-  'hesitant',
-  'neutral',
-]);
+/** Why an answer was not used. `value` is for the correction sent to the model only. */
+export interface AnswerProblem {
+  kind: Invention['kind'] | 'malformed' | 'photo_claim';
+  value?: string;
+}
+
+export type CheckedAnswer<T> = { value: T } | { problems: AnswerProblem[] };
+
+const MALFORMED: { problems: AnswerProblem[] } = { problems: [{ kind: 'malformed' }] };
 
 /**
  * Safely parses raw model text into a JSON object, stripping markdown fences
@@ -73,77 +66,6 @@ export function extractJsonObject(raw: unknown): Record<string, unknown> | null 
   return null;
 }
 
-function sanitizeStringArray(input: unknown, maxItems = 12): string[] {
-  if (!Array.isArray(input)) return [];
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const item of input) {
-    if (typeof item !== 'string') continue;
-    const clean = item.trim();
-    if (!clean || clean.length > 80) continue;
-    const key = clean.toLowerCase();
-    if (!seen.has(key)) {
-      seen.add(key);
-      out.push(clean);
-    }
-    if (out.length >= maxItems) break;
-  }
-  return out;
-}
-
-/**
- * Checks if a model reply violates the object-memory guardrail.
- *
- * Any sentence in which the object claims a shared past ("I remember…",
- * "I recall…", "I'll never forget…", "we went/drove/flew/spent/visited/stayed…")
- * is treated as fabricated if it introduces a proper noun, a number/year, or a
- * relationship that the user never mentioned.
- */
-export function containsFabricatedObjectMemoryClaim(
-  reply: string,
-  userTranscript: string,
-  objectName = ''
-): boolean {
-  const claimCue =
-    /\b(?:I\s+(?:still\s+|really\s+|clearly\s+)?(?:remember|recall)|I(?:'|\u2019)?ll\s+never\s+forget|I\s+will\s+never\s+forget|I\s+can\s+still\s+(?:see|hear|feel)|we\s+(?:went|drove|flew|spent|visited|stayed|traveled|travelled|walked|danced|sat))\b/i;
-  const transcriptNorm = ` ${normalizeForEvidence(userTranscript)} `;
-  const objectNorm = ` ${normalizeForEvidence(objectName)} `;
-  const transcriptGroups = relationshipGroupsIn(userTranscript);
-  const ignoredCaps = new Set(['I', "I'm", "I've", "I'd", "I'll", 'OK', 'Okay']);
-
-  for (const sentence of splitSentences(reply)) {
-    if (!claimCue.test(sentence)) continue;
-    // A question ("Do you remember…?") or wondering is an invitation, not a claim.
-    if (/\b(?:do|did|would|can|could)\s+you\s+(?:still\s+)?(?:remember|recall)\b/i.test(sentence)) continue;
-    if (/\bI\s+wonder\b/i.test(sentence)) continue;
-
-    const words = sentence.replace(/[\u2018\u2019]/g, "'").split(/\s+/);
-    for (let i = 1; i < words.length; i++) {
-      const word = words[i].replace(/^["'(\u201c]+|[^A-Za-z']+$/g, '');
-      if (!/^[A-Z][a-z']+/.test(word) || ignoredCaps.has(word)) continue;
-      const norm = normalizeForEvidence(word);
-      if (!norm) continue;
-      if (!transcriptNorm.includes(` ${norm} `) && !objectNorm.includes(` ${norm} `)) {
-        return true;
-      }
-    }
-
-    for (const num of numbersIn(sentence)) {
-      if (!transcriptNorm.includes(` ${num} `) && !transcriptNorm.includes(` ${num}s `)) return true;
-    }
-
-    for (const group of relationshipGroupsIn(sentence)) {
-      if (!transcriptGroups.has(group)) return true;
-    }
-  }
-  return false;
-}
-
-function filterEntitiesToTranscript(values: string[], userTranscript: string): string[] {
-  if (!userTranscript.trim()) return [];
-  return values.filter((v) => allContentWordsPresent(v, userTranscript));
-}
-
 /**
  * Validates the vision model's JSON. Keeps only details the model marked as certain
  * and that describe something visible; returns null when the output is malformed.
@@ -158,361 +80,82 @@ export function validatePhotoVisionOutput(raw: unknown): PhotoObservation[] | nu
   return parsePhotoObservations(certain.map((d) => ({ detail: d.detail }))) ?? null;
 }
 
-export function validateConversationModelOutput(
+/**
+ * Checks what the object says. Only clear inventions are rejected; see answerCheck.ts.
+ *
+ * `photoObservations` are the details the model was given. The strict photo rules are
+ * for the backend, which knows that; the browser cannot tell when a retry left them out.
+ */
+export function checkInterviewReply(
   raw: unknown,
-  userTranscript = '',
-  objectName = ''
-): StructuredConversationResponse | null {
+  context: {
+    ownerText: string;
+    objectName: string;
+    ownerNote?: string;
+    photoObservations?: PhotoObservation[];
+    applyPhotoRules?: boolean;
+  }
+): CheckedAnswer<StructuredConversationResponse> {
+  const { ownerText, objectName, ownerNote = '', photoObservations = [] } = context;
   const obj = extractJsonObject(raw);
-  if (!obj) return null;
+  const reply = typeof obj?.reply === 'string' ? obj.reply.trim() : '';
+  if (reply.length < 4 || reply.length > 2000) return MALFORMED;
 
-  const reply = typeof obj.reply === 'string' ? obj.reply.trim() : '';
-  if (!reply || reply.length < 4 || reply.length > 2000) {
-    return null;
+  const known = [objectName, ownerNote, ...photoObservations.map((o) => o.detail)].join('\n');
+  const problems: AnswerProblem[] = findInventionsInReply(reply, ownerText, known);
+  if (
+    context.applyPhotoRules &&
+    photoObservations.length > 0 &&
+    claimsHistoryFromPhoto(reply, photoObservations, ownerText, objectName)
+  ) {
+    problems.push({ kind: 'photo_claim' });
   }
-
-  if (containsFabricatedObjectMemoryClaim(reply, userTranscript, objectName)) {
-    return null;
-  }
-
-  const rawEntities =
-    obj.detected_entities && typeof obj.detected_entities === 'object'
-      ? (obj.detected_entities as Record<string, unknown>)
-      : {};
-
-  const rawTone = typeof obj.emotional_tone === 'string' ? obj.emotional_tone.trim().toLowerCase() : 'neutral';
-  const emotionalTone = VALID_TONES.has(rawTone) ? rawTone : 'neutral';
-  const suggestedFollowUp =
-    typeof obj.suggested_follow_up === 'boolean' ? obj.suggested_follow_up : reply.includes('?');
-
+  if (problems.length > 0) return { problems };
   return {
-    reply,
-    // Entities are only kept when the user actually said them.
-    detected_entities: {
-      people: filterEntitiesToTranscript(sanitizeStringArray(rawEntities.people), userTranscript),
-      places: filterEntitiesToTranscript(sanitizeStringArray(rawEntities.places), userTranscript),
-      events: filterEntitiesToTranscript(sanitizeStringArray(rawEntities.events), userTranscript),
-    },
-    emotional_tone: emotionalTone,
-    suggested_follow_up: suggestedFollowUp,
-  };
-}
-
-/**
- * validateConversationModelOutput plus the stricter photo rules, which apply only
- * when the model was given photo details.
- */
-export function validateInterviewReply(
-  raw: unknown,
-  userTranscript: string,
-  objectName: string,
-  photoObservations: PhotoObservation[]
-): StructuredConversationResponse | null {
-  const validated = withPhotoSources(raw, userTranscript, objectName, photoObservations);
-  if (!validated || photoObservations.length === 0) return validated;
-  return claimsHistoryFromPhoto(validated.reply, photoObservations, userTranscript, objectName)
-    ? null
-    : validated;
-}
-
-/** validateConversationModelOutput, plus which photo details the reply may be based on. */
-export function withPhotoSources(
-  raw: unknown,
-  userTranscript: string,
-  objectName: string,
-  photoObservations: PhotoObservation[]
-): StructuredConversationResponse | null {
-  const validated = validateConversationModelOutput(raw, userTranscript, objectName);
-  if (!validated || photoObservations.length === 0) return validated;
-  return {
-    ...validated,
-    photo_detail_ids: photoSourcesOf({
-      text: validated.reply,
-      declared: extractJsonObject(raw)?.photo_detail_ids,
-      offered: photoObservations,
-      ownerTranscript: userTranscript,
-      objectName,
-    }),
-  };
-}
-
-/** Accepts either a Map of user messageId → text, or a list of messages. */
-export type UserMessageEvidence = Map<string, string>;
-
-export function buildUserMessageEvidence(
-  messages: Array<{ id: string; sender: string; text: string }>
-): UserMessageEvidence {
-  const map = new Map<string, string>();
-  for (const m of messages) {
-    if (m.sender === 'person') map.set(m.id, m.text);
-  }
-  return map;
-}
-
-interface FactCheckContext {
-  userMessages: UserMessageEvidence;
-  supersededValues: string[];
-  notes: { droppedUnverified: string[]; demotedToUncertain: string[] };
-}
-
-/** Sentences of the source message that mention the value. */
-function sentencesMentioning(source: string, value: string): string[] {
-  const valueTokens = contentTokens(value);
-  return splitSentences(source).filter((s) => {
-    if (textContainsPhrase(s, value)) return true;
-    if (valueTokens.length === 0) return false;
-    return allContentWordsPresent(value, s);
-  });
-}
-
-/**
- * Keeps only facts that are provably present in the user message they cite.
- * Returns confirmed facts and any facts demoted to uncertain because the user
- * hedged ("maybe", "I think", "not sure", "around 2015"…).
- */
-function verifyTraceableFacts(
-  input: unknown,
-  ctx: FactCheckContext,
-  defaultConfidence: 'confirmed' | 'uncertain'
-): { kept: TraceableFact[]; demoted: TraceableFact[] } {
-  const kept: TraceableFact[] = [];
-  const demoted: TraceableFact[] = [];
-  if (!Array.isArray(input)) return { kept, demoted };
-  const seen = new Set<string>();
-
-  for (const item of input) {
-    if (!item || typeof item !== 'object') continue;
-    const rec = item as Record<string, unknown>;
-    const value = typeof rec.value === 'string' ? rec.value.trim() : '';
-    if (!value || value.length > 160) continue;
-    const sourceMessageId =
-      typeof rec.sourceMessageId === 'string' ? rec.sourceMessageId.trim() : '';
-    const source = ctx.userMessages.get(sourceMessageId);
-
-    // 1. Must cite a real user message.
-    if (source === undefined) {
-      ctx.notes.droppedUnverified.push(value);
-      continue;
-    }
-
-    // 2. The excerpt (if given) must be the user's actual words.
-    const rawExcerpt = typeof rec.excerpt === 'string' ? rec.excerpt.trim() : '';
-    if (rawExcerpt && !textContainsPhrase(source, rawExcerpt)) {
-      ctx.notes.droppedUnverified.push(value);
-      continue;
-    }
-
-    // 3. The value itself must be supported by the words of that message.
-    if (!allContentWordsPresent(value, source)) {
-      ctx.notes.droppedUnverified.push(value);
-      continue;
-    }
-
-    const evidenceSentences = sentencesMentioning(source, value);
-    const excerpt = rawExcerpt || evidenceSentences[0] || value;
-
-    // 4. Hedged statements are never confirmed facts.
-    let confidence: 'confirmed' | 'uncertain' =
-      rec.confidence === 'confirmed' || rec.confidence === 'uncertain'
-        ? rec.confidence
-        : defaultConfidence;
-    if (defaultConfidence === 'uncertain') confidence = 'uncertain';
-    const hedged =
-      hasHedge(excerpt) || evidenceSentences.some((s) => hasHedge(s));
-    const wasConfirmed = confidence === 'confirmed';
-    if (hedged) confidence = 'uncertain';
-
-    // 5. Values the user explicitly corrected away are never confirmed.
-    if (confidence === 'confirmed') {
-      const norm = stripPossessive(value);
-      if (ctx.supersededValues.includes(norm)) {
-        ctx.notes.droppedUnverified.push(value);
-        continue;
-      }
-    }
-
-    const dedupeKey = `${value.toLowerCase()}::${confidence}`;
-    if (seen.has(dedupeKey)) continue;
-    seen.add(dedupeKey);
-
-    const fact: TraceableFact = { value, sourceMessageId, excerpt, confidence };
-    if (confidence === 'uncertain' && wasConfirmed) {
-      ctx.notes.demotedToUncertain.push(value);
-      demoted.push(fact);
-    } else {
-      kept.push(fact);
-    }
-  }
-
-  return { kept, demoted };
-}
-
-function mergeUniqueFacts(target: TraceableFact[], extra: TraceableFact[]): void {
-  for (const fact of extra) {
-    if (!target.some((f) => f.value.toLowerCase() === fact.value.toLowerCase())) {
-      target.push(fact);
-    }
-  }
-}
-
-/**
- * Validates a model-produced ConfirmedMemoryRecord against the user's own messages.
- * Every surviving fact is traceable: it cites a real user message, its excerpt is a
- * verbatim part of that message, and its value is made of words the user used.
- */
-export function validateConfirmedMemoryRecord(
-  raw: unknown,
-  userMessages: UserMessageEvidence
-): ConfirmedMemoryRecord | null {
-  const obj = extractJsonObject(raw);
-  if (!obj) return null;
-
-  const notes = { droppedUnverified: [] as string[], demotedToUncertain: [] as string[] };
-
-  const directStatements: Array<{ messageId: string; text: string }> = [];
-  if (Array.isArray(obj.directStatements)) {
-    for (const item of obj.directStatements) {
-      if (!item || typeof item !== 'object') continue;
-      const rec = item as Record<string, unknown>;
-      const messageId = typeof rec.messageId === 'string' ? rec.messageId.trim() : '';
-      const text = typeof rec.text === 'string' ? rec.text.trim() : '';
-      const source = userMessages.get(messageId);
-      if (text && source !== undefined && textContainsPhrase(source, text)) {
-        directStatements.push({ messageId, text });
-      } else if (text) {
-        notes.droppedUnverified.push(text.slice(0, 60));
-      }
-    }
-  }
-  if (directStatements.length === 0) {
-    // Model paraphrased or invented statements: fall back to the user's verbatim words.
-    for (const [messageId, text] of userMessages) {
-      const trimmed = text.trim();
-      if (trimmed && !isNonAnswerOrDecline(trimmed)) {
-        directStatements.push({ messageId, text: trimmed });
-      }
-    }
-  }
-
-  const userCorrections: UserCorrection[] = [];
-  if (Array.isArray(obj.userCorrections)) {
-    for (const item of obj.userCorrections) {
-      if (!item || typeof item !== 'object') continue;
-      const rec = item as Record<string, unknown>;
-      const sourceMessageId =
-        typeof rec.sourceMessageId === 'string' ? rec.sourceMessageId.trim() : '';
-      const correctedValue =
-        typeof rec.correctedValue === 'string' ? rec.correctedValue.trim() : '';
-      const rawReplaced =
-        typeof rec.replacedValue === 'string' ? rec.replacedValue.trim() : undefined;
-      const category =
-        rec.category === 'person' ||
-        rec.category === 'place' ||
-        rec.category === 'date' ||
-        rec.category === 'detail'
-          ? rec.category
-          : 'detail';
-      const source = userMessages.get(sourceMessageId);
-      if (!correctedValue || source === undefined) continue;
-      if (!allContentWordsPresent(correctedValue, source)) {
-        notes.droppedUnverified.push(correctedValue);
-        continue;
-      }
-      // The replaced value must have been said by the user somewhere, otherwise ignore it.
-      const allUserText = Array.from(userMessages.values()).join(' ');
-      const replacedValue =
-        rawReplaced && allContentWordsPresent(rawReplaced, allUserText) ? rawReplaced : undefined;
-      userCorrections.push({
-        sourceMessageId,
-        replacedValue,
-        correctedValue,
-        category,
-        rawText: source.trim(),
-      });
-    }
-  }
-
-  const correctedNorms = new Set(userCorrections.map((c) => stripPossessive(c.correctedValue)));
-  const supersededValues = userCorrections
-    .map((c) => (c.replacedValue ? stripPossessive(c.replacedValue) : ''))
-    .filter((v) => v && !correctedNorms.has(v));
-
-  const ctx: FactCheckContext = { userMessages, supersededValues, notes };
-
-  const people = verifyTraceableFacts(obj.confirmedPeople, ctx, 'confirmed');
-  const relationships = verifyTraceableFacts(obj.confirmedRelationships, ctx, 'confirmed');
-  const locations = verifyTraceableFacts(obj.confirmedLocations, ctx, 'confirmed');
-  const events = verifyTraceableFacts(obj.confirmedEvents, ctx, 'confirmed');
-  const dates = verifyTraceableFacts(obj.confirmedDates, ctx, 'confirmed');
-  const uncertain = verifyTraceableFacts(obj.uncertainDetails, ctx, 'uncertain');
-
-  const uncertainDetails = [...uncertain.kept];
-  for (const group of [people, relationships, locations, events, dates]) {
-    mergeUniqueFacts(uncertainDetails, group.demoted);
-  }
-
-  return {
-    confirmedPeople: people.kept,
-    confirmedRelationships: relationships.kept,
-    confirmedLocations: locations.kept,
-    confirmedEvents: events.kept,
-    confirmedDates: dates.kept,
-    directStatements,
-    uncertainDetails,
-    userCorrections,
-    verificationNotes: {
-      droppedUnverified: Array.from(new Set(notes.droppedUnverified)),
-      demotedToUncertain: Array.from(new Set(notes.demotedToUncertain)),
+    value: {
+      reply,
+      ...(photoObservations.length > 0
+        ? {
+            photo_detail_ids: photoSourcesOf({
+              text: reply,
+              declared: obj?.photo_detail_ids,
+              offered: photoObservations,
+              ownerTranscript: ownerText,
+              objectName,
+            }),
+          }
+        : {}),
     },
   };
 }
 
-export function validateStorySynthesisOutput(
+/**
+ * Checks a story written from the owner's messages. A clear invention in the body is a
+ * rejection. A title is not worth another try: one with new words becomes the object's name.
+ */
+export function checkStory(
   raw: unknown,
-  memoryRecord: ConfirmedMemoryRecord
-): StructuredStorySynthesisOutput | null {
+  context: { messages: ConversationMessage[]; objectName: string; ownerNote?: string }
+): CheckedAnswer<StructuredStorySynthesisOutput> {
+  const { messages, objectName, ownerNote = '' } = context;
   const obj = extractJsonObject(raw);
-  if (!obj) return null;
+  const body = typeof obj?.body === 'string' ? obj.body.trim() : '';
+  if (body.length < 4 || body.length > 20_000) return MALFORMED;
 
-  const title = typeof obj.title === 'string' ? obj.title.trim() : '';
-  const introduction = typeof obj.introduction === 'string' ? obj.introduction.trim() : '';
-  const body = typeof obj.body === 'string' ? obj.body.trim() : '';
+  const ownerText = ownerTextOf(messages);
+  const known = `${objectName}\n${ownerNote}`;
+  const problems = findInventionsInStory(body, ownerText, known);
+  if (problems.length > 0) return { problems };
 
-  if (!title || !body || body.length < 10) {
-    return null;
-  }
-
-  // Strictly constrain surfaced people & places tags to entities grounded in Stage A confirmed facts
-  const allowedPeople = new Set(
-    memoryRecord.confirmedPeople.map((p) => p.value.toLowerCase())
-  );
-  const allowedPlaces = new Set(
-    memoryRecord.confirmedLocations.map((p) => p.value.toLowerCase())
-  );
-
-  const modelPeople = sanitizeStringArray(obj.people);
-  const modelPlaces = sanitizeStringArray(obj.places);
-
-  const groundedPeople =
-    allowedPeople.size > 0
-      ? modelPeople.filter((p) => allowedPeople.has(p.toLowerCase()))
-      : [];
-  const groundedPlaces =
-    allowedPlaces.size > 0
-      ? modelPlaces.filter((p) => allowedPlaces.has(p.toLowerCase()))
-      : [];
-
+  const title = typeof obj?.title === 'string' ? obj.title.trim() : '';
+  const safeTitle =
+    title && title.length <= 120 && isTitleFromOwner(title, ownerText, known) ? title : objectName;
   return {
-    title,
-    introduction,
-    body,
-    people:
-      groundedPeople.length > 0
-        ? groundedPeople
-        : memoryRecord.confirmedPeople.map((f) => f.value),
-    places:
-      groundedPlaces.length > 0
-        ? groundedPlaces
-        : memoryRecord.confirmedLocations.map((f) => f.value),
+    value: {
+      title: safeTitle,
+      introduction: introductionFor(objectName),
+      body,
+      ...peopleAndPlacesIn(`${safeTitle}\n${body}`, messages),
+    },
   };
 }

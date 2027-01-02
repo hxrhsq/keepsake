@@ -15,7 +15,7 @@ import {
   type AiServiceStatus,
 } from './services/aiService';
 import { cloudStorySync } from './services/cloudSync';
-import { buildConversationMemoryState } from './services/memoryExtractor';
+import { OWN_SENTENCES_NOTICE } from './services/ownerStory';
 import {
   removeDetailFromStory,
   usablePhotoObservations,
@@ -335,11 +335,9 @@ export function App() {
     setIsObjectThinking(true);
 
     try {
-      const memoryState = buildConversationMemoryState(updatedHistory);
       const result = await storyEngine.generateNextReply({
         object: activeObject,
         messages: updatedHistory,
-        memoryState,
       });
       if (!isCurrent()) return;
 
@@ -552,6 +550,14 @@ export function App() {
           />
         )}
 
+        {view === 'story-card' &&
+          activeStory?.engineMode === 'fallback-simulation' &&
+          !activeStory.isDemo &&
+          !activeStory.hasManualEdits && (
+            <p className="not-ai-card-note" id="not-ai-card-note" role="status">
+              {OWN_SENTENCES_NOTICE}
+            </p>
+          )}
         {view === 'story-card' && activeStory && (
           <StoryCardPage
             key={activeStory.id}

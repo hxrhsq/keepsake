@@ -14,7 +14,7 @@ Amazon API Gateway (HTTP API, CORS + Rate Throttling)
   │
   ▼
 AWS Lambda (Node.js 22, IAM Execution Role, Request Validation, Zero PII Logging)
-  │  Stage A/B Evidence Verification
+  │  Checks for clear inventions, one retry, then a fallback
   ▼
 Google Gemini, paid tier only (HTTPS, API key)
 
@@ -25,7 +25,7 @@ Optional Cloud Persistence (EnableCloudPersistence=true):
 
 The AI is Google Gemini. AWS provides everything around it: hosting, API Gateway, Lambda and, optionally, S3 and DynamoDB. Sign-in and a shared database are being built with the family feature and are **not part of this version yet**.
 
-Without a Gemini key, AI is off: the app runs in Local Simulation Mode and sends nothing to a model. If Gemini fails, the request fails, and the frontend continues in Local Simulation Mode.
+Without a Gemini key, AI is off: the app runs in Local Simulation Mode and sends nothing to a model. When the AI is on but gives no usable answer, see [When the AI fails](#when-the-ai-fails).
 
 ---
 
@@ -38,16 +38,34 @@ All routes live under your API Gateway stage URL (e.g. `https://<api-id>.execute
 | `/health` | `GET` | Lightweight health check (`{ "status": "ok" }`, exposes no internal config) |
 | `/ai-service` | `GET` | Says whether AI is on and, if so, who receives the user's words and photo. The app shows this before sending anything |
 | `/photos/observe` | `POST` | Describes visible details in one JPEG, PNG or WebP photo of up to 512 KB |
-| `/opening` | `POST` | Generates first-person object greeting (`StructuredConversationResponse`) |
-| `/reply` | `POST` | Generates contextual follow-up using full messages + `ConversationMemoryState` |
-| `/story/extract` | `POST` | **Stage A**: Extracts strictly traceable `ConfirmedMemoryRecord` verified against user messages |
-| `/story/synthesize` | `POST` | **Stage B**: Composes the narrative card and checks its words against Stage A evidence (with one corrective retry) |
+| `/opening` | `POST` | Greets the owner and asks one question. Falls back to a standard greeting |
+| `/reply` | `POST` | Asks the next question, from the full conversation. Falls back to a standard question |
+| `/story/synthesize` | `POST` | Writes the card from the owner's messages, in one step. Falls back to the owner's own sentences |
 | `/photos/upload-url` | `POST` | Optional (503 when disabled): Returns a 5-minute presigned S3 PUT URL for JPEG/PNG/WebP photos (max 2 MB) |
 | `/stories/save` | `POST` | Optional (503 when disabled): Persists a story to DynamoDB (rejects inline `data:` image URLs) |
 | `/stories/list` | `POST` | Optional (503 when disabled): Lists saved stories for `clientId` with fresh 1-hour presigned GET photo URLs |
 | `/stories/delete` | `POST` | Optional (503 when disabled): Deletes a saved story from DynamoDB |
 
 > **Important note on `clientId`:** When `EnableCloudPersistence=true`, the browser generates an anonymous `keepsake.client_id.v1` identifier to scope stories per browser without adding user accounts or login screens. This is **not authentication**—anyone with the identifier could access those records. Add Cognito/OIDC before multi-device private accounts.
+
+### When the AI fails
+
+The backend checks each answer for clear inventions: a memory claimed by the object, or a name, place, number or relative the owner never mentioned. It does not judge whether anything else is true.
+
+1. A rejected, cut-off or empty answer, or a network or server error, gets **one retry**. After a rejection, the model is told the specific reasons. Rate limits, blocked content, key or billing errors and timeouts are not retried.
+2. Both tries together have **12 seconds**. The browser waits 15 and the Lambda function 25. A retry starts only if at least 3 seconds are left, and at least as long as the first try took.
+3. After that the route still answers `200`, with a standard question or the owner's own sentences, and lists why in `fallback_reasons`. The app says that AI did not write it, and the next turn goes to the AI again.
+
+| Reason | Meaning |
+| --- | --- |
+| `memory_claim`, `invented_name`, `invented_number`, `invented_relative`, `photo_claim` | The answer was rejected. An invented place counts as a name |
+| `malformed`, `truncated`, `empty_answer`, `stopped_early` | The answer was not complete or not in the required format |
+| `content_blocked` | Gemini refused the request or the answer |
+| `rate_limited`, `key_or_billing`, `request_rejected`, `provider_unavailable` | Gemini answered 429, 401–403, another 4xx, or 5xx |
+| `timeout`, `network` | No answer in time, or no connection |
+| `internal_error` | A bug in the backend. This one does return `502` |
+
+Logs have one line for each try that failed (`keepsake_ai_attempt`): the task, the reasons, the HTTP status and the time. They never hold user text.
 
 ---
 
@@ -69,10 +87,10 @@ All routes live under your API Gateway stage URL (e.g. `https://<api-id>.execute
 Both commands below make **paid calls** to Gemini. Set `GEMINI_API_KEY` in your shell first, read [Set up Gemini](#2-set-up-gemini) before you do, and never type a key into a command that your shell history keeps.
 
 ```bash
-# Three reference scenarios through the real adapter; writes docs/model-eval-report.md
+# Four short interviews; stops at the given number of paid calls; writes docs/model-eval-report.md
 cd backend
 npm install
-npm run eval:model
+npm run eval:model -- --max-calls=44
 
 # The full app against the real model
 npm run dev:api                                             # Terminal 1, in backend/
@@ -120,9 +138,9 @@ This runs strict TypeScript type-checking (`tsc -p tsconfig.json --noEmit`) and 
 | | Input tokens | Output tokens | Cost |
 | --- | --- | --- | --- |
 | One photo | about 1,500 (up to 1,120 for the image, the rest prompt) | about 250 | about $0.004 |
-| One full interview | about 15,200 | about 2,600 | about $0.04 |
+| One full interview | about 8,400 | about 1,400 | about $0.02 |
 
-A full interview here means one photo, the opening, five replies, and the two story steps. The image figure is Google's [maximum at the default resolution](https://ai.google.dev/gemini-api/docs/media-resolution#token-counts). Text tokens are the measured prompt lengths divided by four characters per token. Answer lengths are assumed, with 100 thinking tokens per call. Retries add to this.
+A full interview here means one photo, the opening, five replies and the story. The image figure is Google's [maximum at the default resolution](https://ai.google.dev/gemini-api/docs/media-resolution#token-counts). Text tokens are the measured prompt lengths divided by four characters per token. Answer lengths are assumed, with 100 thinking tokens per call. A retry costs as much as the call it repeats, so the worst case is about twice as much. The evaluation above makes 22 calls for about $0.05, or up to 44 calls for about $0.10 if every answer is retried.
 
 ### 3. Deploy with AWS SAM
 

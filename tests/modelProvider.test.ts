@@ -21,6 +21,7 @@ const textInput: ModelTextInput = {
     { role: 'user', content: [{ text: PRIVATE_TEXT }] },
   ],
   maxTokens: 450,
+  timeoutMs: 5_000,
   responseSchema: { type: 'object', properties: { reply: { type: 'string' } } },
 };
 
@@ -234,9 +235,8 @@ describe('Model failures', () => {
     const client = createGeminiClient({
       apiKey: 'test-key',
       fetchImpl: fetchImpl as unknown as typeof fetch,
-      textTimeoutMs: 15,
     });
-    await expect(client.converse(textInput)).rejects.toMatchObject({ reason: 'timeout' });
+    await expect(client.converse({ ...textInput, timeoutMs: 15 })).rejects.toMatchObject({ reason: 'timeout' });
   });
 
   it('logs the reason and status only', async () => {
@@ -250,13 +250,17 @@ describe('Model failures', () => {
         messages: [{ id: 'm1', sender: 'person', text: PRIVATE_TEXT }],
       }),
     });
-    expect(res.statusCode).toBe(502);
+    expect(res.statusCode).toBe(200);
+    expect(JSON.parse(res.body).fallback_reasons).toEqual(['rate_limited']);
+    expect(log).toHaveBeenCalledTimes(1);
     expect(JSON.parse(log.mock.calls[0][0])).toEqual({
-      event: 'keepsake_backend_error',
-      route: '/reply',
-      errorName: 'ModelProviderError',
-      reason: 'rate_limited',
+      event: 'keepsake_ai_attempt',
+      task: 'reply',
+      attempt: 1,
+      outcome: 'failed',
+      reasons: ['rate_limited'],
       status: 429,
+      ms: expect.any(Number),
     });
   });
 

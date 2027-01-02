@@ -51,7 +51,7 @@ function isPluralObjectName(name: string): boolean {
   );
 }
 
-function withIndefiniteArticle(name: string): string {
+export function withIndefiniteArticle(name: string): string {
   const cleaned = name.trim();
   if (!cleaned) return 'an old keepsake';
   if (/^(a|an|the|my|our)\s+/i.test(cleaned)) {
@@ -623,17 +623,6 @@ export class ContextualSimulatedEngine implements StoryEngineProvider {
     );
     return {
       data: structured,
-      activeMode: 'contextual-simulation',
-    };
-  }
-
-  async extractConfirmedMemory(params: {
-    object: KeepsakeObject;
-    messages: ConversationMessage[];
-  }): Promise<EngineActionResult<ConfirmedMemoryRecord>> {
-    const record = extractConfirmedMemoryRecord(params.messages);
-    return {
-      data: record,
       activeMode: 'contextual-simulation',
     };
   }

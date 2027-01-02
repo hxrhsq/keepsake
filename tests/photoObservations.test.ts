@@ -6,12 +6,8 @@ import { MAX_ANALYSIS_PHOTO_BYTES, MAX_PHOTO_BODY_BYTES } from '../backend/src/v
 import { SAMPLE_OBJECTS } from '../src/data/sampleObjects';
 import { ResilientStoryEngine } from '../src/services/aiEngine';
 import { verifyStoryAgainstRecord } from '../src/services/storyVerifier';
-import {
-  buildUserMessageEvidence,
-  validateConfirmedMemoryRecord,
-  validateInterviewReply,
-  validatePhotoVisionOutput,
-} from '../src/services/modelValidation';
+import { checkInterviewReply, validatePhotoVisionOutput } from '../src/services/modelValidation';
+import { extractConfirmedMemoryRecord } from '../src/services/memoryExtractor';
 import {
   findPhotoDetailInStoryText,
   sanitizePhotoDetail,
@@ -74,6 +70,22 @@ function observe(client: ModelClient, body: unknown, sourceIp?: string) {
   });
 }
 
+/** The reply as the backend would accept it, or null. */
+function validateInterviewReply(
+  raw: unknown,
+  ownerText: string,
+  objectName: string,
+  photoObservations: PhotoObservation[]
+) {
+  const checked = checkInterviewReply(raw, {
+    ownerText,
+    objectName,
+    photoObservations,
+    applyPhotoRules: true,
+  });
+  return 'value' in checked ? checked.value : null;
+}
+
 const photoBody = (image: unknown) => ({ object: { name: 'Old Camera' }, image });
 
 afterEach(() => {
@@ -114,7 +126,7 @@ describe('Photo analysis route', () => {
   it('keeps the 64 KB cap on every other route', async () => {
     const { client } = visionClient(async () => visionJson());
     const handler = createLambdaHandler({ getClient: async () => client, enableRateLimit: false });
-    for (const path of ['/opening', '/reply', '/story/extract', '/story/synthesize', '/stories/save']) {
+    for (const path of ['/opening', '/reply', '/story/synthesize', '/stories/save']) {
       const res = await handler({
         requestContext: { http: { method: 'POST', path } },
         body: JSON.stringify(photoBody({ mimeType: 'image/jpeg', data: jpeg(70_000) })),
@@ -359,16 +371,10 @@ describe('Photo details in prompts', () => {
       expect(sent, path).toContain(DENT.detail);
       expect(sent, path).not.toContain(SCRATCH.detail);
     }
-    const memoryRecord = {
-      directStatements: [{ messageId: 'm1', text: 'I found you in a shop.' }],
-      verificationNotes: { droppedUnverified: [DENT.detail], demotedToUncertain: [] },
-    };
-    for (const [path, body] of [
-      ['/story/extract', { object, messages }],
-      ['/story/synthesize', { object, memoryRecord }],
-    ] as const) {
-      expect(await call(path, body), path).not.toContain(DENT.detail);
-    }
+    const question = { id: 'm0', sender: 'object', text: `I see this: ${DENT.detail}. What is it?` };
+    const story = await call('/story/synthesize', { object, messages: [question, ...messages] });
+    expect(story).toContain('I found you in a shop.');
+    expect(story).not.toContain(DENT.detail);
   });
 
   it('opens without the photo when the photo led the model to invent history', async () => {
@@ -436,35 +442,15 @@ describe('Photo details and the owner’s words', () => {
   ];
 
   it('never accepts a photo detail as a user statement', () => {
-    const fact = (sourceMessageId: string) => ({
-      value: 'dent beside the shutter button',
-      sourceMessageId,
-      excerpt: 'dent by my shutter',
-      confidence: 'confirmed',
-    });
-    const record = validateConfirmedMemoryRecord(
-      {
-        directStatements: [
-          { messageId: 'm1', text: "There's a dent by my shutter." },
-          { messageId: 'm2', text: "There's a dent by my shutter." },
-          { messageId: 'm2', text: 'My sister gave you to me in Dublin.' },
-        ],
-        confirmedEvents: [fact('m1'), fact('m2'), fact('photo-1')],
-      },
-      buildUserMessageEvidence(messages)
-    );
-    expect(record?.directStatements).toEqual([
+    const record = extractConfirmedMemoryRecord(messages);
+    expect(record.directStatements).toEqual([
       { messageId: 'm2', text: 'My sister gave you to me in Dublin.' },
     ]);
-    expect(record?.confirmedEvents).toEqual([]);
-    expect(record?.uncertainDetails).toEqual([]);
+    expect(JSON.stringify(record)).not.toMatch(/dent|shutter/i);
   });
 
   it('spots a photo detail written into the prose as if the owner had said it', () => {
-    const record = validateConfirmedMemoryRecord(
-      { directStatements: [{ messageId: 'm2', text: 'My sister gave you to me in Dublin.' }] },
-      buildUserMessageEvidence(messages)
-    )!;
+    const record = extractConfirmedMemoryRecord(messages);
     const story = {
       title: 'The Old Camera & Dublin',
       introduction: 'An old camera.',
@@ -560,10 +546,8 @@ describe('Interview engine with photos', () => {
     const { engine, calls } = engineWith({
       '/opening': () => JSON.parse(replyJson("There's a dent by my shutter. How did I get it?")),
       '/reply': () => JSON.parse(replyJson('Dublin, then. What happened next?')),
-      '/story/extract': () => ({ directStatements: [{ messageId: 'm2', text: statement }] }),
       '/story/synthesize': () => ({
         title: 'The Old Camera',
-        introduction: 'An old camera.',
         body: 'My sister gave me this old camera in Dublin.',
       }),
     });
@@ -578,7 +562,6 @@ describe('Interview engine with photos', () => {
     expect(calls.map((c) => c.path)).toEqual([
       '/opening',
       '/reply',
-      '/story/extract',
       '/story/synthesize',
     ]);
     for (const call of calls) expect(call.body, call.path).not.toContain(SCRATCH.detail);
@@ -593,10 +576,8 @@ describe('Interview engine with photos', () => {
   it('falls back to the owner’s words when a story slips a photo detail into the prose', async () => {
     const statement = 'My sister gave you to me in Dublin.';
     const { engine } = engineWith({
-      '/story/extract': () => ({ directStatements: [{ messageId: 'm2', text: statement }] }),
       '/story/synthesize': () => ({
         title: 'The Old Camera',
-        introduction: 'An old camera.',
         body: 'My sister gave me this old camera in Dublin, dent by the shutter and all.',
       }),
     });
@@ -605,7 +586,7 @@ describe('Interview engine with photos', () => {
       messages: [{ id: 'm2', sender: 'person', text: statement, timestamp: '' }],
     });
     expect(story.activeMode).toBe('fallback-simulation');
-    expect(story.data.body).not.toMatch(/dent/i);
+    expect(story.data.body).toBe(statement);
     expect(story.data.photoObservations).toEqual([DENT]);
   });
 });

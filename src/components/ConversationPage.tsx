@@ -37,7 +37,7 @@ function getUnobtrusiveModeLabel(mode: EngineExecutionMode): string {
     case 'live-llm':
       return 'AI mode';
     case 'fallback-simulation':
-      return 'Local simulation (fallback)';
+      return 'Not written by AI (fallback)';
     default:
       return 'Local simulation';
   }

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ConversationMessage } from '../src/types/keepsake';
 import { ContextualSimulatedEngine } from '../src/services/contextualSimulator';
 import { textContainsPhrase } from '../src/services/evidence';
+import { extractConfirmedMemoryRecord } from '../src/services/memoryExtractor';
 import { CONVERSATION_SCENARIOS } from './fixtures/conversationScenarios';
 
 /**
@@ -29,7 +30,7 @@ describe('P1 · Reference conversation scenarios (Local Simulation Mode)', () =>
         messages.push({ id: `o${i + 1}`, sender: 'object', text: reply, timestamp: '' });
       }
 
-      const record = (await engine.extractConfirmedMemory({ object: scenario.object, messages })).data;
+      const record = extractConfirmedMemoryRecord(messages);
       const confirmedPeople = record.confirmedPeople.map((f) => f.value.toLowerCase());
       const confirmedPlaces = record.confirmedLocations.map((f) => f.value.toLowerCase());
       for (const person of scenario.expectedPeople) expect(confirmedPeople).toContain(person.toLowerCase());

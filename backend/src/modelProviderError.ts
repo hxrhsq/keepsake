@@ -3,6 +3,7 @@ export type ModelFailureReason =
   | 'truncated'
   | 'empty_answer'
   | 'stopped_early'
+  | 'malformed'
   | 'rate_limited'
   | 'provider_unavailable'
   | 'key_or_billing'
