@@ -703,6 +703,8 @@
 
   .family-panel-actions {
     grid-column: 3;
+    flex-direction: column;
+    align-items: stretch;
   }
 }
 

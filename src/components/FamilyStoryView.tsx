@@ -14,6 +14,7 @@ import {
   rememberArchiveVersion,
   removeMember,
   revokeInvite,
+  type ArchiveError,
   type ArchiveStory,
   type Contribution,
   type StoryStore,
@@ -56,6 +57,8 @@ export function FamilyStoryView({
 }: FamilyStoryViewProps) {
   const [story, setStory] = useState<ArchiveStory | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** Shown beside the form's button, where the person is looking. */
+  const [memoryError, setMemoryError] = useState<string | null>(null);
   const [isBusy, setIsBusy] = useState(false);
   const [isWriting, setIsWriting] = useState(false);
   const [announcement, setAnnouncement] = useState('');
@@ -74,10 +77,15 @@ export function FamilyStoryView({
   }, [store]);
 
   /** Runs one change, then shows the story as the backend now has it. */
-  const act = async (change: () => Promise<unknown>, then: 'reload' | 'home' = 'reload'): Promise<boolean> => {
+  const act = async (
+    change: () => Promise<unknown>,
+    then: 'reload' | 'home' = 'reload',
+    showError: (message: string) => void = setError
+  ): Promise<boolean> => {
     if (isBusy) return false;
     setIsBusy(true);
     setError(null);
+    setMemoryError(null);
     setAnnouncement('');
     try {
       await change();
@@ -85,7 +93,9 @@ export function FamilyStoryView({
       else setStory(await store.load());
       return true;
     } catch (err) {
-      setError((err as Error).message);
+      showError((err as Error).message);
+      // The owner has changed the story: show it as it is now. What the person typed stays in the form.
+      if ((err as ArchiveError).code === 'quote_not_in_story') await store.load().then(setStory, () => undefined);
       return false;
     } finally {
       setIsBusy(false);
@@ -378,16 +388,21 @@ export function FamilyStoryView({
           existing={mine}
           isExample={isExample}
           isBusy={isBusy}
+          error={memoryError}
           onCancel={
             mine
               ? () => {
                   setIsWriting(false);
+                  setMemoryError(null);
                   focusSoon(`memory-${mine.id}`);
                 }
               : undefined
           }
           onSave={async (body, quotedLine) => {
-            if (!(await act(() => store.saveMemory(mine, body, quotedLine)))) return;
+            if (!(await act(() => store.saveMemory(mine, body, quotedLine), 'reload', setMemoryError))) {
+              focusSoon('memory-error');
+              return;
+            }
             setIsWriting(false);
             setAnnouncement(isExample ? 'Your memory is saved in this browser.' : 'Your memory is saved.');
             // A new memory's id comes with the reloaded story; this marker finds it either way.
@@ -689,6 +704,7 @@ function MemoryForm({
   existing,
   isExample,
   isBusy,
+  error,
   onSave,
   onCancel,
 }: {
@@ -697,14 +713,17 @@ function MemoryForm({
   existing: Contribution | null;
   isExample: boolean;
   isBusy: boolean;
+  error: string | null;
   onSave: (body: string, quotedLine: string | null) => Promise<void>;
   onCancel?: () => void;
 }) {
   const [body, setBody] = useState(existing?.body ?? '');
-  const [quotedLine, setQuotedLine] = useState<string | null>(existing?.quotedLine ?? null);
+  const [chosenLine, setQuotedLine] = useState<string | null>(existing?.quotedLine ?? null);
   const [isPicking, setIsPicking] = useState(Boolean(existing?.quotedLine));
   // The database keeps at most 1,000 characters of a quoted line.
   const lines = [...splitIntoLines(story.introduction), ...splitIntoLines(story.body)].filter((l) => l.length <= 1000);
+  // The owner may have changed the line since it was chosen.
+  const quotedLine = chosenLine !== null && lines.includes(chosenLine) ? chosenLine : null;
 
   return (
     <form
@@ -769,6 +788,12 @@ function MemoryForm({
             </label>
           ))}
         </fieldset>
+      )}
+
+      {error && (
+        <div className="error-banner" role="alert" id="memory-error" tabIndex={-1}>
+          {error}
+        </div>
       )}
 
       <div className="family-form-actions">

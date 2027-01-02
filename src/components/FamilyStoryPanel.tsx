@@ -137,7 +137,11 @@ export function FamilyStoryPanel({ story, isSaved }: { story: KeepsakeStory; isS
         <h2>{copy ? 'In your family archive' : 'Who else remembers this?'}</h2>
         <p>{describe()}</p>
         {(!copy || isBehind) && (
-          <p className="family-panel-note">Sentences you left out never go into the archive.</p>
+          <p className="family-panel-note">
+            {copy
+              ? 'Updating also takes out any sentence you’ve left out since.'
+              : 'Sentences you left out never go into the archive.'}
+          </p>
         )}
         {keptNote}
         {copy && (

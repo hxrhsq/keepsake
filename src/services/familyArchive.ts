@@ -114,7 +114,7 @@ const FRIENDLY: Record<string, string> = {
   story_not_found: 'This story isn’t in your archive any more.',
   archive_changed:
     'The archive already has another version of this card, so nothing was replaced. Open the archive copy first.',
-  quote_not_in_story: 'The story changed while you were writing. Choose the line again, then save.',
+  quote_not_in_story: 'The owner changed the story while you were writing, so that line is gone. Choose another or untick the box, then save.',
   '23514': 'Something here is too long to keep in the archive. Shorten it and try again.',
   '42501': 'You don’t have access to do that. Sign in again, or ask the story’s owner.',
   WRITE_CONFLICT: 'That couldn’t be saved. You may no longer have access to this story.',
