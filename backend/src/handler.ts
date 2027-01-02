@@ -136,12 +136,12 @@ export function createLambdaHandler(deps?: {
       return jsonResponse(200, { status: 'ok', service: 'keepsake-story-api' });
     }
 
-    if (method === 'GET' && normalizedPath === '/photos/observe') {
-      // Lets the app name who will receive a photo before sending it.
-      const processor = await getAdapter()
-        .then((adapter) => adapter.photoProcessorName)
+    if (method === 'GET' && normalizedPath === '/ai-service') {
+      // Lets the app say who receives the user's words and photo before sending them.
+      const service = await getAdapter()
+        .then((adapter) => adapter.serviceInfo)
         .catch(() => null);
-      return jsonResponse(200, processor ? { available: true, processor } : { available: false });
+      return jsonResponse(200, service ?? {});
     }
 
     if (method !== 'POST') {
@@ -165,7 +165,7 @@ export function createLambdaHandler(deps?: {
           parseAndCheckBodySize(event.body, MAX_PHOTO_BODY_BYTES)
         );
         const adapter = await getAdapter();
-        if (!adapter.photoProcessorName) {
+        if (!adapter.seesPhotos) {
           return jsonResponse(200, { available: false, observations: [] });
         }
         const observations = await adapter.observePhoto(req);

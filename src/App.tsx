@@ -8,6 +8,7 @@ import { StoryCardPage } from './components/StoryCardPage';
 import { EXAMPLE_OBJECT, EXAMPLE_STORY } from './data/exampleStory';
 import { inferArchetypeFromName, SAMPLE_OBJECTS } from './data/sampleObjects';
 import { CALM_FALLBACK_NOTICE, hasAnalyzablePhoto, storyEngine } from './services/aiEngine';
+import { describeAiService, type AiServiceInfo } from './services/aiService';
 import { cloudStorySync } from './services/cloudSync';
 import { buildConversationMemoryState } from './services/memoryExtractor';
 import { usablePhotoObservations, withdrawDismissedDetail } from './services/photoObservations';
@@ -26,8 +27,10 @@ import type {
   PhotoObservation,
 } from './types/keepsake';
 
+const IS_LIVE_MODE = storyEngine.configuredMode === 'live-llm';
+
 /** How long to wait to learn whether photos are analysed before opening without. */
-const PHOTO_STATUS_WAIT_MS = 2500;
+const AI_SERVICE_WAIT_MS = 2500;
 
 function makeId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -51,12 +54,12 @@ export function App() {
   const [storageError, setStorageError] = useState<string | null>(null);
   const [cloudSyncActive, setCloudSyncActive] = useState(false);
 
-  // Name of the AI service that would receive a photo: undefined while asking the
-  // backend, null when photos are not analysed.
-  const [photoProcessor, setPhotoProcessor] = useState<string | null | undefined>(
-    storyEngine.configuredMode === 'live-llm' ? undefined : null
+  // Who receives the user's words and photo: undefined while asking the backend, null
+  // in local simulation or when the backend does not say.
+  const [aiService, setAiService] = useState<AiServiceInfo | null | undefined>(
+    IS_LIVE_MODE ? undefined : null
   );
-  const photoProcessorRef = useRef<Promise<string | null>>(Promise.resolve(null));
+  const aiServiceRef = useRef<Promise<AiServiceInfo | null>>(Promise.resolve(null));
   const [photoNoticeObject, setPhotoNoticeObject] = useState<KeepsakeObject | null>(null);
   const [isLookingAtPhoto, setIsLookingAtPhoto] = useState(false);
   // One analysis per photo per session. Also remembers which details were dismissed.
@@ -104,8 +107,8 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    photoProcessorRef.current = storyEngine.getPhotoProcessor();
-    void photoProcessorRef.current.then(setPhotoProcessor);
+    aiServiceRef.current = storyEngine.getAiService();
+    void aiServiceRef.current.then(setAiService);
   }, []);
 
   useEffect(() => {
@@ -160,11 +163,11 @@ export function App() {
     const known = photoObservationsRef.current.get(object.imageUrl);
     if (known) return known;
     if (usePhoto === undefined) {
-      const processor = await Promise.race([
-        photoProcessorRef.current,
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), PHOTO_STATUS_WAIT_MS)),
+      const service = await Promise.race([
+        aiServiceRef.current,
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), AI_SERVICE_WAIT_MS)),
       ]);
-      return processor ? 'ask' : undefined;
+      return service?.seesPhotos ? 'ask' : undefined;
     }
 
     setIsLookingAtPhoto(true);
@@ -472,7 +475,8 @@ export function App() {
 
         {view === 'choose-object' && (
           <ChooseObjectPage
-            photoProcessor={photoProcessor}
+            isLiveMode={IS_LIVE_MODE}
+            aiService={aiService}
             onSelectObject={handleStartWithObject}
           />
         )}
@@ -483,7 +487,8 @@ export function App() {
             messages={messages}
             isObjectThinking={isObjectThinking}
             isLookingAtPhoto={isLookingAtPhoto}
-            photoNoticeProcessor={photoNoticeObject ? photoProcessor ?? null : null}
+            aiRecipient={IS_LIVE_MODE ? describeAiService(aiService) : null}
+            isPhotoNoticeOpen={photoNoticeObject !== null}
             onAnswerPhotoNotice={(usePhoto) => {
               if (photoNoticeObject) void handleStartWithObject(photoNoticeObject, usePhoto);
             }}

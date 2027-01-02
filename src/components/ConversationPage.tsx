@@ -13,8 +13,10 @@ interface ConversationPageProps {
   isObjectThinking: boolean;
   isSynthesizing: boolean;
   isLookingAtPhoto: boolean;
-  /** Set while the user must first be told who receives the photo. */
-  photoNoticeProcessor: string | null;
+  /** Describes who receives the user's answers, or null when nothing leaves the browser. */
+  aiRecipient: string | null;
+  /** True while the user must first be told who receives the photo. */
+  isPhotoNoticeOpen: boolean;
   onAnswerPhotoNotice: (usePhoto: boolean) => void;
   onReviewPhotoDetail: (id: string, status: 'confirmed' | 'dismissed') => void;
   activeEngineMode: EngineExecutionMode;
@@ -45,7 +47,8 @@ export function ConversationPage({
   isObjectThinking,
   isSynthesizing,
   isLookingAtPhoto,
-  photoNoticeProcessor,
+  aiRecipient,
+  isPhotoNoticeOpen,
   onAnswerPhotoNotice,
   onReviewPhotoDetail,
   activeEngineMode,
@@ -66,7 +69,7 @@ export function ConversationPage({
   const userTurnCount = messages.filter((m) => m.sender === 'person').length;
   const photoDetails = usablePhotoObservations(object.photoObservations);
   const isComposerDisabled =
-    isObjectThinking || isSynthesizing || photoNoticeProcessor !== null;
+    isObjectThinking || isSynthesizing || isPhotoNoticeOpen;
   const canGenerateStory = userTurnCount >= 1 && !isObjectThinking && !isSynthesizing;
 
   useEffect(() => {
@@ -215,16 +218,16 @@ export function ConversationPage({
 
       <section className="dialogue-sheet" aria-label={`Conversation with ${object.name}`}>
         <div className="dialogue-scroll">
-          {photoNoticeProcessor && (
+          {isPhotoNoticeOpen && (
             <section className="photo-panel" aria-labelledby="photo-notice-heading">
               <h2 id="photo-notice-heading" className="photo-panel-heading">
                 <Eye size={15} aria-hidden="true" />
                 <span>Before we start</span>
               </h2>
               <p className="photo-panel-text">
-                This photo will be sent to {photoNoticeProcessor}, an external AI service, so the
-                object can ask about marks and materials it sees. It is never asked to identify
-                people.
+                This photo will be sent to {aiRecipient}, so the object can ask about marks and
+                materials it sees. The AI is never asked to identify people. Your answers are sent
+                there too.
               </p>
               <div className="photo-panel-actions">
                 <button
@@ -326,6 +329,12 @@ export function ConversationPage({
             </div>
           )}
 
+          {aiRecipient && (
+            <p id="ai-recipient-note" className="ai-disclosure composer-disclosure">
+              Your answers are sent to {aiRecipient}, which writes the replies.
+            </p>
+          )}
+
           <div className="composer-row">
             <label
               htmlFor="conversation-reply-input"
@@ -336,6 +345,7 @@ export function ConversationPage({
             <textarea
               ref={textareaRef}
               id="conversation-reply-input"
+              aria-describedby={aiRecipient ? 'ai-recipient-note' : undefined}
               className="textarea-input"
               rows={2}
               placeholder={

@@ -1153,6 +1153,20 @@ textarea {
   cursor: default;
 }
 
+.ai-disclosure {
+  max-width: 660px;
+  margin: 0 0 0.85rem;
+  font-size: 0.86rem;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+}
+
+.ai-disclosure.composer-disclosure {
+  max-width: none;
+  margin: 0 0 0.7rem;
+  font-size: 0.78rem;
+}
+
 .photo-analysis-choice {
   display: flex;
   align-items: flex-start;

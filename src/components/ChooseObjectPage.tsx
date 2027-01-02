@@ -6,19 +6,26 @@ import {
   SAMPLE_OBJECTS,
   WESTERN_OBJECT_SUGGESTIONS,
 } from '../data/sampleObjects';
+import { describeAiService, type AiServiceInfo } from '../services/aiService';
 import type { KeepsakeObject } from '../types/keepsake';
 import { processUploadedObjectImage } from '../utils/imageUpload';
 
 interface ChooseObjectPageProps {
-  /** Who receives photos for analysis: undefined while checking, null when nobody does. */
-  photoProcessor: string | null | undefined;
+  /** True when what the user types here is sent to an AI service. */
+  isLiveMode: boolean;
+  /** Undefined while asking the backend, null when it does not say. */
+  aiService: AiServiceInfo | null | undefined;
   /** `usePhoto` stays undefined when this page could not show the photo notice. */
   onSelectObject: (object: KeepsakeObject, usePhoto?: boolean) => void;
 }
 
-export function ChooseObjectPage({ photoProcessor, onSelectObject }: ChooseObjectPageProps) {
+export function ChooseObjectPage({
+  isLiveMode,
+  aiService,
+  onSelectObject,
+}: ChooseObjectPageProps) {
   const [analyzePhoto, setAnalyzePhoto] = useState(true);
-  const usePhoto = photoProcessor ? analyzePhoto : undefined;
+  const usePhoto = aiService?.seesPhotos ? analyzePhoto : undefined;
   const [customName, setCustomName] = useState('');
   const [customDescription, setCustomDescription] = useState('');
   const [uploadedPhoto, setUploadedPhoto] = useState<string | null>(null);
@@ -86,7 +93,13 @@ export function ChooseObjectPage({ photoProcessor, onSelectObject }: ChooseObjec
         </p>
       </div>
 
-      {photoProcessor && (
+      {isLiveMode && (
+        <p className="ai-disclosure">
+          The object's replies are written by {describeAiService(aiService)}. The object name, your
+          note and your answers are sent there.
+        </p>
+      )}
+      {aiService?.seesPhotos && (
         <label className="photo-analysis-choice" htmlFor="analyze-photo-checkbox">
           <input
             id="analyze-photo-checkbox"
@@ -95,9 +108,9 @@ export function ChooseObjectPage({ photoProcessor, onSelectObject }: ChooseObjec
             onChange={(e) => setAnalyzePhoto(e.target.checked)}
           />
           <span>
-            <strong>Let the object look at its photo.</strong> When you start, the photo is sent to{' '}
-            {photoProcessor}, an external AI service, to describe visible marks and materials. It is
-            never asked to identify people.
+            <strong>Let the object look at its photo.</strong> When you start, the photo is sent
+            there too, to describe visible marks and materials. The AI is never asked to identify
+            people.
           </span>
         </label>
       )}
@@ -177,9 +190,9 @@ export function ChooseObjectPage({ photoProcessor, onSelectObject }: ChooseObjec
               )}
             </div>
             <p className="upload-privacy-note">
-              {photoProcessor && analyzePhoto
-                ? `Sent to ${photoProcessor} when you start the interview.`
-                : photoProcessor === undefined
+              {aiService?.seesPhotos && analyzePhoto
+                ? `Sent to ${aiService.name}${aiService.location ? ` in ${aiService.location}` : ''} when you start the interview.`
+                : aiService === undefined
                   ? 'You will be asked before your photo is sent for AI analysis.'
                   : 'Your photo is not sent for AI analysis.'}
             </p>

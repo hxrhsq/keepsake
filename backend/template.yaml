@@ -146,11 +146,11 @@ Resources:
             ApiId: !Ref KeepsakeHttpApi
             Path: /story/synthesize
             Method: POST
-        PhotoObserveStatusRoute:
+        AiServiceRoute:
           Type: HttpApi
           Properties:
             ApiId: !Ref KeepsakeHttpApi
-            Path: /photos/observe
+            Path: /ai-service
             Method: GET
         PhotoObserveRoute:
           Type: HttpApi

@@ -19,6 +19,7 @@
     "src/**/*.ts",
     "scripts/**/*.ts",
     "../src/types/keepsake.ts",
+    "../src/services/aiService.ts",
     "../src/services/evidence.ts",
     "../src/services/memoryExtractor.ts",
     "../src/services/promptArchitecture.ts",

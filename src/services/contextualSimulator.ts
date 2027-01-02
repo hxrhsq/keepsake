@@ -20,23 +20,25 @@ import { verifyStoryAgainstRecord } from './storyVerifier';
 
 const LOSS_CONTEXT_REGEX = /\b(passed away|passed on|died|funeral|lost (?:him|her|them)|my late|since (?:he|she|they) (?:died|passed))\b/i;
 
+// These lines are fixed and nothing has looked at the object, so they must not describe
+// its condition, where it is kept, or what it has been through.
 const OPENING_LINES: Record<ObjectArchetype, (obj: KeepsakeObject) => string> = {
   camera: () =>
-    `Well, look who's finally taking me out of the drawer.\n\nMy strap's stiff from sitting in the dark, and the shutter hasn't clicked in a while.\n\nWas I bought new, handed down, or found secondhand?`,
+    `Hello. I'm the camera, so I'm more used to looking than talking.\n\nWas I bought new, handed down, or found secondhand?`,
   jacket: () =>
-    `My elbows are creased and the collar's worn thin, so I've clearly put in some miles.\n\nWhere did you pick me up—thrift rack, hand-me-down, or bought new?`,
+    `Hello. I'm better at being worn than being interviewed, so let's keep this easy.\n\nWhere did you pick me up—thrift rack, hand-me-down, or bought new?`,
   mug: () =>
-    `Morning. Same stoneware mug, same routine.\n\nHow did I end up in your cupboard—a gift, a souvenir, or something you picked up yourself?`,
+    `Hello. I'm the mug. I'm good company for a slow conversation.\n\nHow did I end up with you—a gift, a souvenir, or something you picked up yourself?`,
   vinyl: () =>
-    `Careful with the sleeve—my corners are splitting a bit, though the grooves still play fine.\n\nWas I bought new, borrowed and never returned, or dug out of a used bin?`,
+    `Hello. I'm a record, so I usually let the music do the talking.\n\nWas I bought new, borrowed and never returned, or dug out of a used bin?`,
   watch: () =>
-    `Still keeping time, more or less—even with a few fine scratches across the crystal.\n\nDid I start out as yours, or belong to someone else first?`,
+    `Hello. I'm a watch, so I'm used to being glanced at. This is a nice change.\n\nDid I start out as yours, or belong to someone else first?`,
   postcard: () =>
-    `My corners are soft and the postmark has faded, though the ink held up.\n\nDid someone mail me to you, or did you pick me up yourself?`,
+    `Hello. I'm a postcard, so I'll be brief.\n\nDid someone mail me to you, or did you pick me up yourself?`,
   toy: () =>
-    `I've survived closet clean-outs and at least a couple of moving boxes.\n\nWhat's the earliest thing you actually remember about how I ended up with you?`,
+    `Hello. I don't know my own story, so I was hoping you'd tell it.\n\nWhat's the earliest thing you actually remember about how I ended up with you?`,
   letter: () =>
-    `I've been folded along the same three creases for a long time.\n\nDid someone mail me to you, or hand me over in person?`,
+    `Hello. My words were written by someone else. I'd like to hear yours.\n\nDid someone mail me to you, or hand me over in person?`,
   custom: (obj) =>
     `Most people would walk right past ${withIndefiniteArticle(
       obj.name

@@ -29,6 +29,9 @@ const MAX_VISION_PIXELS = 1024 * 1024;
 export const DEFAULT_BAILIAN_BASE_URL =
   'https://dashscope.aliyuncs.com/compatible-mode/v1';
 
+/** Model Studio's China (Beijing) hosts: https://help.aliyun.com/zh/model-studio/regions */
+const BEIJING_HOST = /^https:\/\/(?:dashscope|[\w-]+\.cn-beijing\.maas)\.aliyuncs\.com(?:\/|$)/;
+
 export interface BailianClientOptions {
   apiKey?: string;
   modelId?: string;
@@ -98,9 +101,12 @@ export function createBailianClient(options: BailianClientOptions = {}): Bedrock
         temperature: input.inferenceConfig.temperature,
       });
     },
+    service: {
+      name: 'Alibaba Cloud Qwen',
+      location: BEIJING_HOST.test(baseUrl) ? 'mainland China (Beijing)' : undefined,
+    },
     vision: canSeePhotos
       ? {
-          processorName: 'Alibaba Cloud Qwen',
           describePhoto: (input: PhotoVisionInput) =>
             complete(
               {

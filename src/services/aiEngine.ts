@@ -30,6 +30,7 @@ import {
   parsePhotoObservations,
   usablePhotoObservations,
 } from './photoObservations';
+import { parseAiServiceInfo, type AiServiceInfo } from './aiService';
 import { preparePhotoForAnalysis, type AnalysisPhoto } from '../utils/imageUpload';
 
 export const CALM_FALLBACK_NOTICE =
@@ -115,14 +116,13 @@ export class BackendStoryAdapter {
     );
   }
 
-  /** Name of the service that would receive a photo, or null when photos are not analysed. */
-  async requestPhotoProcessor(): Promise<string | null> {
-    const raw = await this.requestJson<{ available?: unknown; processor?: unknown }>(
-      '/photos/observe',
-      { method: 'GET', headers: { Accept: 'application/json' } }
+  async requestAiService(): Promise<AiServiceInfo | null> {
+    return parseAiServiceInfo(
+      await this.requestJson<unknown>('/ai-service', {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+      })
     );
-    const processor = typeof raw.processor === 'string' ? raw.processor.trim().slice(0, 60) : '';
-    return raw.available === true && processor ? processor : null;
   }
 
   async requestPhotoObservations(
@@ -319,12 +319,12 @@ export class ResilientStoryEngine implements StoryEngineProvider {
   }
 
   /**
-   * Name of the AI service that would receive a photo, so the app can tell the user
-   * first. Null in local simulation mode and whenever the backend cannot analyse photos.
+   * The AI service that receives the user's words and photo, so the app can say so
+   * first. Null in local simulation mode, or when the backend does not say.
    */
-  async getPhotoProcessor(): Promise<string | null> {
+  async getAiService(): Promise<AiServiceInfo | null> {
     if (!this.backendAdapter) return null;
-    return this.backendAdapter.requestPhotoProcessor().catch(() => null);
+    return this.backendAdapter.requestAiService().catch(() => null);
   }
 
   /**

@@ -21,6 +21,7 @@ import {
   validateStorySynthesisOutput,
 } from '../../src/services/modelValidation';
 import { usablePhotoObservations } from '../../src/services/photoObservations';
+import type { AiServiceInfo } from '../../src/services/aiService';
 import {
   describeVerificationIssues,
   verifyStoryAgainstRecord,
@@ -53,13 +54,13 @@ export interface PhotoVisionInput {
 
 /** Optional capability: a provider that cannot read images simply leaves it out. */
 export interface PhotoVisionProvider {
-  /** Shown to the user before their photo is sent, so it must name who receives it. */
-  readonly processorName: string;
   describePhoto(input: PhotoVisionInput): Promise<string>;
 }
 
 export interface BedrockClientLike {
   converse(input: BedrockConverseInput): Promise<string>;
+  /** Shown to users before anything is sent, so it must be who really receives it, and where. */
+  service?: Pick<AiServiceInfo, 'name' | 'location'>;
   vision?: PhotoVisionProvider;
 }
 
@@ -92,8 +93,8 @@ export async function createDefaultBedrockClient(region?: string): Promise<Bedro
       const blocks = response.output?.message?.content ?? [];
       return blocks.map((b) => b.text ?? '').join('\n').trim();
     },
+    service: { name: 'Amazon Bedrock' },
     vision: {
-      processorName: 'Amazon Bedrock',
       async describePhoto(input: PhotoVisionInput): Promise<string> {
         const response = await client.send(
           new sdk.ConverseCommand({
@@ -136,9 +137,12 @@ export class BedrockStoryModelAdapter {
       'us.amazon.nova-pro-v1:0';
   }
 
-  /** Who would receive a photo, or null when the provider cannot read images. */
-  get photoProcessorName(): string | null {
-    return this.client.vision?.processorName ?? null;
+  get seesPhotos(): boolean {
+    return this.client.vision !== undefined;
+  }
+
+  get serviceInfo(): AiServiceInfo | null {
+    return this.client.service ? { ...this.client.service, seesPhotos: this.seesPhotos } : null;
   }
 
   /** One vision call, never retried. Throws on timeout or malformed output. */
