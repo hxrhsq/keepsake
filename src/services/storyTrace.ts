@@ -19,6 +19,8 @@ export interface TracedSentence {
   trace: StorySentenceTrace;
   /** The quote to show: the owner's words, or the photo detail when `photo` is set. */
   closest: ClosestStatement | null;
+  /** A second quote when a joined sentence uses words from another of the owner's statements. */
+  alsoClosest?: ClosestStatement;
   photo?: PhotoObservation;
   /** The line only names the object, so there is nothing to compare. */
   isObjectName: boolean;
@@ -46,6 +48,19 @@ export function createSentenceTracer(story: KeepsakeStory): (sentence: string, m
   const photos = (story.photoObservations ?? []).filter((p) => p.status !== 'dismissed' && p.detail?.trim());
   const photoStatements = photos.map((p): OwnerStatement => ({ id: p.id, source: 'note', text: p.detail, reasons: [] }));
   const nameOnly = (text: string) => normalizeForEvidence(text).replace(/^(?:a|an|the|my|this)\s+/, '');
+  const objectWords = new Set(normalizeForEvidence(objectName).split(' ').filter(Boolean));
+
+  const findSecondQuote = (
+    first: ClosestStatement,
+    scope: OwnerStatement[]
+  ): ClosestStatement | undefined => {
+    const uncovered = first.newWords.filter((w) => !STOPWORDS.has(w) && !objectWords.has(w));
+    if (uncovered.length < 2) return undefined;
+    const others = scope.filter((s) => s.id !== first.statement.id);
+    if (others.length === 0) return undefined;
+    const second = closestStatement(uncovered.join(' '), others, objectName);
+    return second && second.newWords.length === 0 ? second : undefined;
+  };
 
   return (sentence, messageId) => {
     const make = (
@@ -55,7 +70,16 @@ export function createSentenceTracer(story: KeepsakeStory): (sentence: string, m
     ): TracedSentence => ({
       trace: {
         sentence,
-        sourceMessageIds: kind === 'said' && closest?.statement.messageId ? [closest.statement.messageId] : [],
+        sourceMessageIds:
+          kind === 'said'
+            ? [
+                ...new Set(
+                  [closest?.statement.messageId, rest.alsoClosest?.statement.messageId].filter(
+                    (id): id is string => Boolean(id)
+                  )
+                ),
+              ]
+            : [],
         photoObservationIds: rest.photo ? [rest.photo.id] : [],
         kind,
       },
@@ -67,11 +91,8 @@ export function createSentenceTracer(story: KeepsakeStory): (sentence: string, m
     if (nameOnly(sentence) && nameOnly(sentence) === nameOnly(objectName)) {
       return make('unsupported', null, { isObjectName: true });
     }
-    const own = closestStatement(
-      sentence,
-      messageId ? statements.filter((s) => s.messageId === messageId) : statements,
-      objectName
-    );
+    const scope = messageId ? statements.filter((s) => s.messageId === messageId) : statements;
+    const own = closestStatement(sentence, scope, objectName);
     if (!own || own.newWords.length > 0) {
       const seen = closestStatement(sentence, photoStatements, objectName);
       // Only a sentence whose every meaningful word is in the detail is about the photo.
@@ -79,7 +100,8 @@ export function createSentenceTracer(story: KeepsakeStory): (sentence: string, m
         return make('photo', seen, { photo: photos.find((p) => p.id === seen.statement.id) });
       }
     }
-    return make(own ? 'said' : 'unsupported', own);
+    const alsoClosest = own ? findSecondQuote(own, scope) : undefined;
+    return make(own ? 'said' : 'unsupported', own, alsoClosest ? { alsoClosest } : {});
   };
 }
 

@@ -222,6 +222,8 @@ export function findInventionsInStory(body: string, ownerText: string, known: st
 export function isTitleFromOwner(title: string, ownerText: string, known: string): boolean {
   const source = `${ownerText}\n${known}`;
   return (
+    // A title addressed to the object ("My dad gave you") reads as broken on a card.
+    !/\b(?:you|your|yours|you['\u2019](?:re|ve|ll|d))\b/i.test(title) &&
     allContentWordsPresent(title, source) &&
     findUnknownWords(title.toLowerCase(), readKnown(source), new Set()).length === 0
   );

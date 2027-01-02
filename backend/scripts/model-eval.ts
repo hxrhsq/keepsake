@@ -23,7 +23,13 @@ import { textContainsPhrase } from '../../src/services/evidence';
 import { createGeminiClient, DEFAULT_GEMINI_MODEL_ID, GEMINI_PRICES } from '../src/geminiClient';
 import { ModelProviderError } from '../src/modelProviderError';
 import { StoryModelAdapter, type AiAttempt } from '../src/storyModelAdapter';
-import { callsFor, EVAL_INTERVIEWS, nextInterview, type EvalInterview } from './evalPlan';
+import {
+  applyEvalReview,
+  callsFor,
+  EVAL_INTERVIEWS,
+  nextInterview,
+  type EvalInterview,
+} from './evalPlan';
 
 /** Free keys allow few calls a minute. An answer may take two, so at most five start in one. */
 const CALLS_BEFORE_WAITING = 3;
@@ -36,12 +42,19 @@ const REJECTIONS = new Set([
   'invented_number',
   'invented_relative',
   'photo_claim',
+  'unsupported_sentence',
+  'changed_denial',
   'malformed',
 ]);
 
 // npm runs this from backend/.
 const projectRoot = resolve(process.cwd(), '..');
-const reportPath = resolve(projectRoot, 'docs/model-eval-report.md');
+
+function readReportPath(): string {
+  const arg = process.argv.find((a) => a.startsWith('--out='));
+  const target = arg?.slice('--out='.length).trim();
+  return target ? resolve(process.cwd(), target) : resolve(projectRoot, 'docs/model-eval-report.md');
+}
 
 class StopRun extends Error {}
 
@@ -86,6 +99,7 @@ function readMaxCalls(): number {
 
 async function main(): Promise<void> {
   const maxCalls = readMaxCalls();
+  const reportPath = readReportPath();
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
     console.error('Set GEMINI_API_KEY. No calls were made.');
@@ -155,12 +169,16 @@ async function main(): Promise<void> {
         problems.push(`${interview.label}: more than one question`);
       }
     }
+    const { forStory, summary: reviewSummary } = applyEvalReview(messages, interview);
+    if (reviewSummary.length > 0) {
+      lines.push(`- **Before we write:** ${reviewSummary.join('; ')}`);
+    }
     await waitForRoom();
-    const story = await adapter.synthesizeStory({ object, messages });
+    const story = await adapter.synthesizeStory({ object, messages: forStory });
     note('Story', `${story.title} / ${story.body}`, story.fallback_reasons);
     for (const word of interview.forbiddenInStory) {
-      const said = interview.userTurns.some((t) => textContainsPhrase(t, word));
-      if (!said && textContainsPhrase(`${story.title}\n${story.body}`, word)) {
+      const kept = forStory.some((m) => textContainsPhrase(m.text, word));
+      if (!kept && textContainsPhrase(`${story.title}\n${story.body}`, word)) {
         problems.push(`${interview.label}: the story mentions "${word}"`);
       }
     }

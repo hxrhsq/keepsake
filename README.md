@@ -62,7 +62,7 @@ Without AI, the app runs in local simulation, as the public demo does now.
 **In both cases:**
 
 - Saved stories are kept in your browser. A saved story includes the whole interview, also the sentences you left out.
-- Whoever runs the site can also turn on cloud saving. Saved stories and photos are then copied to Amazon DynamoDB and Amazon S3 under a random ID kept in your browser. That ID is not a sign-in: anyone who has it could read them.
+- Whoever runs the site can also turn on cloud saving. Saved stories and photos are then copied to Amazon DynamoDB and Amazon S3 under a random ID kept in your browser. That ID is not a sign-in: anyone who has it could read them. In the 2027-01-02 check of the live site, `POST /stories/list` returned `503` (cloud storage off), so cards stay in the visitor's browser for now.
 - The cloud copy holds the whole interview too, with one exception. If you left out or reworded something and the backend is too old to store those choices, it gets only the sentences you settled.
 - The backend does not log what you write.
 - While AI is on, the backend stores a scrambled form of your network address, to share out the daily AI limit. It is set to expire after two days.
@@ -70,7 +70,7 @@ Without AI, the app runs in local simulation, as the public demo does now.
 
 ## Known limits
 
-- **Not yet tried with the real Gemini model.** The automated tests use made-up model answers. How good the real questions and stories are is still unknown.
+- **Limited testing with the real Gemini model.** On 2027-01-02, an earlier version ran four invented interviews against `gemini-3.5-flash-lite` (21 calls, no fallback). The current prompts and `gemini-3.6-flash` have not been tried against a real model yet, and the automated tests use made-up model answers.
 - **The checks compare words, not meaning.** A story can use only your words and still be wrong, for example by swapping who did what.
 - **The AI check misses things.** It doesn't notice when a doubt is dropped, for example when "maybe around 2015" becomes "in 2015". It can miss an invented event, feeling or reason when enough words of the sentence are yours, and an unfamiliar name at the start of a sentence.
 - **Contradictions are not noticed.** If you say "Mom bought it" and later "Dad bought it", nothing points that out.

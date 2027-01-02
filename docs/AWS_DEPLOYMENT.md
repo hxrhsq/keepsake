@@ -35,7 +35,7 @@ With `{"available":false}`, a setting is missing and AI is off. With an error su
 
 ---
 
-> **Current Status:** On 2027-01-02, the backend that was running then answered `GET /health` with `200`, but 4 of 7 test calls failed with `502`, on `/reply` and `/story/synthesize`. That AI code has since been replaced. The new backend described here **has not been deployed yet, and has not been tried against the real Gemini**. The automated tests use made-up model answers. The first release of the site runs without live AI. When `VITE_KEEPSAKE_API_BASE_URL` is not set, the frontend runs in **Local Simulation Mode** and indicates that mode.
+> **Current Status:** On 2027-01-02, the backend running on the live site answered `GET /health` with `200`, returned `503` on `POST /stories/list` (cloud storage off, so cards stay in the visitor's browser for now), and failed 4 of 7 AI test calls with `502`, on `/reply` and `/story/synthesize`. That AI code has since been replaced. The new backend described here **has not been deployed yet**. On 2027-01-02, an earlier version of this code ran four invented interviews against the real `gemini-3.5-flash-lite` (21 calls, no fallback); the current prompts and `gemini-3.6-flash` have not been tried against a real model yet, and the automated tests use made-up model answers. The first release of the site runs without live AI. When `VITE_KEEPSAKE_API_BASE_URL` is not set, the frontend runs in **Local Simulation Mode** and indicates that mode.
 
 ---
 
@@ -127,14 +127,15 @@ Logs have one line for each try that failed (`keepsake_ai_attempt`): the task, t
 
 Both commands below send requests to Gemini, which cost money on a paid key. Set `GEMINI_API_KEY` in your shell first, and never type a key into a command that your shell history keeps.
 
-- **The evaluation** sends only invented conversations and the app's own sample photo, so it may also run on a free-tier key. It makes 14 calls in about four minutes, for about $0.01 on a paid key, and never more than `--max-calls`. An interview starts only if it could finish with every answer retried, so after several retries only two of the three run.
+- **The evaluation** sends only invented conversations and the app's own sample photo, and settles a left-out, a reworded and a corrected sentence through “Before we write” just as the app does, so it may also run on a free-tier key. With `--max-calls=18`, it runs the same three interviews on either model (14 expected calls, never more than 18 retries included) in about four minutes, for an estimated $0.004–$0.01 on Lite or $0.02–$0.03 on 3.6 Flash on a paid key. An interview starts only if it could finish with every answer retried, so after several retries only two of the three run. Pass `--out=<path>` to keep two reports side by side.
 - **The full app** sends whatever you type. It also needs `GEMINI_PAID_TIER_CONFIRMED=yes`, so read [Set up Gemini](#2-set-up-gemini) first, and `AI_DAILY_LIMIT_USD`.
 
 ```bash
-# Three short interviews with the real model; writes docs/model-eval-report.md
+# Same three interviews on Lite (default) and 3.6 Flash, at most 18 calls each
 cd backend
 npm install
-npm run eval:model -- --max-calls=18
+GEMINI_MODEL_ID=gemini-3.5-flash-lite npm run eval:model -- --max-calls=18 --out=../docs/model-eval-lite.md
+GEMINI_MODEL_ID=gemini-3.6-flash      npm run eval:model -- --max-calls=18 --out=../docs/model-eval-36flash.md
 
 # The full app against the real model
 npm run dev:api                                             # Terminal 1, in backend/

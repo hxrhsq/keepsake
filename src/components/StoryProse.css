@@ -120,6 +120,10 @@
   margin-top: 0.4rem;
 }
 
+.source-note blockquote + .source-note-heading {
+  margin-top: 0.7rem;
+}
+
 .source-note mark {
   padding: 0.05em 0;
   color: var(--ink-primary);

@@ -286,9 +286,9 @@ export class StoryModelAdapter {
           role: 'user',
           content: [
             {
-              text: `This is your first message. Greet your owner in one short sentence, then ask one open question.${
+              text: `This is your first message. Greet your owner simply—assume nothing about where you are, whether they are holding you, or how you got there—then ask one open question.${
                 details.length > 0
-                  ? ' Make the question about the most distinctive photo detail, without suggesting an answer.'
+                  ? ' Ask specifically about the most distinctive photo detail, as something visible on you, without suggesting an answer.'
                   : ''
               } Return ONLY valid JSON.`,
             },
