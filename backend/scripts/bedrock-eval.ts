@@ -6,7 +6,8 @@
  * extraction, Stage B synthesis — and checks conversation and story quality.
  *
  * Usage (from backend/):
- *   AWS_REGION=us-east-1 BEDROCK_MODEL_ID=us.anthropic.claude-3-5-sonnet-20241022-v2:0 npm run eval:bedrock
+ *   AWS_REGION=us-east-1 BEDROCK_MODEL_ID=us.amazon.nova-pro-v1:0 npm run eval:bedrock
+ *   MODEL_PROVIDER=bailian DASHSCOPE_API_KEY=... npm run eval:bedrock
  *
  * Credentials come from the standard AWS SDK chain (env vars, profile, SSO, role).
  * Nothing is logged except to the local report file docs/bedrock-eval-report.md.
@@ -21,6 +22,7 @@ import { verifyStoryAgainstRecord } from '../../src/services/storyVerifier';
 import { containsFabricatedObjectMemoryClaim } from '../../src/services/modelValidation';
 import { CONVERSATION_SCENARIOS } from '../../tests/fixtures/conversationScenarios';
 import { BedrockStoryModelAdapter, createDefaultBedrockClient } from '../src/bedrockAdapter';
+import { createBailianClient, DEFAULT_BAILIAN_MODEL_ID } from '../src/bailianClient';
 
 interface CheckResult {
   name: string;
@@ -181,8 +183,12 @@ function renderReport(modelId: string, region: string, reports: ScenarioReport[]
 
 async function main(): Promise<void> {
   const region = process.env.AWS_REGION || 'us-east-1';
-  const modelId = process.env.BEDROCK_MODEL_ID || 'us.anthropic.claude-3-5-sonnet-20241022-v2:0';
-  const client = await createDefaultBedrockClient(region);
+  const provider = (process.env.MODEL_PROVIDER || '').toLowerCase();
+  const useBailian = provider === 'bailian' || (!provider && !!process.env.DASHSCOPE_API_KEY);
+  const modelId = useBailian
+    ? process.env.BAILIAN_MODEL_ID || DEFAULT_BAILIAN_MODEL_ID
+    : process.env.BEDROCK_MODEL_ID || 'us.amazon.nova-pro-v1:0';
+  const client = useBailian ? createBailianClient() : await createDefaultBedrockClient(region);
   const adapter = new BedrockStoryModelAdapter({ client, modelId });
 
   const reports: ScenarioReport[] = [];

@@ -3,6 +3,7 @@ import {
   createDefaultBedrockClient,
   type BedrockClientLike,
 } from './bedrockAdapter';
+import { createBailianClient } from './bailianClient';
 import { createCloudStorageFromEnv, type CloudStorage } from './storage';
 import {
   parseAndCheckBodySize,
@@ -87,9 +88,17 @@ export function createLambdaHandler(deps?: {
 
   const getAdapter = async (): Promise<BedrockStoryModelAdapter> => {
     if (cachedAdapter) return cachedAdapter;
+    // MODEL_PROVIDER=bailian|bedrock; unset defaults to Bailian when a
+    // DashScope key is configured (Bedrock allowlisting may be pending),
+    // otherwise Bedrock via the Lambda IAM role.
+    const provider = (process.env.MODEL_PROVIDER || '').toLowerCase();
+    const useBailian =
+      provider === 'bailian' || (!provider && !!process.env.DASHSCOPE_API_KEY);
     const client = deps?.getClient
       ? await deps.getClient()
-      : await createDefaultBedrockClient(process.env.AWS_REGION);
+      : useBailian
+        ? createBailianClient()
+        : await createDefaultBedrockClient(process.env.AWS_REGION);
     cachedAdapter = new BedrockStoryModelAdapter({ client });
     return cachedAdapter;
   };

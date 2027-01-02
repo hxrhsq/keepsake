@@ -16,7 +16,7 @@ Amazon API Gateway (HTTP API, CORS + Rate Throttling)
 AWS Lambda (Node.js 22, IAM Execution Role, Request Validation, Zero PII Logging)
   │  Converse API (IAM SigV4) + Stage A/B Evidence Verification
   ▼
-Amazon Bedrock (Claude 3.5 Sonnet or configured inference profile)
+Amazon Bedrock (Amazon Nova Pro or configured inference profile), or Alibaba Cloud Bailian Qwen fallback (MODEL_PROVIDER=bailian)
 
 Optional Cloud Persistence (EnableCloudPersistence=true):
   ├── Amazon S3 (Private encrypted bucket + presigned PUT/GET URLs for custom object photos)
@@ -62,13 +62,13 @@ Once you have AWS credentials with `bedrock:InvokeModel` permission in your shel
 
 ### 1. Run the 3-Scenario Automated Bedrock Evaluation
 
-> **Inference profile note:** In `us-east-1` and other US regions, Claude 3.5 Sonnet v2 on-demand invocation typically requires the cross-region inference profile ID `us.anthropic.claude-3-5-sonnet-20241022-v2:0` rather than the bare foundation model ID.
+> **Inference profile note:** In `us-east-1` and other US regions, Nova Pro on-demand invocation typically requires the cross-region inference profile ID `us.amazon.nova-pro-v1:0` rather than the bare foundation model ID.
 
 ```bash
 cd backend
 npm install
 AWS_REGION=us-east-1 \
-BEDROCK_MODEL_ID=us.anthropic.claude-3-5-sonnet-20241022-v2:0 \
+BEDROCK_MODEL_ID=us.amazon.nova-pro-v1:0 \
 npm run eval:bedrock
 ```
 
@@ -79,7 +79,7 @@ This runs the three reference scenarios (`tests/fixtures/conversationScenarios.t
 ```bash
 # Terminal 1 — Local API wrapping the Lambda handler (uses your shell's AWS credentials)
 cd backend
-AWS_REGION=us-east-1 BEDROCK_MODEL_ID=us.anthropic.claude-3-5-sonnet-20241022-v2:0 npm run dev:api
+AWS_REGION=us-east-1 BEDROCK_MODEL_ID=us.amazon.nova-pro-v1:0 npm run dev:api
 
 # Terminal 2 — Frontend pointed at the local API (no secrets in browser)
 VITE_KEEPSAKE_API_BASE_URL=http://localhost:8787 npm run dev
@@ -114,7 +114,7 @@ sam deploy \
   --resolve-s3 \
   --parameter-overrides \
     AllowedOrigin=https://your-keepsake-domain.com \
-    BedrockModelId=us.anthropic.claude-3-5-sonnet-20241022-v2:0 \
+    BedrockModelId=us.amazon.nova-pro-v1:0 \
     EnableCloudPersistence=true
 ```
 

@@ -77,7 +77,7 @@ export class BedrockStoryModelAdapter {
     this.modelId =
       params.modelId ||
       process.env.BEDROCK_MODEL_ID ||
-      'anthropic.claude-3-5-sonnet-20241022-v2:0';
+      'us.amazon.nova-pro-v1:0';
   }
 
   async generateOpening(

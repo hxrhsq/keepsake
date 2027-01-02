@@ -11,8 +11,25 @@ Parameters:
     Description: Allowed CORS origin for the Keepsake frontend (restrict to your production domain).
   BedrockModelId:
     Type: String
-    Default: us.anthropic.claude-3-5-sonnet-20241022-v2:0
+    Default: us.amazon.nova-pro-v1:0
     Description: Amazon Bedrock foundation model or cross-region inference profile ID invoked via Converse.
+  ModelProvider:
+    Type: String
+    AllowedValues: ['bailian', 'bedrock']
+    Default: 'bailian'
+    Description: >-
+      Model provider. 'bailian' calls Alibaba Cloud Bailian (Qwen) and needs
+      BailianApiKey; 'bedrock' calls Amazon Bedrock via the Lambda IAM role
+      (requires Bedrock model access / allowlisting on the account).
+  BailianApiKey:
+    Type: String
+    Default: ''
+    NoEcho: true
+    Description: DashScope API key for the Bailian provider. Fill at deploy time; never commit.
+  BailianModelId:
+    Type: String
+    Default: qwen-plus
+    Description: Bailian (Qwen) model ID used when ModelProvider=bailian.
   EnableCloudPersistence:
     Type: String
     AllowedValues: ['true', 'false']
@@ -58,6 +75,9 @@ Resources:
         Variables:
           ALLOWED_ORIGIN: !Ref AllowedOrigin
           BEDROCK_MODEL_ID: !Ref BedrockModelId
+          MODEL_PROVIDER: !Ref ModelProvider
+          DASHSCOPE_API_KEY: !Ref BailianApiKey
+          BAILIAN_MODEL_ID: !Ref BailianModelId
           STORIES_TABLE_NAME: !If [CreateCloudStorage, !Ref KeepsakeStoriesTable, !Ref 'AWS::NoValue']
           PHOTOS_BUCKET_NAME: !If [CreateCloudStorage, !Ref KeepsakePhotosBucket, !Ref 'AWS::NoValue']
       Policies:
