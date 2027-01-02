@@ -72,7 +72,8 @@ export function ConversationPage({
   const isNoticeOpen = openNotice !== null;
   const [draftInput, setDraftInput] = useState('');
   const [showOverwritePrompt, setShowOverwritePrompt] = useState(false);
-  const endOfMessagesRef = useRef<HTMLDivElement | null>(null);
+  const composerRef = useRef<HTMLFormElement | null>(null);
+  const hasAnsweredHereRef = useRef(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const userTurnCount = messages.filter((m) => m.sender === 'person').length;
@@ -81,17 +82,21 @@ export function ConversationPage({
     isObjectThinking || isSynthesizing || isNoticeOpen;
   const canGenerateStory = userTurnCount >= 1 && !isObjectThinking && !isSynthesizing;
 
+  // After each turn the reply box is in view with the new question right above it, ready to type.
+  // Until the first answer the page stays at the top, where the interview is introduced.
   useEffect(() => {
-    endOfMessagesRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [messages.length, isObjectThinking]);
+    if (!hasAnsweredHereRef.current) return;
+    composerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    if (!isComposerDisabled) textareaRef.current?.focus({ preventScroll: true });
+  }, [messages.length, isComposerDisabled]);
 
   const handleSend = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     const trimmed = draftInput.trim();
     if (!trimmed || isComposerDisabled) return;
     setDraftInput('');
+    hasAnsweredHereRef.current = true;
     onSendMessage(trimmed);
-    setTimeout(() => textareaRef.current?.focus(), 20);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -215,8 +220,8 @@ export function ConversationPage({
             : 'Your card is built from what you say here. You can check every line before you keep it.'}
         </p>
 
-        {/* Before the first message it is not yet decided who asks the questions. */}
-        {messages.length > 0 && !isNoticeOpen && (
+        {/* Before the first message it is not yet decided who asks. In an example nobody did. */}
+        {messages.length > 0 && !isNoticeOpen && !demoDisclosure && (
           <div className="mode-indicator-row" aria-label="Story engine status">
             <span
               className={`mode-dot ${activeEngineMode === 'live-llm' ? 'live' : 'sim'}`}
@@ -331,10 +336,9 @@ export function ConversationPage({
             </div>
           )}
 
-          <div ref={endOfMessagesRef} />
         </div>
 
-        <form onSubmit={handleSend} className="dialogue-composer">
+        <form ref={composerRef} onSubmit={handleSend} className="dialogue-composer">
           {calmNotice && (
             <div className="calm-notice-banner" role="status">
               <span>{calmNotice}</span>

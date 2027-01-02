@@ -247,7 +247,7 @@ export function StoryCardPage({
                     </div>
                   ) : (
                     <div className="index-cell-value" style={{ color: 'var(--ink-muted)' }}>
-                      None mentioned
+                      None listed
                     </div>
                   )}
                 </div>
@@ -264,7 +264,7 @@ export function StoryCardPage({
                     </div>
                   ) : (
                     <div className="index-cell-value" style={{ color: 'var(--ink-muted)' }}>
-                      None mentioned
+                      None listed
                     </div>
                   )}
                 </div>

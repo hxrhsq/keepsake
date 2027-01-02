@@ -81,6 +81,11 @@ describe('The fictional label', () => {
     }
   });
 
+  it('has no mode label beside it, because nobody asked those questions', () => {
+    expect(conversation(EXAMPLE_STORY)).not.toContain('Built-in questions');
+    expect(conversation(REAL)).toContain('Built-in questions');
+  });
+
   it('marks only the example in My Keepsakes', () => {
     const html = renderToStaticMarkup(
       createElement(CollectionPage, { stories: [REAL, EXAMPLE_STORY], onOpenStory: () => {}, onStartNewStory: () => {} })

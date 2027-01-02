@@ -1245,6 +1245,7 @@ textarea {
   background-color: rgba(246, 242, 234, 0.55);
   border-bottom-left-radius: var(--radius-md);
   border-bottom-right-radius: var(--radius-md);
+  scroll-margin-bottom: 1rem;
 }
 
 @media (min-width: 680px) {
