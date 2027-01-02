@@ -45,7 +45,7 @@ interface RateBucket {
 
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX_REQUESTS = 30;
-/** Photo analysis is the costliest call and an interview needs only one. */
+/** Photo requests are the largest, and an interview needs only one. */
 const RATE_LIMIT_MAX_PHOTOS = 6;
 const ipBuckets = new Map<string, RateBucket>();
 

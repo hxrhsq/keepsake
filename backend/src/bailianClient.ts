@@ -122,7 +122,7 @@ export function createBailianClient(options: BailianClientOptions = {}): Bedrock
                   },
                 ],
                 response_format: { type: 'json_object' },
-                // Newer Qwen models think by default, which is slower and billed as output.
+                // Thinking is slow, and its tokens are billed as output.
                 enable_thinking: false,
                 max_tokens: input.maxTokens,
                 temperature: 0,
