@@ -326,10 +326,8 @@ export class BackendStoryAdapter {
  */
 export class ResilientStoryEngine implements StoryEngineProvider {
   readonly providerLabel: string;
-  /** Cleared for the rest of the visit once the backend has no AI, or none left. */
+  /** Cleared for the rest of the visit once an answer said that AI is off or used up. */
   private backend: BackendStoryAdapter | null;
-  /** Who the backend says receives the words. Null until it has named the expected service. */
-  private service: AiServiceInfo | null = null;
   private asking: Promise<AiServiceStatus> | null = null;
   /** The service the user was told about before this interview. Null: simulate locally. */
   private disclosed: AiServiceInfo | null = null;
@@ -349,7 +347,7 @@ export class ResilientStoryEngine implements StoryEngineProvider {
     /** Starts as if the user had already been told about this service. */
     disclosedService?: AiServiceInfo;
   }) {
-    this.service = this.disclosed = options?.disclosedService ?? null;
+    this.disclosed = options?.disclosedService ?? null;
     this.preparePhoto = options?.preparePhoto ?? preparePhotoForAnalysis;
     this.photoTimeoutMs = options?.photoTimeoutMs ?? PHOTO_ANALYSIS_TIMEOUT_MS;
     const cleanBaseUrl = options?.apiBaseUrl?.trim() || '';
@@ -387,22 +385,18 @@ export class ResilientStoryEngine implements StoryEngineProvider {
   }
 
   /**
-   * Who receives the user's words and photo. Asks again as long as nobody has been named:
-   * one failed request must not decide the whole visit.
+   * Who receives the user's words and photo. Asks every time, because the backend can be
+   * replaced or switched off during a visit. It does not change an interview that is running.
    */
   async getAiService(): Promise<AiServiceStatus> {
     if (!this.backend) return 'off';
-    if (this.service) return this.service;
     this.asking ??= this.backend
       .requestAiService()
       .catch(() => null)
       .finally(() => {
         this.asking = null;
       });
-    const status = await this.asking;
-    if (status === 'off') this.backend = null;
-    else this.service = status;
-    return status;
+    return this.asking;
   }
 
   /**

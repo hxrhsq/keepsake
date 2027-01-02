@@ -93,15 +93,13 @@ describe('Nothing is sent before the backend names Google Gemini', () => {
     const { reply } = await interview();
     expect(reply.activeMode).toBe('live-llm');
     expect(asked()).toBe(2);
-    await interview();
-    expect(asked()).toBe(2);
   });
 
-  it('does not ask again once the backend said that AI is off', async () => {
+  it('asks at every interview, also once the backend said that AI is off', async () => {
     const { interview, asked } = engineWith(json({ available: false }), json(NAMED));
     await interview();
     await interview();
-    expect(asked()).toBe(1);
+    expect(asked()).toBe(2);
   });
 
   it('sends one request when two places ask at the same time', async () => {

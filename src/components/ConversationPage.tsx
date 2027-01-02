@@ -19,8 +19,11 @@ interface ConversationPageProps {
   aiRecipient: string | null;
   /** What the recipient does with the data. */
   dataNotice: string;
-  /** What the user must first be told about: the photo and their words, or only their words. */
-  openNotice: 'photo' | 'words' | null;
+  /**
+   * What the user must first be told about: the photo and their words, only their words, or
+   * that what they said earlier would be sent too.
+   */
+  openNotice: 'photo' | 'words' | 'earlier-words' | null;
   onAnswerNotice: (answer: 'with-photo' | 'without-photo' | 'without-ai') => void;
   /** Set while the conversation belongs to a made-up example. */
   demoDisclosure: string | null;
@@ -47,6 +50,29 @@ function getUnobtrusiveModeLabel(mode: EngineExecutionMode): string {
   }
 }
 
+function describeNotice(about: 'photo' | 'words' | 'earlier-words', recipient: string | null) {
+  switch (about) {
+    case 'photo':
+      return {
+        text: `This photo will be sent to ${recipient}, so the object can ask about marks and materials it sees. The AI is never asked to identify people. Your answers are sent to it too.`,
+        yes: 'Send photo and start',
+        no: 'Start without the photo',
+      };
+    case 'words':
+      return {
+        text: `The object’s replies are written by ${recipient}. The object’s name, your note and your answers are sent to it.`,
+        yes: 'Start',
+        no: 'Start without AI',
+      };
+    case 'earlier-words':
+      return {
+        text: `From here, the object’s replies and your next card can be written by ${recipient}. Then it also receives your earlier answers and your note, except what you left out. Nothing from this interview is sent unless you choose it here.`,
+        yes: 'Continue with AI',
+        no: 'Continue without AI',
+      };
+  }
+}
+
 export function ConversationPage({
   object,
   messages,
@@ -70,6 +96,7 @@ export function ConversationPage({
   onChangeObject,
 }: ConversationPageProps) {
   const isNoticeOpen = openNotice !== null;
+  const notice = openNotice && describeNotice(openNotice, aiRecipient);
   const [draftInput, setDraftInput] = useState('');
   const [showOverwritePrompt, setShowOverwritePrompt] = useState(false);
   const composerRef = useRef<HTMLFormElement | null>(null);
@@ -242,26 +269,23 @@ export function ConversationPage({
               an AI. It becomes your card, in your own words.
             </p>
           )}
-          {isNoticeOpen && (
+          {notice && (
             <section className="photo-panel" aria-labelledby="photo-notice-heading">
               <h2 id="photo-notice-heading" className="photo-panel-heading">
                 <Eye size={15} aria-hidden="true" />
                 <span>Before we start</span>
               </h2>
               <p className="photo-panel-text">
-                {openNotice === 'photo'
-                  ? `This photo will be sent to ${aiRecipient}, so the object can ask about marks and materials it sees. The AI is never asked to identify people. Your answers are sent to it too.`
-                  : `The object’s replies are written by ${aiRecipient}. The object’s name, your note and your answers are sent to it.`}{' '}
-                {dataNotice}
+                {notice.text} {dataNotice}
               </p>
               <div className="photo-panel-actions">
                 <button
                   id="use-photo-btn"
                   type="button"
-                  className="btn-primary"
+                  className={openNotice === 'earlier-words' ? 'btn-secondary' : 'btn-primary'}
                   onClick={() => onAnswerNotice(openNotice === 'photo' ? 'with-photo' : 'without-photo')}
                 >
-                  {openNotice === 'photo' ? 'Send photo and start' : 'Start'}
+                  {notice.yes}
                 </button>
                 <button
                   id="skip-photo-btn"
@@ -269,7 +293,7 @@ export function ConversationPage({
                   className="btn-secondary"
                   onClick={() => onAnswerNotice(openNotice === 'photo' ? 'without-photo' : 'without-ai')}
                 >
-                  {openNotice === 'photo' ? 'Start without the photo' : 'Start without AI'}
+                  {notice.no}
                 </button>
               </div>
             </section>
