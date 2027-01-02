@@ -1,6 +1,6 @@
 # Keepsake AWS Deployment Guide
 
-> **Current Status:** AWS infrastructure (Lambda + API Gateway + Bedrock + optional S3 & DynamoDB) is **implemented and unit-tested with mocks**, but has **not** been deployed or run against live AWS Bedrock in this environment because no AWS account credentials are attached. Until deployed, the frontend automatically runs in **Local Simulation Mode** and transparently indicates that mode.
+> **Current Status:** The backend is **deployed**: on 2027-01-02, `GET /health` on the live API returned `200`. That check shows only that API Gateway and the Lambda function respond. It does not show which model provider is active or how well live model responses work, and neither has been verified. The automated tests use mocks, not live AWS services. When `VITE_KEEPSAKE_API_BASE_URL` is not set, the frontend runs in **Local Simulation Mode** and indicates that mode.
 
 ---
 
@@ -48,7 +48,7 @@ All routes live under your API Gateway stage URL (e.g. `https://<api-id>.execute
 ## Security & Privacy Controls
 
 1. **Zero Frontend Secrets**: The React app only reads the public `VITE_KEEPSAKE_API_BASE_URL`. No AWS keys, Bedrock tokens, or bearer secrets exist anywhere in frontend code or bundles.
-2. **Least-Privilege IAM**: The Lambda role grants `bedrock:InvokeModel` (supporting both foundation models and cross-region inference profiles), and adds `dynamodb:PutItem/Query/DeleteItem` + `s3:PutObject/GetObject` under `photos/*` only when `EnableCloudPersistence=true`.
+2. **Least-Privilege IAM**: The Lambda role grants `bedrock:InvokeModel` only on the model in `BedrockModelId`, and adds `dynamodb:PutItem/Query/DeleteItem` + `s3:PutObject/GetObject` under `photos/*` only when `EnableCloudPersistence=true`.
 3. **Request Limits & Validation**:
    - API Gateway throttling (`ThrottlingRateLimit: 10`, `ThrottlingBurstLimit: 20`).
    - Lambda enforces a 64 KB body limit, max 40 messages per conversation, max 2,000 characters per message, strict photo MIME/size bounds (2 MB), and soft per-IP rate limiting.
@@ -117,6 +117,13 @@ sam deploy \
     BedrockModelId=us.amazon.nova-pro-v1:0 \
     EnableCloudPersistence=true
 ```
+
+`BedrockModelId` accepts two kinds of ID, and the IAM policy follows the one you choose:
+
+- **US cross-region inference profile** (`us.*`, the default): the role may invoke that profile, and its foundation model in `us-east-1`, `us-east-2` and `us-west-2` (plus `us-west-1` when the stack runs there), only through that profile. These are the [destination Regions AWS lists for Nova Pro](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-pro.html); check the list again if you change the model.
+- **Foundation model** (for example `amazon.nova-pro-v1:0`): the role may invoke that model in the stack's own Region.
+
+`eu.*`, `apac.*` and `global.*` profiles need their own destination Regions added to `template.yaml` first. An existing stack gets a changed policy only when you deploy it again.
 
 Set `EnableCloudPersistence=false` if you only want Bedrock AI endpoints and browser `localStorage`.
 

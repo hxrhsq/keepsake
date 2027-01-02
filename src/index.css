@@ -431,11 +431,16 @@ textarea {
 .photo-plate-caption {
   margin-top: 0.6rem;
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: baseline;
-  gap: 0.5rem;
+  gap: 0.1rem 0.5rem;
   font-size: 0.78rem;
   color: var(--ink-secondary);
+}
+
+.photo-plate-caption span {
+  white-space: nowrap;
 }
 
 .photo-plate-caption span:first-child {
@@ -1166,6 +1171,7 @@ textarea {
 
 .story-photo-mat img {
   width: 100%;
+  aspect-ratio: auto 4 / 3; /* reserves space until the photo's own ratio is known */
   max-height: 430px;
   object-fit: cover;
   border-radius: 2px;

@@ -72,9 +72,11 @@ keepsake/
 ├── tests/
 │   ├── fixtures/
 │   │   └── conversationScenarios.ts # 3 reference scenarios (camera, wristwatch, coffee mug)
+│   ├── bedrockIamPolicy.test.ts # Bedrock permissions resolved from backend/template.yaml
 │   ├── cloudStorage.test.ts     # S3/DynamoDB routes, CloudStorySync & Stage B corrective retry
 │   ├── conversation.test.ts     # Context continuity, non-repetition, fallback & guardrails
 │   ├── evidenceVerification.test.ts # P0 fact-evidence & story-body verification tests
+│   ├── exampleStory.test.ts     # Example card lines traced to its sample conversation
 │   ├── scenarios.test.ts        # P1 three-scenario end-to-end local verification
 │   ├── securityAndBackend.test.ts # Zero frontend secrets, payload validation & Lambda tests
 │   └── storyGeneration.test.ts  # Truthfulness, corrections, uncertainty, edit preservation

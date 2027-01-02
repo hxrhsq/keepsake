@@ -137,8 +137,9 @@ export function LandingPage({
         <div className="demo-card-thumb-wrap">
           <img
             src={EXAMPLE_OBJECT.imageUrl}
-            alt="Illustration photo standing in for a black cast-iron Singer sewing machine"
+            alt="A golden teddy bear with stitched feet on a wooden windowsill beside a linen curtain"
             className="demo-card-thumb"
+            loading="lazy"
           />
         </div>
         <div className="demo-card-copy">
@@ -147,9 +148,9 @@ export function LandingPage({
             {EXAMPLE_STORY.title}
           </h2>
           <p className="demo-card-desc">
-            Grandmother Rose&apos;s Singer sewing machine, already compiled into a story
-            card with three source-labelled lines. Open it to see the finished format
-            before answering a single question yourself.
+            The teddy bear Grandmother Rose bought with her first paycheck, already compiled
+            into a story card with three source-labelled lines. Open it to see the finished
+            format before answering a single question yourself.
           </p>
           <p className="demo-card-disclosure" id="landing-demo-disclosure">
             {DEMO_STORY_DISCLOSURE}
@@ -201,6 +202,7 @@ export function LandingPage({
           src="/images/objects/leather-jacket.jpg"
           alt="Well-worn brown leather jacket draped over a wooden chair"
           className="whisper-thumb"
+          loading="lazy"
         />
         <div>
           <p className="whisper-quote">
