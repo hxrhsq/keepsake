@@ -499,7 +499,9 @@ export function createStoryEngine(overrides?: {
   // Public backend endpoint URL only — NEVER read secret keys or AWS credentials in VITE_* env vars
   const configuredApiBaseUrl =
     overrides?.apiBaseUrl ??
-    ((import.meta.env.VITE_KEEPSAKE_API_BASE_URL as string | undefined) || '');
+    // AI is switched off on this branch. The deployed backend predates GET /ai-service, so the
+    // app could not say who receives a visitor's words. Work continues in the integration branch.
+    '';
 
   return new ResilientStoryEngine({
     apiBaseUrl: configuredApiBaseUrl,
