@@ -24,15 +24,15 @@
 
 UI components communicate exclusively with [`ResilientStoryEngine`](src/services/aiEngine.ts):
 
-1. **Real AI Mode (`BackendStoryAdapter`)**: Enabled when `VITE_KEEPSAKE_API_BASE_URL` points to your deployed Amazon API Gateway endpoint. Calls the AWS Lambda + Amazon Bedrock backend (`backend/src/handler.ts`, `backend/src/bedrockAdapter.ts`), validates structured JSON outputs (`src/services/modelValidation.ts`), and enforces anti-fabrication guardrails.
+1. **Real AI Mode (`BackendStoryAdapter`)**: Enabled when `VITE_KEEPSAKE_API_BASE_URL` points to your deployed Amazon API Gateway endpoint. Calls the AWS Lambda backend (`backend/src/handler.ts`, `backend/src/bedrockAdapter.ts`), which uses either Alibaba Cloud Qwen or Amazon Bedrock as set by `MODEL_PROVIDER`, validates structured JSON outputs (`src/services/modelValidation.ts`), and enforces anti-fabrication guardrails.
 2. **Local Simulation Mode (`ContextualSimulatedEngine`)**: Active automatically when no backend URL is configured, and serves as a seamless fallback on network failure, timeout, or invalid model responses—displaying a calm in-character notice and an unobtrusive mode indicator (`Local simulation` / `Local simulation (fallback)` / `AI mode`).
 
 ### Security Principles
 - **Zero frontend secrets**: No API keys, bearer tokens, or AWS credentials are read from `VITE_*` variables or bundled into client code.
-- **IAM-based backend**: AWS Lambda invokes Amazon Bedrock via its least-privilege execution IAM role (`backend/template.yaml`).
+- **Server-side model access**: AWS Lambda calls Qwen with an API key supplied at deploy time, or Amazon Bedrock through its least-privilege IAM execution role (`backend/template.yaml`).
 - **Request validation & privacy**: Backend enforces payload size limits (64 KB), message count/length bounds, and never logs user conversation bodies.
 
-For full AWS API Gateway + Lambda + Bedrock deployment instructions (and optional S3/DynamoDB persistence), see [`docs/AWS_DEPLOYMENT.md`](docs/AWS_DEPLOYMENT.md).
+For full AWS API Gateway + Lambda deployment instructions with Qwen or Bedrock (and optional S3/DynamoDB persistence), see [`docs/AWS_DEPLOYMENT.md`](docs/AWS_DEPLOYMENT.md).
 
 ---
 
@@ -73,9 +73,11 @@ keepsake/
 ├── tests/
 │   ├── fixtures/
 │   │   └── conversationScenarios.ts # 3 reference scenarios (camera, wristwatch, coffee mug)
+│   ├── bedrockIamPolicy.test.ts # Bedrock permissions resolved from backend/template.yaml
 │   ├── cloudStorage.test.ts     # S3/DynamoDB routes, CloudStorySync & Stage B corrective retry
 │   ├── conversation.test.ts     # Context continuity, non-repetition, fallback & guardrails
 │   ├── evidenceVerification.test.ts # P0 fact-evidence & story-body verification tests
+│   ├── exampleStory.test.ts     # Example card lines traced to its sample conversation
 │   ├── scenarios.test.ts        # P1 three-scenario end-to-end local verification
 │   ├── securityAndBackend.test.ts # Zero frontend secrets, payload validation & Lambda tests
 │   └── storyGeneration.test.ts  # Truthfulness, corrections, uncertainty, edit preservation
