@@ -26,6 +26,13 @@ export interface ObjectPersonalityProfile {
   voiceGuidance: string;
 }
 
+/** One detail noticed in the object's photo. Dismissed details are never a source. */
+export interface PhotoObservation {
+  id: string;
+  detail: string;
+  status: 'seen' | 'confirmed' | 'dismissed';
+}
+
 export interface KeepsakeObject {
   id: string;
   name: string;
@@ -36,6 +43,7 @@ export interface KeepsakeObject {
   userDescription?: string;
   isUploadedImage?: boolean;
   isCustom?: boolean;
+  photoObservations?: PhotoObservation[];
 }
 
 export interface ConversationMessage {
@@ -191,6 +199,26 @@ export interface OwnerChoice {
   edited?: string;
 }
 
+/**
+ * What a story sentence can be compared with. Worked out by src/services/storyTrace.ts each
+ * time a card is shown. 'said' means there is a quote to show, not that the sentence is right.
+ */
+export interface StorySentenceTrace {
+  sentence: string;
+  sourceMessageIds: string[];
+  photoObservationIds: string[];
+  kind: 'said' | 'photo' | 'unsupported' | 'edited';
+}
+
+/** The card's text before the owner's first edit; shows which sentences they changed. */
+export interface StoryTextBeforeEdits {
+  objectName: string;
+  introduction: string;
+  body: string;
+  /** True when the card had already been edited before Keepsake kept this copy. */
+  hadEarlierEdits?: boolean;
+}
+
 export interface KeepsakeStory {
   id: string;
   objectId: string;
@@ -216,6 +244,8 @@ export interface KeepsakeStory {
   demoDisclosure?: string;
   /** Optional per-line provenance labels shown instead of plain prose. */
   provenanceLines?: StoryProvenanceLine[];
+  photoObservations?: PhotoObservation[];
+  textBeforeEdits?: StoryTextBeforeEdits;
   /**
    * The statements the owner kept or reworded before the story was written, in order. Left-out
    * ones are not listed. Missing on stories written without that step; those use `conversation`.

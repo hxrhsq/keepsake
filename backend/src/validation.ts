@@ -313,10 +313,18 @@ function validateStorySources(s: Record<string, unknown>): Partial<KeepsakeStory
     text: boundedString(v.text, MAX_MESSAGE_CHARS, 'provenanceLines.text', true),
     sourceMessageId: boundedString(v.sourceMessageId, 80, 'provenanceLines.sourceMessageId') || undefined,
   }));
+  const before = s.textBeforeEdits === undefined ? undefined : boundedRecords([s.textBeforeEdits], 1, 'textBeforeEdits')?.[0];
+  const textBeforeEdits = before && {
+    objectName: boundedString(before.objectName, MAX_OBJECT_NAME_CHARS, 'textBeforeEdits.objectName'),
+    introduction: boundedString(before.introduction, 1200, 'textBeforeEdits.introduction'),
+    body: boundedString(before.body, 12000, 'textBeforeEdits.body'),
+    hadEarlierEdits: before.hadEarlierEdits === true || undefined,
+  };
   return {
     ownerStatements,
     ownerChoices,
     provenanceLines,
+    textBeforeEdits,
     isDemo: s.isDemo === true || undefined,
     demoDisclosure: boundedString(s.demoDisclosure, 300, 'demoDisclosure') || undefined,
   };

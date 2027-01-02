@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { createLambdaHandler } from '../backend/src/handler';
 import type { StoredStoryItem } from '../backend/src/storage';
 import { BeforeWeWritePage } from '../src/components/BeforeWeWritePage';
+import { StoryCardPage } from '../src/components/StoryCardPage';
 import { EXAMPLE_OBJECT, EXAMPLE_STORY } from '../src/data/exampleStory';
 import { SAMPLE_OBJECTS } from '../src/data/sampleObjects';
 import { ResilientStoryEngine } from '../src/services/aiEngine';
@@ -124,6 +125,20 @@ describe('Before we write: what the story step receives', () => {
     const result = await write(engine, choose([], 'zeppelin', 'leave-out'));
     expect(result.activeMode).toBe('fallback-simulation');
     expect(storyWithoutTranscript(result.data)).not.toContain('zeppelin');
+  });
+
+  it('carries nothing over from a card the owner had edited by hand', async () => {
+    const engine = new ResilientStoryEngine({ simulatorDelayMs: 0 });
+    const first = asSaved((await write(engine, [])).data);
+    const edited: KeepsakeStory = {
+      ...first,
+      body: 'My own zeppelin version.',
+      hasManualEdits: true,
+      textBeforeEdits: { objectName: first.objectName, introduction: first.introduction, body: first.body },
+    };
+    const { data } = await write(engine, choose([], 'zeppelin', 'leave-out'), edited);
+    expect(data.hasManualEdits).toBe(false);
+    expect(storyWithoutTranscript(data)).not.toContain('zeppelin');
   });
 
   it('obeys the latest choice, in both directions', async () => {
@@ -290,11 +305,12 @@ describe('Before we write: saved stories', () => {
       isDemo: true,
       demoDisclosure: EXAMPLE_STORY.demoDisclosure,
       provenanceLines: EXAMPLE_STORY.provenanceLines,
+      textBeforeEdits: { objectName: 'Old Camera', introduction: 'An old camera.', body: 'We drove.', hadEarlierEdits: true },
     });
     const { status, stored } = await save(story);
     expect(status).toBe(200);
     const plain = JSON.parse(JSON.stringify(stored));
-    for (const key of ['ownerStatements', 'ownerChoices', 'isDemo', 'demoDisclosure', 'provenanceLines'] as const) {
+    for (const key of ['ownerStatements', 'ownerChoices', 'isDemo', 'demoDisclosure', 'provenanceLines', 'textBeforeEdits'] as const) {
       expect(plain[key], key).toEqual(JSON.parse(JSON.stringify(story[key])));
     }
   });
@@ -307,6 +323,26 @@ describe('Before we write: saved stories', () => {
     expect(plain).not.toHaveProperty('ownerChoices');
     expect(plain).not.toHaveProperty('isDemo');
     expect((await save({ ...old, ownerStatements: [{ id: 'u1:0' }] })).status).toBe(400);
+  });
+});
+
+describe('Before we write: the card', () => {
+  it('quotes edited wording as the owner\u2019s and never a left-out sentence', async () => {
+    const choices = choose(choose([], 'zeppelin', 'leave-out'), 'coast', 'edit', 'We drove north every winter.');
+    const { data } = await write(new ResilientStoryEngine({ simulatorDelayMs: 0 }), choices);
+    const html = renderToStaticMarkup(
+      createElement(StoryCardPage, {
+        story: asSaved(data),
+        isSavedInCollection: true,
+        onUpdateStory: () => {},
+        onSaveToCollection: () => {},
+        onDeleteFromCollection: () => {},
+        onReturnToConversation: () => {},
+        onGoToCollection: () => {},
+      })
+    );
+    expect(html).toContain('We drove north every winter.');
+    expect(html.toLowerCase()).not.toContain('zeppelin');
   });
 });
 
