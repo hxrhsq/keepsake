@@ -68,6 +68,11 @@ export class CloudStorySync {
     this.disabledForSession = !this.apiBaseUrl;
   }
 
+  /** False only without a backend. Stays true when the cloud could not be reached this visit. */
+  get isConfigured(): boolean {
+    return this.apiBaseUrl !== '';
+  }
+
   get isEnabled(): boolean {
     return !this.disabledForSession;
   }

@@ -2,6 +2,9 @@ import type { KeepsakeStory } from '../types/keepsake';
 import { labelKnownDemo } from './demoLabel';
 
 const STORAGE_KEY = 'keepsake.saved_stories.v1';
+const PENDING_DELETES_KEY = 'keepsake.pending_deletes.v1';
+/** Without cloud storage no delete ever succeeds, so the list must not grow forever. */
+const MAX_PENDING_DELETES = 200;
 
 export interface StorageMutationResult {
   stories: KeepsakeStory[];
@@ -78,13 +81,41 @@ export function deleteStoryFromCollection(
   return { stories, ...result };
 }
 
-/** Does the card show something else than the saved story? Sync data and photo links do not count. */
-export function hasUnsavedChanges(card: KeepsakeStory | null, stories: KeepsakeStory[]): boolean {
-  const saved = card && stories.find((s) => s.id === card.id);
-  if (!saved) return false;
+/** Are these the same card? Sync data and photo links do not count. */
+export function hasSameContent(a: KeepsakeStory, b: KeepsakeStory): boolean {
   const content = (s: KeepsakeStory) =>
     JSON.stringify({ ...s, imageUrl: undefined, cloudImageKey: undefined, cloudSyncedAt: undefined });
-  return content(card) !== content(saved);
+  return content(a) === content(b);
+}
+
+/**
+ * IDs of deleted stories that may still be in the cloud, so they stay hidden and the delete is
+ * tried again on the next visit. Only IDs: nothing else of a deleted story is kept.
+ */
+export const pendingDeletes = {
+  load(): string[] {
+    try {
+      const parsed: unknown = JSON.parse(window.localStorage.getItem(PENDING_DELETES_KEY) ?? '[]');
+      return Array.isArray(parsed) ? parsed.filter((id) => typeof id === 'string') : [];
+    } catch {
+      return [];
+    }
+  },
+  add(storyId: string): void {
+    storePendingDeletes([...pendingDeletes.load().filter((id) => id !== storyId), storyId]);
+  },
+  remove(storyId: string): void {
+    const ids = pendingDeletes.load();
+    if (ids.includes(storyId)) storePendingDeletes(ids.filter((id) => id !== storyId));
+  },
+};
+
+function storePendingDeletes(ids: string[]): void {
+  try {
+    window.localStorage.setItem(PENDING_DELETES_KEY, JSON.stringify(ids.slice(-MAX_PENDING_DELETES)));
+  } catch {
+    // Without storage the story stays hidden for this visit only.
+  }
 }
 
 export function formatEditorialDate(isoDate: string): string {
