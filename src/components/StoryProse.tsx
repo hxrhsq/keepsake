@@ -210,20 +210,16 @@ function HighlightedText({ closest }: { closest: ClosestStatement }) {
   const { text } = closest.statement;
   // Marking "I lost it" in "I never said I lost it" would draw the eye away from the "never".
   if (closest.reasons.some((reason) => /^(?:doubt|negation|correction)$/.test(reason))) return text;
-  let position = 0;
+  const { highlights } = closest;
   return (
     <>
-      {closest.highlights.map(({ start, end }) => {
-        const before = text.slice(position, start);
-        position = end;
-        return (
-          <Fragment key={start}>
-            {before}
-            <mark>{text.slice(start, end)}</mark>
-          </Fragment>
-        );
-      })}
-      {text.slice(position)}
+      {highlights.map(({ start, end }, i) => (
+        <Fragment key={start}>
+          {text.slice(highlights[i - 1]?.end ?? 0, start)}
+          <mark>{text.slice(start, end)}</mark>
+        </Fragment>
+      ))}
+      {text.slice(highlights[highlights.length - 1]?.end ?? 0)}
     </>
   );
 }
