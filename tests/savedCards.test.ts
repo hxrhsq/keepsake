@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -25,7 +26,10 @@ import {
 } from '../src/services/storage';
 import { createStorySyncQueue, mergeCloudList, mergeSyncFields } from '../src/services/storySyncQueue';
 import { traceStory } from '../src/services/storyTrace';
-import { findUnsavedWork } from '../src/services/unsavedWork';
+import { findUnsavedWork, hasNewChoices } from '../src/services/unsavedWork';
+import { addWaitingStory, newestVersionOf } from '../src/services/waitingStories';
+import { applyDraft, draftOf, isDraftChanged } from '../src/services/cardDraft';
+import { retellForObject } from '../src/services/retelling';
 import type { ConversationMessage, KeepsakeObject, KeepsakeStory, OwnerChoice } from '../src/types/keepsake';
 
 const CAMERA = { ...SAMPLE_OBJECTS[0], name: 'Camera' };
@@ -55,6 +59,9 @@ async function write(
   const { data } = await writeReviewedStory(engine, { object, messages, choices, previousStory });
   return { ...data, id: previousStory?.id ?? 'story-1', createdAt: '2027-01-01', updatedAt: previousStory ? '2027-01-02' : '2027-01-01' };
 }
+
+/** The recheck tests save cards too, so storage must exist outside "My Keepsakes" as well. */
+vi.stubGlobal('window', { localStorage: { getItem: () => null, setItem: () => {} } });
 
 const sentencesOf = (story: KeepsakeStory) => traceStory(story).blocks.flatMap((b) => b.sentences);
 
@@ -107,6 +114,110 @@ describe('Quotes', () => {
       expect(listReviewSentences({ messages }, []).map((s) => s.statement.text)).toEqual(parts);
       expect(sentencesOf(story).map((s) => s.closest?.statement.text)).toEqual(parts);
     }
+  });
+});
+
+describe('Recheck of the owner\u2019s words', () => {
+  it('quotes the very same words before an edit that differs in punctuation or wording', async () => {
+    for (const edit of ['I sold it?', 'I sold you.']) {
+      const messages = answers('I sold it.', 'I kept it.');
+      const story = await write(messages, settle(messages, { 'I kept it.': edit }));
+      const card = { ...story, body: `I sold it. ${edit}` };
+      const quotes = sentencesOf(card).map((s) => s.closest?.statement.text);
+      expect(quotes).toEqual(['I sold it.', edit]);
+    }
+  });
+
+  it('keeps a "Yes." the owner kept, and drops only a "Yes," that runs on', async () => {
+    const messages = answers('Yes. Thanks.');
+    const keep = listReviewSentences({ messages }, []).reduce<OwnerChoice[]>(
+      (all, s) => chooseForSentence({ messages }, all, s.statement, 'keep'),
+      []
+    );
+    expect((await write(messages, keep)).body).toBe('Yes. Thanks.');
+    expect(retellForObject('Yes, my dad bought you.', 'Camera')).toBe('My dad bought this camera.');
+  });
+
+  it('notices choices that the card does not have yet', async () => {
+    const messages = answers('I bought it in Paris. I took it home.');
+    const saved = upsertStoryInCollection([], await write(messages)).stories;
+    const words = { messages };
+    const leftOut = settle(messages, { 'I bought it in Paris.': null });
+    expect(hasNewChoices(words, leftOut, saved[0])).toBe(true);
+    expect(findUnsavedWork(saved[0], messages, saved, true)).toBe('choices');
+
+    // Written into the card, they are safe, and the sentence stays out.
+    const again = await write(messages, leftOut, saved[0]);
+    expect(hasNewChoices(words, leftOut, again)).toBe(false);
+    expect(again.body).not.toContain('Paris');
+    // Bringing it back is a new choice too.
+    expect(hasNewChoices(words, [], again)).toBe(true);
+  });
+
+  it('does not ask about choices that change nothing', async () => {
+    const messages = answers('I took it home.', 'Yes.');
+    const card = await write(messages);
+    const [home] = listReviewSentences({ messages }, []);
+    expect(hasNewChoices({ messages }, undefined, card)).toBe(false);
+    expect(hasNewChoices({ messages }, [], card)).toBe(false);
+    expect(hasNewChoices({ messages }, chooseForSentence({ messages }, [], home.statement, 'keep'), card)).toBe(false);
+  });
+
+  it('two rewrites of one card cannot drop each other\u2019s answers', async () => {
+    const said = (story: KeepsakeStory) => story.conversation.filter((m) => m.sender === 'person').map((m) => m.text);
+    const archived = await write(answers('I kept it.'));
+    const first = await write(answers('I kept it.', 'I moved to Dublin.'), [], archived);
+
+    // While the first is written the archived card does not open, and afterwards the new one does.
+    expect(newestVersionOf(archived, [], [archived.id])).toBeNull();
+    let waiting = addWaitingStory([], first);
+    const opened = newestVersionOf(archived, waiting, []);
+    expect(opened).toBe(first);
+
+    const more = [...opened!.conversation, { id: 'u9', sender: 'person' as const, text: 'It broke.', timestamp: '' }];
+    waiting = addWaitingStory(waiting, await write(more, [], opened));
+    expect(waiting).toHaveLength(1);
+    expect(said(waiting[0])).toEqual(['I kept it.', 'I moved to Dublin.', 'It broke.']);
+    expect(waiting[0].body).toContain('Dublin');
+    // Another card is not affected.
+    expect(newestVersionOf({ ...archived, id: 'other' }, waiting, [archived.id])?.id).toBe('other');
+  });
+
+  it('counts what is typed in the edit form as unsaved work, and can save it', async () => {
+    const messages = answers('My dad bought you.');
+    const saved = upsertStoryInCollection([], await write(messages)).stories;
+    const open = draftOf(saved[0]);
+    expect(isDraftChanged(open, saved[0])).toBe(false);
+
+    const typed = { ...open, body: 'My dad bought this camera in Ohio.', people: 'My dad, , Rose ' };
+    expect(isDraftChanged(typed, saved[0])).toBe(true);
+    const card = applyDraft(typed, saved[0]);
+    expect(findUnsavedWork(card, messages, saved)).toBe('changes');
+    expect(upsertStoryInCollection(saved, card).stories[0]).toMatchObject({
+      body: 'My dad bought this camera in Ohio.',
+      people: ['My dad', 'Rose'],
+      hasManualEdits: true,
+      textBeforeEdits: { body: saved[0].body },
+    });
+    expect(applyDraft({ ...open, title: ' ', body: '' }, saved[0])).toMatchObject({ title: saved[0].title, body: saved[0].body });
+  });
+
+  it('shows the typed text again when the owner comes back to the card', async () => {
+    const story = await write(answers('My dad bought you.'));
+    const html = renderToStaticMarkup(
+      createElement(StoryCardPage, {
+        story, isSavedInCollection: true, draft: { ...draftOf(story), title: 'Half a title' },
+        onChangeDraft: () => {}, onUpdateStory: () => {}, onSaveToCollection: () => {},
+        onDeleteFromCollection: () => {}, onReturnToConversation: () => {}, onGoToCollection: () => {},
+      })
+    );
+    expect(html).toContain('value="Half a title"');
+  });
+
+  it('prints no app notices', () => {
+    const css = readFileSync('src/index.css', 'utf-8').replace(/\r/g, '');
+    const hidden = css.slice(css.indexOf('@media print')).match(/([^{}]*)\{\s*display: none !important;/)?.[1];
+    expect(hidden).toContain('.app-notice');
   });
 });
 

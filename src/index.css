@@ -1766,6 +1766,7 @@ textarea {
   .site-footer,
   .story-top-bar,
   .story-action-bar,
+  .app-notice,
   .error-banner {
     display: none !important;
   }

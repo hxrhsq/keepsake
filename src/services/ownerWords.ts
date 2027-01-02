@@ -7,7 +7,7 @@
  * "nothing was noticed", never "this is right", so don't build a claim on it.
  *
  * Reasons are for places where the owner can act on them. The story card shows only the quote:
- * 20 of 28 truthful test sentences got a reason, too many for a mark to mean anything there.
+ * 22 of 31 truthful test sentences got a reason, too many for a mark to mean anything there.
  *
  * Known limits: an answer that contradicts an earlier one without any sign of it ("My mom bought
  * it." … "My aunt did.") is not noticed, and the warning signs are English only.
@@ -342,10 +342,11 @@ export function closestStatement(
   type Candidate = (typeof candidates)[number];
   const isOwnEdit = (c: Candidate) => c.isWhole && c.statement.source === 'edited';
   const isCloser = (a: Candidate, b: Candidate) =>
-    // "I sold it." is the whole of "I sold it.", and only a part of "I never said I sold it."
+    // The very same words come first: "I sold it." is neither "I sold it?" nor "I sold you."
+    Number(a.isLiteral) - Number(b.isLiteral) ||
+    // It is the whole of "I sold you.", and only a part of "I never said I sold it."
     Number(a.isWhole) - Number(b.isWhole) ||
     Number(isOwnEdit(a)) - Number(isOwnEdit(b)) ||
-    Number(a.isLiteral) - Number(b.isLiteral) ||
     Number(a.run >= 0) - Number(b.run >= 0) ||
     a.shared - b.shared ||
     b.missing.length - a.missing.length ||
