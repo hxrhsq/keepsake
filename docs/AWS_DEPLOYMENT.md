@@ -202,6 +202,8 @@ Set `EnableCloudPersistence=false` if you only want the AI endpoints and browser
 
 ### 4. Connect the Frontend
 
+First open `<KeepsakeApiBaseUrl>/ai-service` in a browser. With AI on, it must say `"available": true` and name Google Gemini, because the site shows visitors what this route says. If it doesn't, fix the backend before you connect or deploy the site.
+
 Copy the `KeepsakeApiBaseUrl` output from CloudFormation into `.env.local` in the project root:
 
 ```bash

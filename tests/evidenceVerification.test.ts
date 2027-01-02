@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import type { ConfirmedMemoryRecord, ConversationMessage } from '../src/types/keepsake';
 import { verifyStoryAgainstRecord } from '../src/services/storyVerifier';
 import { extractConfirmedMemoryRecord } from '../src/services/memoryExtractor';
-import { synthesizeGroundedStoryFromRecord } from '../src/services/contextualSimulator';
 
 const msg = (id: string, sender: 'person' | 'object', text: string): ConversationMessage => ({
   id,
@@ -21,16 +20,13 @@ const MUG_MESSAGES: ConversationMessage[] = [
 describe('P0 · Checks on locally written stories', () => {
   const record: ConfirmedMemoryRecord = extractConfirmedMemoryRecord(MUG_MESSAGES);
 
-  it('passes the locally composed grounded story', () => {
-    const story = synthesizeGroundedStoryFromRecord(
-      { id: 'mug', name: 'Coffee Mug', subtitle: '', archetype: 'mug', imageUrl: '', editorialCaption: '' },
-      MUG_MESSAGES,
+  it('passes a story that only says what the owner confirmed', () => {
+    const result = verifyStoryAgainstRecord(
+      { title: 'Coffee Mug', introduction: '', body: 'I got it in Seattle. My roommate Jess gave it to me.' },
       record,
-      'contextual-simulation'
+      'Coffee Mug'
     );
-    expect(story.verification?.passed).toBe(true);
-    expect(story.body).toContain('Jess');
-    expect(story.body).not.toContain('Portland');
+    expect(result.issues).toEqual([]);
   });
 
   it('flags invented names, places, years, relationships, emotions and unsourced sentences', () => {

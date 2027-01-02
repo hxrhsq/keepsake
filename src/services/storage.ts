@@ -1,4 +1,5 @@
 import type { KeepsakeStory } from '../types/keepsake';
+import { labelKnownDemo } from './demoLabel';
 
 const STORAGE_KEY = 'keepsake.saved_stories.v1';
 
@@ -14,7 +15,7 @@ export function loadSavedStories(): KeepsakeStory[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed as KeepsakeStory[];
+    return (parsed as KeepsakeStory[]).map(labelKnownDemo);
   } catch {
     return [];
   }

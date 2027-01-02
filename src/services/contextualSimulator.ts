@@ -1,5 +1,4 @@
 import type {
-  ConfirmedMemoryRecord,
   ConversationMemoryState,
   ConversationMessage,
   EngineActionResult,
@@ -8,15 +7,15 @@ import type {
   ObjectArchetype,
   StoryEngineProvider,
   StructuredConversationResponse,
-  UserCorrection,
 } from '../types/keepsake';
 import {
   buildConversationMemoryState,
   extractConfirmedMemoryRecord,
   extractPlacesFromText,
 } from './memoryExtractor';
-import { hasHedge, splitSentences, textContainsPhrase } from './evidence';
-import { verifyStoryAgainstRecord } from './storyVerifier';
+import { hasHedge } from './evidence';
+import { ownSentencesStory } from './ownerStory';
+import { withIndefiniteArticle } from './retelling';
 
 const LOSS_CONTEXT_REGEX = /\b(passed away|passed on|died|funeral|lost (?:him|her|them)|my late|since (?:he|she|they) (?:died|passed))\b/i;
 
@@ -44,48 +43,6 @@ const OPENING_LINES: Record<ObjectArchetype, (obj: KeepsakeObject) => string> = 
       obj.name
     )} on a shelf, yet you've kept me around.\n\nWas I a gift, a secondhand find, or something you picked up yourself?`,
 };
-
-function isPluralObjectName(name: string): boolean {
-  return /\b(boots|shoes|keys|glasses|earrings|gloves|jeans|scissors|binoculars|skates|records|letters|photos|postcards|tickets)\b/i.test(
-    name.trim()
-  );
-}
-
-export function withIndefiniteArticle(name: string): string {
-  const cleaned = name.trim();
-  if (!cleaned) return 'an old keepsake';
-  if (/^(a|an|the|my|our)\s+/i.test(cleaned)) {
-    return cleaned.charAt(0).toLowerCase() + cleaned.slice(1);
-  }
-  const lower = cleaned.toLowerCase();
-  if (isPluralObjectName(cleaned)) return lower;
-  const article = /^[aeiou]/i.test(lower) ? 'an' : 'a';
-  return `${article} ${lower}`;
-}
-
-function toObjectNounPhrase(name: string, firstMention: boolean): string {
-  const cleaned = name.trim();
-  const plural = isPluralObjectName(cleaned);
-  if (!firstMention) {
-    return plural ? 'them' : 'it';
-  }
-  const stripped = cleaned.replace(/^(a|an|the|my|our)\s+/i, '').toLowerCase();
-  return plural ? `these ${stripped}` : `this ${stripped}`;
-}
-
-function toSubjectNounPhrase(name: string, firstMention: boolean): string {
-  const cleaned = name.trim();
-  const plural = isPluralObjectName(cleaned);
-  if (!firstMention) {
-    return plural ? 'they' : 'it';
-  }
-  const stripped = cleaned.replace(/^(a|an|the|my|our)\s+/i, '').toLowerCase();
-  return plural ? `these ${stripped}` : `this ${stripped}`;
-}
-
-function toPossessivePhrase(name: string): string {
-  return isPluralObjectName(name) ? 'their' : 'its';
-}
 
 function toSecondPersonReference(personLabel: string): string {
   const trimmed = personLabel.trim();
@@ -289,264 +246,21 @@ function buildContextAwareReply(
   };
 }
 
-/**
- * Meaning-preserving perspective transformation for Stage B local story generation.
- * - Preserves quoted dialogue verbatim ("He told me, 'You should keep this.'").
- * - Preserves generic/idiomatic "you" ("you never know", "when you're young", "you know").
- * - Only converts object-addressed references ("gave you to me", "took you to", "your strap")
- *   into natural third-person references ("this old camera" / "it" / "its").
- */
-export function transformStatementPreservingMeaning(
-  rawText: string,
-  objectName: string,
-  state: { mentionedObjectAlready: boolean }
-): string {
-  const trimmed = rawText.trim().replace(/\s+/g, ' ');
-  if (!trimmed) return '';
-
-  // Split by double-quoted or smart-quoted segments so direct quotes remain 100% untouched
-  const segments = trimmed.split(/("[^"]*"|“[^”]*”)/g);
-
-  const transformSegment = (seg: string, isFirstSegment: boolean): string => {
-    if (
-      (seg.startsWith('"') && seg.endsWith('"')) ||
-      (seg.startsWith('“') && seg.endsWith('”'))
-    ) {
-      return seg;
-    }
-
-    let out = seg;
-    if (isFirstSegment) {
-      out = out.replace(
-        /^(?:yes|yeah|yep|no|nope|well|hmm|uh|oh|honestly|actually)[,.!]\s+(?=[A-Za-z])/i,
-        ''
-      );
-    }
-
-    const plural = isPluralObjectName(objectName);
-    const getSubject = () => {
-      const phrase = toSubjectNounPhrase(objectName, !state.mentionedObjectAlready);
-      state.mentionedObjectAlready = true;
-      return phrase;
-    };
-    const getObject = () => {
-      const phrase = toObjectNounPhrase(objectName, !state.mentionedObjectAlready);
-      state.mentionedObjectAlready = true;
-      return phrase;
-    };
-
-    // Protect idiomatic / generic "you" expressions temporarily with placeholders
-    const protectedPhrases: string[] = [];
-    const protect = (match: string) => {
-      const idx = protectedPhrases.length;
-      protectedPhrases.push(match);
-      return `__KEEP_EXPR_${idx}__`;
-    };
-
-    out = out.replace(
-      /\b(?:you\s+(?:never\s+know|know(?:\s+how|\s+what)?|can't\s+always|don't\s+always|think|feel|realize|learn|forget|grow\s+up|get\s+older)|when\s+you(?:'re|\s+are)\s+(?:young|a\s+kid|older|growing\s+up)|if\s+you\s+ask\s+me|thank\s+you)\b/gi,
-      protect
-    );
-
-    // 1. Object-directed transitive verbs & prepositions ("gave you", "took you", "with you", "wore you", "found you")
-    out = out.replace(
-      /\b(gave|give|giving|took|take|taking|wore|wear|wearing|found|find|bought|buy|kept|keep|keeping|carried|carry|used|use|using|played|play|read|reading|held|hold|holding|packed|pack|picked|got|inherited|brought|bring|hung|put|left|sent|wrote|received|with|without|about|of|for|at|around|behind|beside)\s+you\b/gi,
-      (_m, verbOrPrep: string) => `${verbOrPrep} ${getObject()}`
-    );
-
-    // 2. Object-directed subject forms ("you were sitting", "you've been", "you sat", "you stayed", "you survived", "you belonged", "you came", "you ended up", "you are", "you're")
-    out = out.replace(/\byou've\s+been\b/gi, () => `${getSubject()} ${plural ? 'have' : 'has'} been`);
-    out = out.replace(
-      /\byou\s+were\b/gi,
-      () => `${getSubject()} ${plural ? 'were' : 'was'}`
-    );
-    out = out.replace(
-      /\byou(?:'re|\s+are)\s+(still|always|sitting|resting|on|in|my|a|an|the|part)\b/gi,
-      (_m, nextWord: string) => `${getSubject()} ${plural ? 'are' : 'is'} ${nextWord}`
-    );
-    out = out.replace(
-      /\byou\s+(sat|stayed|survived|belonged|came|ended\s+up|lived|hung|remained|became|fit|worked|stopped|ticked|played|traveled|travelled)\b/gi,
-      (_m, verb: string) => `${getSubject()} ${verb}`
-    );
-
-    // 3. Object-directed possessive "your" before physical or keepsake nouns
-    out = out.replace(
-      /\byour\s+(strap|lens|shutter|leather|collar|sleeves?|sleeve|lining|dial|face|band|hands|handle|rim|glaze|corners|postmark|stamp|ink|creases|pages|paper|cover|grooves|sound|fur|ears|stitching|weight|story|history|place)\b/gi,
-      (_m, noun: string) => `${toPossessivePhrase(objectName)} ${noun}`
-    );
-
-    // Restore protected generic/idiomatic expressions
-    out = out.replace(/__KEEP_EXPR_(\d+)__/g, (_m, idxStr: string) => {
-      return protectedPhrases[Number(idxStr)] ?? '';
-    });
-
-    return out;
-  };
-
-  let transformed = segments
-    .map((seg, idx) => transformSegment(seg, idx === 0))
-    .join('')
-    .trim();
-
-  if (!transformed) return '';
-
-  transformed = transformed.charAt(0).toUpperCase() + transformed.slice(1);
-  if (!/[.!?]["'”]?$/.test(transformed)) {
-    transformed += '.';
-  }
-  return transformed;
-}
-
-function applyCorrectionsToNarrativeText(
-  statement: string,
-  corrections: UserCorrection[]
-): string {
-  let result = statement;
-  for (const corr of corrections) {
-    if (!corr.replacedValue) continue;
-    const escaped = corr.replacedValue.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const regex = new RegExp(`\\b${escaped}\\b`, 'gi');
-    if (regex.test(result)) {
-      const replacement = corr.correctedValue.replace(/^My\b/, 'my');
-      result = result.replace(regex, replacement);
-    }
-  }
-  return result;
-}
-
-/**
- * Removes only the meta-correction sentences ("Actually, Seattle not Portland.")
- * from a message while keeping any new facts in the same message
- * ("My roommate Jess gave it to me.").
- */
-function stripCorrectionSentences(
-  text: string,
-  corrections: UserCorrection[],
-  messageId: string
-): string {
-  const corrForMsg = corrections.filter((c) => c.sourceMessageId === messageId && c.replacedValue);
-  if (corrForMsg.length === 0) return text;
-  const kept = splitSentences(text).filter((sentence) => {
-    const isCorrection = corrForMsg.some(
-      (c) =>
-        /\bnot\b/i.test(sentence) &&
-        (textContainsPhrase(sentence, c.replacedValue as string) ||
-          textContainsPhrase(sentence, (c.replacedValue as string).replace(/^my\s+/i, '')))
-    );
-    return !isCorrection;
-  });
-  return kept.join(' ').trim();
-}
-
-function buildGroundedTitle(
+/** The card without AI: the sentences the owner settled, in order, told about the object. */
+export function simulateStory(
   object: KeepsakeObject,
-  record: ConfirmedMemoryRecord
-): string {
-  const cleanObject = object.name.trim().replace(/^(a|an|the)\s+/i, '');
-  const titledObject = cleanObject
-    .split(/\s+/)
-    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-    .join(' ');
-
-  if (record.confirmedLocations.length > 0) {
-    const primaryPlace = record.confirmedLocations[0].value;
-    if (/^(my|our|a)\s+/i.test(primaryPlace)) {
-      const titledPlace = primaryPlace
-        .replace(/^(my|our|a)\s+/i, '')
-        .split(/\s+/)
-        .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-        .join(' ');
-      return `The ${titledObject} & the ${titledPlace}`;
-    }
-    return `The ${titledObject} & ${primaryPlace}`;
-  }
-
-  if (record.confirmedPeople.length > 0) {
-    const person = record.confirmedPeople[0].value;
-    if (/^my\s+/i.test(person)) {
-      const rel = person
-        .slice(3)
-        .split(/\s+/)
-        .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-        .join(' ');
-      return `The ${titledObject} & My ${rel}`;
-    }
-    return `The ${titledObject} & ${person}`;
-  }
-
-  return `A Memory of the ${titledObject}`;
-}
-
-export function synthesizeGroundedStoryFromRecord(
-  object: KeepsakeObject,
-  messages: ConversationMessage[],
-  record: ConfirmedMemoryRecord,
-  mode: 'contextual-simulation' | 'fallback-simulation'
+  messages: ConversationMessage[]
 ): Omit<KeepsakeStory, 'id' | 'createdAt' | 'updatedAt'> {
-  const proseState = { mentionedObjectAlready: false };
-  const cleanedTurns: string[] = [];
-
-  for (const stmt of record.directStatements) {
-    // Drop meta-correction sentences (already applied to earlier statements) but keep new facts
-    const factualText =
-      record.directStatements.length > 1
-        ? stripCorrectionSentences(stmt.text, record.userCorrections, stmt.messageId)
-        : stmt.text;
-    if (!factualText) continue;
-
-    const withCorrections = applyCorrectionsToNarrativeText(
-      factualText,
-      record.userCorrections
-    );
-    const transformed = transformStatementPreservingMeaning(
-      withCorrections,
-      object.name,
-      proseState
-    );
-    if (transformed) {
-      cleanedTurns.push(transformed);
-    }
-  }
-
-  const paragraphs: string[] = [];
-  let buffer: string[] = [];
-
-  for (const turn of cleanedTurns) {
-    buffer.push(turn);
-    if (buffer.length >= 2 || buffer.join(' ').length > 140) {
-      paragraphs.push(buffer.join(' '));
-      buffer = [];
-    }
-  }
-  if (buffer.length > 0) {
-    paragraphs.push(buffer.join(' '));
-  }
-
-  const body =
-    paragraphs.length > 0
-      ? paragraphs.join('\n\n')
-      : `No confirmed memories were recorded for ${withIndefiniteArticle(object.name)} yet.`;
-
-  const title = buildGroundedTitle(object, record);
-  // No introduction: any line here would be a phrase the owner never said.
-  const introduction = '';
-  const verification = verifyStoryAgainstRecord({ title, introduction, body }, record, object.name, {
-    extraUserText: object.userDescription,
-  });
-
   return {
     objectId: object.id,
     objectName: object.name,
     imageUrl: object.imageUrl,
-    title,
-    introduction,
-    body,
-    verification,
-    people: record.confirmedPeople.map((f) => f.value),
-    places: record.confirmedLocations.map((f) => f.value),
+    ...ownSentencesStory(object.name, messages, { retell: true }),
+    // The title already names the object, and any other line would be one the owner never said.
+    introduction: '',
     conversation: messages,
-    engineMode: mode,
-    memoryRecord: record,
+    engineMode: 'contextual-simulation',
+    memoryRecord: extractConfirmedMemoryRecord(messages),
   };
 }
 
@@ -618,15 +332,8 @@ export class ContextualSimulatedEngine implements StoryEngineProvider {
     }
 
     await this.pause();
-    const record = extractConfirmedMemoryRecord(params.messages);
-    const story = synthesizeGroundedStoryFromRecord(
-      params.object,
-      params.messages,
-      record,
-      'contextual-simulation'
-    );
     return {
-      data: story,
+      data: simulateStory(params.object, params.messages),
       activeMode: 'contextual-simulation',
     };
   }

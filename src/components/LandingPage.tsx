@@ -148,9 +148,9 @@ export function LandingPage({
             {EXAMPLE_STORY.title}
           </h2>
           <p className="demo-card-desc">
-            The teddy bear Grandmother Rose bought with her first paycheck, already compiled
-            into a story card with three source-labelled lines. Open it to see the finished
-            format before answering a single question yourself.
+            The teddy bear Grandmother Rose bought with her first paycheck, as a finished story
+            card. Open it and select any sentence to compare it with the closest thing said in
+            the sample conversation.
           </p>
           <p className="demo-card-disclosure" id="landing-demo-disclosure">
             {DEMO_STORY_DISCLOSURE}
@@ -188,10 +188,10 @@ export function LandingPage({
           </article>
           <article className="journey-step-item">
             <span className="journey-step-num">03</span>
-            <h2 className="journey-step-title">Check it, then keep it</h2>
+            <h2 className="journey-step-title">Have the last word</h2>
             <p className="journey-step-desc">
-              Keepsake compares the words in your card with your answers and flags what it can’t
-              match. It can miss things, so read it through, fix any line, then save or print it.
+              Before the story is written, you keep, reword or leave out each of your sentences. On
+              the card, select any sentence to see the closest thing you said.
             </p>
           </article>
         </div>

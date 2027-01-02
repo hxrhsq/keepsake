@@ -123,7 +123,6 @@ describe('Before we write: what the story step receives', () => {
     expect(storyWithoutTranscript(after.data)).not.toContain('zeppelin');
     expect(after.data.body).toContain('Chicago');
     expect(after.data.memoryRecord).toBeDefined();
-    expect(after.data.verification).toBeDefined();
     expect(after.data.conversation).toEqual(MESSAGES);
   });
 
@@ -349,7 +348,6 @@ describe('Before we write: the note about the object', () => {
     expect(data.body).toContain('marigold');
     expect(data.ownerNote).toBe(NOTE);
     expect(data.conversation).toEqual(MESSAGES);
-    expect(data.verification?.issues).toEqual([]);
   });
 
   it('never sends a left-out note sentence anywhere', async () => {

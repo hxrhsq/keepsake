@@ -18,6 +18,7 @@ import {
 } from './services/aiService';
 import { interviewKey, takeStoryChoices, writeReviewedStory } from './services/beforeWeWrite';
 import { cloudStorySync } from './services/cloudSync';
+import { demoDisclosureOf } from './services/demoLabel';
 import { OWN_SENTENCES_NOTICE } from './services/ownerStory';
 import {
   removeDetailFromStory,
@@ -580,6 +581,7 @@ export function App() {
             isLookingAtPhoto={isLookingAtPhoto}
             aiRecipient={isLiveMode ? describeAiService(aiService) : null}
             dataNotice={dataNoticeOf(aiService)}
+            demoDisclosure={demoDisclosureOf(activeStory)}
             isPhotoNoticeOpen={photoNoticeObject !== null}
             onAnswerPhotoNotice={(usePhoto) => {
               if (photoNoticeObject) void handleStartWithObject(photoNoticeObject, usePhoto);
