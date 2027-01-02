@@ -114,11 +114,13 @@ describe('Warmer prompts and strict checks', () => {
     );
   });
 
-  it('forbids you/your in story titles while keeping strict story checks', () => {
+  it('allows joining at most two neighbouring sentences without doubt or denial in stories', () => {
     const prompt = buildStorySystemPrompt({
       objectName: 'Wristwatch',
       ownerSentences: ['It belonged to my grandfather.', 'He passed away in 2019.'],
     });
+    expect(prompt).toContain('join at most two neighbouring sentences');
+    expect(prompt).toContain('Never join a sentence that has a doubt');
     expect(prompt).toContain('Never use "you" or "your" in the title');
     for (const rule of ['Never use a synonym', 'Do not fill in who it was', 'Keep the order', 'Keep every doubt', 'Add nothing']) {
       expect(prompt).toContain(rule);

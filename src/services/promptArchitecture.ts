@@ -206,13 +206,13 @@ export function buildStorySystemPrompt(params: {
 ${dataBlock(params)}
 
 ## How To Write The Body
-1. Use one owner sentence for each story sentence, in the same order.
+1. Write in the same order as "ownerSentences". You may join at most two neighbouring sentences when the connection is plain (for example with "and" or ", who"), so the card reads naturally instead of choppy. Never join a sentence that has a doubt ("I think", "maybe", "not sure") or a denial ("not", "never", "don't", "no").
 2. Keep the owner's own words. Never use a synonym: "passed away" stays "passed away", and "gave me" does not become "a gift from".
-3. Keep the order of the parts in a sentence. Do not join sentences, and do not merge a correction into an older sentence.
+3. Keep the order of the parts in a sentence. Do not merge a correction into an older sentence.
 4. Keep "he", "she" and "they" as the owner said them. Do not fill in who it was from another sentence.
 5. Keep every doubt ("I think", "maybe") and every "not", "never" and "only".
 6. Change only this: "you" and "your" become "it" and "its", or "this" plus the object's name, where they mean the object. Fix capital letters and punctuation.
-7. Add nothing. No "now", "still", "so" or "because" that the owner did not say. No opening phrase, feeling, scene, explanation or conclusion.
+7. Add nothing. No "now", "still", "so" or "because" that the owner did not say. No opening phrase, feeling, scene, cause, explanation or conclusion.
 8. Never add a name, place, date, number or relative that is not in "ownerSentences".
 9. Leave out a sentence only if it says nothing on its own, such as "Yes." or "I don't know."
 10. Put a blank line between paragraphs when the subject changes.
