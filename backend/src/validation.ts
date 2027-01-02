@@ -3,8 +3,10 @@ import type {
   ConversationMemoryState,
   ConversationMessage,
   KeepsakeObject,
+  KeepsakeStory,
   ObjectArchetype,
 } from '../../src/types/keepsake';
+import type { CheckReason } from '../../src/services/ownerWords';
 
 export const MAX_BODY_BYTES = 64 * 1024; // 64 KB cap per request
 export const MAX_MESSAGES = 40;
@@ -258,6 +260,68 @@ export interface ValidatedStorySave {
   story: Record<string, unknown>;
 }
 
+function boundedRecords(input: unknown, max: number, field: string): Record<string, unknown>[] | undefined {
+  if (input === undefined || input === null) return undefined;
+  if (
+    !Array.isArray(input) ||
+    input.length > max ||
+    input.some((v) => !v || typeof v !== 'object' || Array.isArray(v))
+  ) {
+    throw new RequestValidationError(`${field} must be a list of up to ${max} items.`, 400);
+  }
+  return input as Record<string, unknown>[];
+}
+
+function oneOf<T extends string>(input: unknown, allowed: readonly T[], field: string): T {
+  const value = allowed.find((v) => v === input);
+  if (!value) throw new RequestValidationError(`${field} is invalid.`, 400);
+  return value;
+}
+
+const MAX_STATEMENTS = 400;
+const CHECK_REASONS: readonly CheckReason[] = [
+  'doubt', 'negation', 'correction', 'several', 'new-words', 'reordered', 'several-quotes',
+];
+
+/**
+ * What the owner settled before the story was written, and the demo labels. A malformed list
+ * is rejected, not dropped: without it the card would quote sentences the owner left out.
+ */
+function validateStorySources(s: Record<string, unknown>): Partial<KeepsakeStory> {
+  const ownerStatements = boundedRecords(s.ownerStatements, MAX_STATEMENTS, 'ownerStatements')?.map((v) => ({
+    id: boundedString(v.id, 120, 'ownerStatements.id', true),
+    source: oneOf(v.source, ['message', 'note', 'edited'], 'ownerStatements.source'),
+    messageId: boundedString(v.messageId, 80, 'ownerStatements.messageId') || undefined,
+    text: boundedString(v.text, MAX_MESSAGE_CHARS, 'ownerStatements.text', true),
+    reasons: Array.isArray(v.reasons) ? CHECK_REASONS.filter((r) => (v.reasons as unknown[]).includes(r)) : [],
+  }));
+  const ownerChoices = boundedRecords(s.ownerChoices, MAX_STATEMENTS, 'ownerChoices')?.map((v) => {
+    const action = oneOf(v.action, ['keep', 'edit', 'leave-out'], 'ownerChoices.action');
+    return {
+      statementId: boundedString(v.statementId, 120, 'ownerChoices.statementId', true),
+      messageId: boundedString(v.messageId, 80, 'ownerChoices.messageId'),
+      original: boundedString(v.original, MAX_MESSAGE_CHARS, 'ownerChoices.original', true),
+      action,
+      edited:
+        action === 'edit'
+          ? boundedString(v.edited, MAX_MESSAGE_CHARS, 'ownerChoices.edited', true)
+          : undefined,
+    };
+  });
+  const provenanceLines = boundedRecords(s.provenanceLines, 20, 'provenanceLines')?.map((v) => ({
+    label: oneOf(v.label, ['Interview', 'Photo', 'User note'], 'provenanceLines.label'),
+    text: boundedString(v.text, MAX_MESSAGE_CHARS, 'provenanceLines.text', true),
+    sourceMessageId: boundedString(v.sourceMessageId, 80, 'provenanceLines.sourceMessageId') || undefined,
+  }));
+  return {
+    ownerStatements,
+    ownerChoices,
+    provenanceLines,
+    isDemo: s.isDemo === true || undefined,
+    demoDisclosure: boundedString(s.demoDisclosure, 300, 'demoDisclosure') || undefined,
+  };
+}
+
 export function validateStorySaveRequest(body: Record<string, unknown>): ValidatedStorySave {
   const clientId = requireClientId(body.clientId);
   const raw = body.story;
@@ -313,6 +377,7 @@ export function validateStorySaveRequest(body: Record<string, unknown>): Validat
       s.verification && typeof s.verification === 'object' && !Array.isArray(s.verification)
         ? s.verification
         : undefined,
+    ...validateStorySources(s),
   };
 
   return { clientId, storyId, story };

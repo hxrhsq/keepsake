@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { BeforeWeWritePage } from './components/BeforeWeWritePage';
 import { ChooseObjectPage } from './components/ChooseObjectPage';
 import { CollectionPage } from './components/CollectionPage';
 import { ConversationPage } from './components/ConversationPage';
@@ -8,6 +9,7 @@ import { StoryCardPage } from './components/StoryCardPage';
 import { EXAMPLE_OBJECT, EXAMPLE_STORY } from './data/exampleStory';
 import { inferArchetypeFromName, SAMPLE_OBJECTS } from './data/sampleObjects';
 import { CALM_FALLBACK_NOTICE, storyEngine } from './services/aiEngine';
+import { writeReviewedStory } from './services/beforeWeWrite';
 import { cloudStorySync } from './services/cloudSync';
 import { buildConversationMemoryState } from './services/memoryExtractor';
 import {
@@ -22,6 +24,7 @@ import type {
   EngineExecutionMode,
   KeepsakeObject,
   KeepsakeStory,
+  OwnerChoice,
 } from './types/keepsake';
 
 function makeId(prefix: string): string {
@@ -45,6 +48,11 @@ export function App() {
   const [calmNotice, setCalmNotice] = useState<string | null>(null);
   const [storageError, setStorageError] = useState<string | null>(null);
   const [cloudSyncActive, setCloudSyncActive] = useState(false);
+
+  // The owner's choices on "Before we write", by interview, so they survive going back.
+  const [choicesByInterview, setChoicesByInterview] = useState<Record<string, OwnerChoice[]>>({});
+  const interviewKey = messages[0]?.id ?? '';
+  const ownerChoices = choicesByInterview[interviewKey] ?? activeStory?.ownerChoices ?? [];
 
   // Prevents accidental duplicate message submissions or overlapping async requests
   const requestInFlightRef = useRef(false);
@@ -101,6 +109,9 @@ export function App() {
         document.title = activeObject
           ? `${activeObject.name} Speaks — Keepsake`
           : 'Conversation — Keepsake';
+        break;
+      case 'before-we-write':
+        document.title = 'Before We Write — Keepsake';
         break;
       case 'story-card':
         document.title = activeStory
@@ -203,18 +214,18 @@ export function App() {
     }
   };
 
-  const handleGenerateStory = async (allowOverwriteManualEdits = false) => {
+  const handleGenerateStory = async () => {
     if (!activeObject || requestInFlightRef.current) return;
     requestInFlightRef.current = true;
     setIsSynthesizing(true);
     setCalmNotice(null);
 
     try {
-      const result = await storyEngine.synthesizeStory({
+      const result = await writeReviewedStory(storyEngine, {
         object: activeObject,
         messages,
-        existingStory: activeStory,
-        allowOverwriteManualEdits,
+        choices: ownerChoices,
+        previousStory: activeStory,
       });
 
       setActiveEngineMode(result.activeMode);
@@ -228,9 +239,6 @@ export function App() {
         id: activeStory ? activeStory.id : makeId('story'),
         createdAt: activeStory ? activeStory.createdAt : nowIso,
         updatedAt: nowIso,
-        hasManualEdits: allowOverwriteManualEdits
-          ? false
-          : activeStory?.hasManualEdits ?? false,
       };
       setActiveStory(nextStory);
       setView('story-card');
@@ -372,11 +380,30 @@ export function App() {
             hasManualEditsOnDraft={Boolean(activeStory?.hasManualEdits)}
             onDismissNotice={() => setCalmNotice(null)}
             onSendMessage={handleSendUserMessage}
-            onGenerateStory={handleGenerateStory}
+            onGenerateStory={() => {
+              setCalmNotice(null);
+              setView('before-we-write');
+            }}
             onViewExistingDraft={() => {
               if (activeStory) setView('story-card');
             }}
             onChangeObject={() => setView('choose-object')}
+          />
+        )}
+
+        {view === 'before-we-write' && activeObject && (
+          <BeforeWeWritePage
+            object={activeObject}
+            messages={messages}
+            choices={ownerChoices}
+            previousStory={activeStory}
+            isWriting={isSynthesizing}
+            notice={calmNotice}
+            onChangeChoices={(choices) =>
+              setChoicesByInterview((prev) => ({ ...prev, [interviewKey]: choices }))
+            }
+            onWriteStory={handleGenerateStory}
+            onBack={() => setView('conversation')}
           />
         )}
 

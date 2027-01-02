@@ -1,0 +1,318 @@
+.before-write {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 1.25rem 1rem 0;
+}
+
+.before-write-header {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  margin: 1rem 0 2rem;
+}
+
+.before-write-photo {
+  width: 92px;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  flex-shrink: 0;
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-card);
+  padding: 5px;
+}
+
+.before-write-title {
+  font-family: var(--font-serif);
+  font-size: clamp(1.9rem, 5vw, 2.6rem);
+  font-weight: 400;
+  letter-spacing: -0.02em;
+  line-height: 1.12;
+  margin: 0 0 0.7rem;
+  outline: none;
+}
+
+.before-write-lead {
+  font-family: var(--font-serif);
+  font-size: 1.12rem;
+  line-height: 1.55;
+  color: var(--ink-secondary);
+  margin: 0;
+}
+
+.before-write-subheading {
+  font-family: var(--font-serif);
+  font-size: 1.25rem;
+  font-weight: 500;
+  margin: 0 0 0.85rem;
+}
+
+.owner-sentence-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.9rem;
+}
+
+.owner-sentence {
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-card);
+  padding: 1.1rem 1.1rem 1rem;
+  overflow-wrap: anywhere;
+  transition: background-color var(--transition-soft), box-shadow var(--transition-soft);
+}
+
+.owner-sentence.is-left-out {
+  background-color: transparent;
+  border-style: dashed;
+  border-color: var(--border-medium);
+  box-shadow: none;
+}
+
+.owner-sentence-notes {
+  list-style: none;
+  margin: 0 0 0.5rem;
+  padding: 0;
+  font-size: 0.82rem;
+  font-weight: 500;
+  line-height: 1.5;
+  color: var(--accent-terracotta);
+}
+
+.owner-sentence-text {
+  font-family: var(--font-serif);
+  font-size: 1.22rem;
+  line-height: 1.5;
+  color: var(--ink-primary);
+  margin: 0;
+}
+
+.owner-sentence.is-left-out .owner-sentence-text {
+  color: var(--ink-secondary);
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+}
+
+/* The folded list reads like a page of text, so the owner can take it in at a glance. */
+.owner-sentence-line {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.owner-sentence.is-row {
+  background-color: transparent;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  padding: 0;
+}
+
+.is-row .owner-sentence-text {
+  font-size: 1.1rem;
+  padding: 0.55rem 0;
+}
+
+.is-row .owner-sentence-actions {
+  margin-top: 0.1rem;
+}
+
+.is-row .owner-sentence-original,
+.is-row .owner-sentence-status {
+  margin: 0.1rem 0 0.5rem;
+}
+
+.owner-sentence-change {
+  flex-shrink: 0;
+  min-height: 44px;
+  padding: 0 0.5rem;
+  font-size: 0.82rem;
+  font-weight: 500;
+  color: var(--ink-secondary);
+  text-decoration: underline;
+  text-decoration-color: var(--border-medium);
+  text-underline-offset: 3px;
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+.owner-sentence-original,
+.owner-sentence-status {
+  font-size: 0.84rem;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+  margin: 0.5rem 0 0;
+}
+
+.owner-sentence-editor label {
+  display: block;
+  font-size: 0.84rem;
+  font-weight: 500;
+  color: var(--ink-secondary);
+  margin-bottom: 0.4rem;
+}
+
+.owner-sentence-editor .textarea-input {
+  font-family: var(--font-serif);
+  font-size: 1.15rem;
+}
+
+.owner-sentence-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-top: 0.85rem;
+}
+
+.owner-sentence-actions[hidden] {
+  display: none;
+}
+
+.sentence-btn {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.45rem 0.7rem;
+  font-size: 0.86rem;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--ink-secondary);
+  background-color: transparent;
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: background-color var(--transition-soft), color var(--transition-soft);
+}
+
+.sentence-btn:hover:not(:disabled) {
+  color: var(--ink-primary);
+  background-color: var(--bg-linen);
+}
+
+.sentence-btn[aria-pressed='true'] {
+  color: var(--bg-card);
+  background-color: var(--accent-olive);
+  border-color: var(--accent-olive);
+}
+
+.sentence-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.before-write-rest {
+  margin-top: 1.5rem;
+  border-top: 1px solid var(--border-medium);
+  border-bottom: 1px solid var(--border-medium);
+}
+
+.before-write-rest summary {
+  list-style: none;
+  min-height: 56px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  font-family: var(--font-serif);
+  font-size: 1.1rem;
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.before-write-rest summary::-webkit-details-marker {
+  display: none;
+}
+
+.before-write-rest summary svg {
+  flex-shrink: 0;
+  color: var(--ink-muted);
+  transition: transform var(--transition-soft);
+}
+
+.before-write-rest[open] summary svg {
+  transform: rotate(180deg);
+}
+
+.before-write-rest .owner-sentence-list {
+  gap: 0;
+  padding: 0 0 1rem;
+}
+
+.before-write-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 10;
+  margin: 1.75rem -1rem 0;
+  padding: 0.85rem 1rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem 1rem;
+  background-color: var(--bg-paper);
+  border-top: 1px solid var(--border-hairline);
+}
+
+.before-write-bar p {
+  margin: 0;
+  flex: 1 1 11rem;
+  font-size: 0.88rem;
+  line-height: 1.45;
+  color: var(--ink-secondary);
+}
+
+.before-write-bar .btn-terracotta {
+  flex: 1 0 auto;
+  min-height: 48px;
+}
+
+.before-write :is(button, summary, textarea):focus-visible {
+  outline: 2px solid var(--accent-walnut);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+/* Keeps the button that has focus clear of the sticky header and bar. */
+.before-write :is(button, summary, textarea) {
+  scroll-margin: 5rem 0 9rem;
+}
+
+@media (min-width: 600px) {
+  .before-write {
+    padding-top: 2rem;
+  }
+
+  .before-write-header {
+    flex-direction: row;
+    gap: 1.5rem;
+  }
+
+  .before-write-photo {
+    width: 148px;
+    align-self: flex-start;
+    margin-top: 0.2rem;
+  }
+
+  .owner-sentence:not(.is-row) {
+    padding: 1.35rem 1.5rem 1.25rem;
+  }
+
+  .before-write-bar .btn-terracotta {
+    flex: 0 0 auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .before-write,
+  .before-write * {
+    animation: none;
+    transition: none;
+  }
+}
