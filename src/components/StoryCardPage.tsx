@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   ArrowLeft,
   BookmarkCheck,
@@ -14,7 +14,9 @@ import {
 } from 'lucide-react';
 import { DEMO_STORY_DISCLOSURE } from '../data/exampleStory';
 import { formatEditorialDate } from '../services/storage';
+import { rememberTextBeforeEdits, traceStory } from '../services/storyTrace';
 import type { KeepsakeStory } from '../types/keepsake';
+import { StoryProse } from './StoryProse';
 
 interface StoryCardPageProps {
   story: KeepsakeStory;
@@ -73,6 +75,7 @@ export function StoryCardPage({
     people: parseCommaList(editPeopleInput),
     places: parseCommaList(editPlacesInput),
     hasManualEdits: true,
+    textBeforeEdits: rememberTextBeforeEdits(story),
     updatedAt: new Date().toISOString(),
   });
 
@@ -97,19 +100,28 @@ export function StoryCardPage({
     setTimeout(() => setJustSavedFeedback(false), 3200);
   };
 
+  const demoDisclosure = story.isDemo
+    ? story.demoDisclosure ?? DEMO_STORY_DISCLOSURE
+    : null;
+
   const handleCopyStoryText = async () => {
+    const storyText =
+      !story.hasManualEdits && story.provenanceLines?.length
+        ? story.provenanceLines.map((line) => line.text).join('\n\n')
+        : story.body;
     const lines = [
       story.title,
       `${story.objectName} · ${formatEditorialDate(story.createdAt)}`,
       '',
       story.introduction ? `${story.introduction}\n` : '',
-      story.body,
+      storyText,
       story.people.length > 0 ? `\nPeople: ${story.people.join(', ')}` : '',
       story.places.length > 0 ? `Places: ${story.places.join(', ')}` : '',
-      '\nRecorded in Keepsake — Confirmed by you, no invented details.',
+      `\n${demoDisclosure ?? 'Recorded in Keepsake.'}`,
     ]
       .filter((line, idx, arr) => !(line === '' && arr[idx - 1] === ''))
       .join('\n')
+      .replace(/\n{3,}/g, '\n\n')
       .trim();
 
     try {
@@ -121,25 +133,34 @@ export function StoryCardPage({
     }
   };
 
-  const paragraphs = story.body
-    .split(/\n{2,}/)
-    .map((p) => p.trim())
-    .filter(Boolean);
+  const traced = useMemo(() => traceStory(story), [story]);
+  const { unsupportedCount, editedCount, photoCount } = traced;
+  const unsupportedLabel = `${unsupportedCount} ${unsupportedCount === 1 ? 'sentence' : 'sentences'}`;
 
   const archivalStampLabel = story.isDemo
     ? 'Fictional demo · Invented details'
-    : story.hasManualEdits
-      ? 'Edited by you · Confirmed record'
-      : story.verification && !story.verification.passed
-        ? 'Needs review · Check flagged details'
-        : 'Confirmed by you · No invented details';
+    : unsupportedCount > 0
+      ? `${unsupportedLabel} to review`
+      : story.hasManualEdits
+        ? 'Edited by you'
+        : photoCount > 0
+          ? 'Matched to your words and photo'
+          : 'Matched to your words';
 
-  const demoDisclosure = story.isDemo
-    ? story.demoDisclosure ?? DEMO_STORY_DISCLOSURE
-    : null;
-
-  const showProvenanceLines =
-    !isEditing && !story.hasManualEdits && (story.provenanceLines?.length ?? 0) > 0;
+  const groundingNote = [
+    unsupportedCount > 0
+      ? `Keepsake looks for the words of each sentence in what you said, and found no source for ${unsupportedLabel}. Please check ${unsupportedCount === 1 ? 'it' : 'them'} before you keep this card.`
+      : 'Keepsake looks for the words of each sentence in what you said. It compares words, not meaning, so please read the story through before you keep it.',
+    editedCount > 0 ? 'Sentences you edited are not checked.' : '',
+    !story.hasManualEdits && story.verification && !story.verification.passed
+      ? `Details to check: ${story.verification.issues
+          .slice(0, 4)
+          .map((i) => `“${i.value}”`)
+          .join(', ')}.`
+      : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
 
   return (
     <main className="story-page-container page-transition">
@@ -198,32 +219,12 @@ export function StoryCardPage({
                 </p>
               )}
 
-              {story.introduction && (
-                <p className="story-card-intro">{story.introduction}</p>
-              )}
-
-              {showProvenanceLines ? (
-                <ol className="story-provenance-list" aria-label="Story lines with provenance labels">
-                  {story.provenanceLines?.map((line) => (
-                    <li key={line.label} className="story-provenance-line">
-                      <span
-                        className={`provenance-label provenance-${line.label
-                          .toLowerCase()
-                          .replace(/\s+/g, '-')}`}
-                      >
-                        {line.label}
-                      </span>
-                      <p>{line.text}</p>
-                    </li>
-                  ))}
-                </ol>
-              ) : (
-                <div className="story-prose">
-                  {paragraphs.map((para, idx) => (
-                    <p key={idx}>{para}</p>
-                  ))}
-                </div>
-              )}
+              <StoryProse
+                key={`${story.introduction}\n${story.body}`}
+                traced={traced}
+                isDemo={Boolean(story.isDemo)}
+                onEditCard={beginEditing}
+              />
 
               <footer className="story-index-footer" aria-label="Story details">
                 <div>
@@ -494,18 +495,7 @@ export function StoryCardPage({
       )}
 
       <p className="grounding-note" id="story-grounding-note">
-        {demoDisclosure
-          ? demoDisclosure
-          : story.hasManualEdits
-          ? 'Edited by you. Your own words are kept exactly as you wrote them.'
-          : story.verification?.passed
-            ? 'Every name, place, and date in this story is traced to something you said. You can edit any line before or after saving.'
-            : story.verification
-              ? `A few details may not come from your conversation—please review: ${story.verification.issues
-                  .slice(0, 4)
-                  .map((i) => `“${i.value}”`)
-                  .join(', ')}.`
-              : 'Composed strictly from details you shared during your conversation. You can edit any line before or after saving.'}
+        {demoDisclosure ?? groundingNote}
       </p>
     </main>
   );

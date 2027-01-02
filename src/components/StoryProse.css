@@ -1,0 +1,199 @@
+/* Story text whose sentences open the owner's words behind them. */
+.story-trace-hint {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0 0 1.1rem;
+  font-size: 0.82rem;
+  color: var(--ink-secondary);
+}
+
+.story-trace-hint svg {
+  flex-shrink: 0;
+  color: var(--accent-terracotta);
+}
+
+.story-paragraph {
+  margin-bottom: 1.25rem;
+}
+
+.story-paragraph:last-child {
+  margin-bottom: 0;
+}
+
+.story-sentence {
+  cursor: pointer;
+  border-radius: 2px;
+  text-decoration: underline dotted 1px rgba(56, 46, 37, 0.42);
+  text-underline-offset: 0.28em;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color var(--transition-soft);
+}
+
+.story-sentence-unsupported {
+  text-decoration: underline dashed 1.5px var(--accent-terracotta);
+}
+
+.story-sentence-edited,
+.story-sentence-plain {
+  text-decoration-color: rgba(56, 46, 37, 0.2);
+}
+
+@media (hover: hover) {
+  .story-sentence:hover {
+    background-color: var(--bg-linen);
+  }
+}
+
+.story-sentence[aria-expanded='true'] {
+  background-color: var(--accent-terracotta-soft);
+}
+
+.story-sentence:focus-visible,
+.source-note button:focus-visible {
+  outline: 2px solid var(--accent-terracotta);
+  outline-offset: 2px;
+}
+
+.source-note {
+  position: relative;
+  margin: 0.7rem 0 1rem;
+  padding: 0.85rem 2.75rem 0.95rem 1.1rem;
+  background-color: var(--bg-paper);
+  border-left: 2px solid var(--accent-olive);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  font-family: var(--font-sans);
+  font-size: 0.88rem;
+  font-style: normal;
+  line-height: 1.55;
+  color: var(--ink-secondary);
+  /* Leaves room for the sticky header when the note is scrolled into view. */
+  scroll-margin: 5rem 0 1rem;
+  animation: source-note-in 200ms ease-out;
+}
+
+.source-note-unsupported {
+  border-left-color: var(--accent-terracotta);
+}
+
+.source-note-edited,
+.source-note-plain {
+  border-left-color: var(--border-medium);
+}
+
+@keyframes source-note-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .source-note {
+    animation: none;
+  }
+}
+
+.source-note p {
+  margin: 0;
+}
+
+.source-note-heading {
+  margin-bottom: 0.35rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--accent-olive);
+}
+
+.source-note-unsupported .source-note-heading {
+  color: var(--accent-terracotta);
+}
+
+.source-note-edited .source-note-heading,
+.source-note-plain .source-note-heading {
+  color: var(--ink-secondary);
+}
+
+.source-note-quote + .source-note-quote,
+.source-note-quote + .source-note-heading {
+  margin-top: 0.8rem;
+}
+
+.source-note-quote blockquote,
+.source-note-quote > p:first-child {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 1.05rem;
+  line-height: 1.6;
+  color: var(--ink-secondary);
+  overflow-wrap: anywhere;
+}
+
+.source-note-quote blockquote::before {
+  content: '“';
+}
+
+.source-note-quote blockquote::after {
+  content: '”';
+}
+
+.source-note mark {
+  padding: 0.05em 0;
+  color: var(--ink-primary);
+  background-color: #dfe5d8;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+.source-note p.source-note-remark {
+  margin-top: 0.15rem;
+  font-size: 0.8rem;
+}
+
+.source-note-edit {
+  margin-top: 0.45rem;
+  padding: 0.3rem 0;
+  border: 0;
+  background: none;
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--accent-terracotta);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+
+.source-note-close {
+  position: absolute;
+  top: 0.2rem;
+  right: 0.2rem;
+  display: grid;
+  place-items: center;
+  width: 2.4rem;
+  height: 2.4rem;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--ink-secondary);
+  cursor: pointer;
+}
+
+@media print {
+  /* Checking notes are for the owner at the screen; a demo's disclosure still prints on the card. */
+  .story-trace-hint,
+  .source-note,
+  .archival-verify-stamp,
+  #story-grounding-note {
+    display: none !important;
+  }
+
+  .story-sentence {
+    text-decoration: none !important;
+    background: none !important;
+    outline: none !important;
+  }
+}
