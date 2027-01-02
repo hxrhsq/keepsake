@@ -21,6 +21,10 @@ const TEXTS: Record<UnsavedWork, { title: string; text: string }> = {
     title: 'Leave this interview?',
     text: 'Your answers aren’t in a card yet. If you leave now, they will be gone.',
   },
+  choices: {
+    title: 'Leave your sentences as they were?',
+    text: 'What you left out or reworded isn’t in the card yet. If you leave now, the card and its sentences stay as they were.',
+  },
 };
 
 /** Asks before the owner gives up a card or answers that are not saved. */
@@ -36,7 +40,7 @@ export function UnsavedChangesDialog({ work, onSave, onLeave, onStay }: UnsavedC
   }, []);
 
   const { title, text } = TEXTS[work];
-  const isCard = work !== 'answers';
+  const isCard = work === 'changes' || work === 'new-card';
   return (
     <dialog
       ref={dialogRef}

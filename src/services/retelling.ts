@@ -176,7 +176,7 @@ function rewriteSentence(
 
 /**
  * The owner's words, told about the object instead of to it. Beyond the rewrites above it only
- * drops a "Yes," at the start, and fixes capital letters and missing full stops.
+ * drops a "Yes," at the start of a sentence that goes on, and fixes capital letters and missing full stops.
  *
  * Call it once per answer. Each answer names the object again, because "it" could mean
  * something else by then.
@@ -185,7 +185,7 @@ export function retellForObject(rawText: string, objectName: string): string {
   const state = { mentionedObjectAlready: false };
   const text = rawText
     .trim()
-    .replace(/^(?:yes|yeah|yep|well|hmm|uh|oh)[,.!]\s+(?=[A-Za-z])/i, '');
+    .replace(/^(?:yes|yeah|yep|well|hmm|uh|oh),\s+(?=[A-Za-z])/i, '');
   let previous = '';
   return splitStorySentences(text)
     .map((span) => {

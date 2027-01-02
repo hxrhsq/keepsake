@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { BeforeWeWritePage } from './components/BeforeWeWritePage';
 import { ChooseObjectPage } from './components/ChooseObjectPage';
 import { CollectionPage } from './components/CollectionPage';
@@ -24,6 +24,7 @@ import {
   wordsForReply,
   writeReviewedStory,
 } from './services/beforeWeWrite';
+import { applyDraft, isDraftChanged, type CardDraft } from './services/cardDraft';
 import { cloudStorySync } from './services/cloudSync';
 import { demoDisclosureOf } from './services/demoLabel';
 import { OWN_SENTENCES_NOTICE, STANDARD_OPENING } from './services/ownerStory';
@@ -41,8 +42,8 @@ import {
   persistSavedStories,
   upsertStoryInCollection,
 } from './services/storage';
-import { findUnsavedWork, type UnsavedWork } from './services/unsavedWork';
-import { addWaitingStory, isSameVersion } from './services/waitingStories';
+import { findUnsavedWork, hasNewChoices, type UnsavedWork } from './services/unsavedWork';
+import { addWaitingStory, isSameVersion, newestVersionOf } from './services/waitingStories';
 import type {
   AppView,
   ConversationMessage,
@@ -60,6 +61,30 @@ const AI_SERVICE_WAIT_MS = 2500;
 const isOtherPage = (view: AppView) =>
   view === 'landing' || view === 'choose-object' || view === 'collection';
 
+/** What the other pages say about unsaved work, and where their button leads back to. */
+const UNFINISHED: Record<UnsavedWork, { text: (name: string) => string; back: string; view: AppView }> = {
+  answers: {
+    text: (name) => `Your answers about “${name}” aren’t in a card yet.`,
+    back: 'Back to the interview',
+    view: 'conversation',
+  },
+  choices: {
+    text: (name) => `What you left out or reworded about “${name}” isn’t in the card yet.`,
+    back: 'Back to your sentences',
+    view: 'before-we-write',
+  },
+  changes: {
+    text: (name) => `Your card about “${name}” isn’t saved yet.`,
+    back: 'Back to the card',
+    view: 'story-card',
+  },
+  'new-card': {
+    text: (name) => `Your card about “${name}” isn’t saved yet.`,
+    back: 'Back to the card',
+    view: 'story-card',
+  },
+};
+
 function makeId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -70,6 +95,9 @@ export function App() {
   // A finished story that the owner has not seen yet, because they left while it was written.
   // It holds its own conversation, so it can be opened even after another interview began.
   const [waitingStories, setWaitingStories] = useState<KeepsakeStory[]>([]);
+  // Cards of which a new version is being written, and the one the owner tried to open meanwhile.
+  const [writingIds, setWritingIds] = useState<string[]>([]);
+  const [busyStory, setBusyStory] = useState<KeepsakeStory | null>(null);
   const [savedStories, setSavedStories] = useState<KeepsakeStory[]>(() =>
     loadSavedStories()
   );
@@ -79,6 +107,8 @@ export function App() {
   const [isObjectThinking, setIsObjectThinking] = useState(false);
   const [isSynthesizing, setIsSynthesizing] = useState(false);
   const [activeStory, setActiveStory] = useState<KeepsakeStory | null>(null);
+  // What is typed in the card's edit form and not saved.
+  const [cardDraft, setCardDraft] = useState<CardDraft | null>(null);
   const [activeEngineMode, setActiveEngineMode] = useState<EngineExecutionMode>(
     storyEngine.configuredMode
   );
@@ -233,6 +263,8 @@ export function App() {
     setOpenNotice(null);
     setCalmNotice(null);
     setStorageError(null);
+    setCardDraft(null);
+    setBusyStory(null);
     talkTo(null);
     return session.begin();
   };
@@ -386,9 +418,14 @@ export function App() {
         conversation: withdraw(activeStory.conversation),
         photoObservations: usable.length > 0 ? usable : undefined,
       };
-      if (toCheck.length > 0) {
+      const inDraft =
+        status === 'dismissed' && card && card !== activeStory
+          ? removeDetailFromStory(card, reviewed, activeObject.userDescription).toCheck
+          : [];
+      const mention = [...inDraft, ...toCheck][0];
+      if (mention) {
         setCalmNotice(
-          `You edited this story card, so it was not changed. It may still mention the detail you removed: “${toCheck[0]}”`
+          `You edited this story card, so it was not changed. It may still mention the detail you removed: “${mention}”`
         );
       }
       if (status === 'dismissed' && isCurrentStorySaved) {
@@ -463,6 +500,10 @@ export function App() {
     requestInFlightRef.current = true;
     setIsSynthesizing(true);
     setCalmNotice(null);
+    // The conversation page asked before replacing what was typed.
+    setCardDraft(null);
+    const rewrittenId = activeStory?.id;
+    if (rewrittenId) setWritingIds((ids) => [...ids, rewrittenId]);
 
     try {
       const result = await writeReviewedStory(storyEngine, {
@@ -491,11 +532,13 @@ export function App() {
       if (result.fallbackNotice) {
         setCalmNotice(result.fallbackNotice);
       }
-      setActiveStory(nextStory);
+      // Whoever is editing the card at this moment keeps it. The new version waits.
+      if (!isEditingRef.current) setActiveStory(nextStory);
       if (viewRef.current === 'before-we-write') setView('story-card');
     } catch {
       if (isCurrent()) setCalmNotice(CALM_FALLBACK_NOTICE);
     } finally {
+      if (rewrittenId) setWritingIds((ids) => ids.filter((id) => id !== rewrittenId));
       if (isCurrent()) {
         setIsSynthesizing(false);
         requestInFlightRef.current = false;
@@ -599,19 +642,51 @@ export function App() {
     });
   };
 
-  const hasUnsavedCard = findUnsavedWork(activeStory, [], savedStories) === 'changes';
+  /** Opens a card in its newest version. `open` is for a card that needs more than that. */
+  const openCard = (story: KeepsakeStory, open = () => handleOpenSavedStory(story)) => {
+    const newest = newestVersionOf(story, waitingStories, writingIds);
+    if (!newest) {
+      // Still in the session that writes it: back to that page. Otherwise a line says so.
+      if (isSynthesizing && activeStory?.id === story.id) setView('before-we-write');
+      else {
+        setBusyStory(story);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+      return;
+    }
+    if (newest === story) leaveFor(open);
+    else openWaitingStory(newest);
+  };
+
+  // The open card as the owner sees it, with what is typed in its edit form.
+  const isDraftDirty = Boolean(cardDraft && activeStory && isDraftChanged(cardDraft, activeStory));
+  const card = isDraftDirty && cardDraft && activeStory ? applyDraft(cardDraft, activeStory) : activeStory;
+  const isEditingRef = useRef(false);
+  useEffect(() => {
+    isEditingRef.current = isDraftDirty;
+  }, [isDraftDirty]);
+
+  const sessionChoices = choicesByInterview[choicesKey];
+  const note = activeObject?.userDescription;
+  const hasChoices = useMemo(
+    () => hasNewChoices({ messages, note }, sessionChoices, activeStory),
+    [messages, note, sessionChoices, activeStory]
+  );
+  const hasUnsavedCard = findUnsavedWork(card, [], savedStories) === 'changes';
   // A waiting story stays open to the owner whatever they do next, as if it were saved.
   const unsavedWork = findUnsavedWork(
-    activeStory,
+    card,
     messages,
-    waitingStories.some((s) => isSameVersion(s, activeStory)) ? waitingStories : savedStories
+    waitingStories.some((s) => isSameVersion(s, activeStory)) ? waitingStories : savedStories,
+    hasChoices
   );
   const wouldLoseSomething = unsavedWork !== null || waitingStories.length > 0;
 
   /** Does something that gives up the current card or interview. Asks first when that loses work. */
   const leaveFor = (go: () => void) => {
-    // Answers that are being written into a story are not lost: the finished story waits.
-    if (!unsavedWork || (unsavedWork === 'answers' && isSynthesizing)) go();
+    // Answers and choices that are being written into a story are not lost: the finished story waits.
+    const isOnItsWay = isSynthesizing && (unsavedWork === 'answers' || unsavedWork === 'choices');
+    if (!unsavedWork || isOnItsWay) go();
     else setLeaving({ work: unsavedWork, go, toOtherPage: false });
   };
 
@@ -625,7 +700,8 @@ export function App() {
 
   const handleNavigate = (target: AppView) => {
     // An unsaved card is asked about when it is left. An interview is not: the page leads back to it.
-    if (isOtherPage(target) && !isOtherPage(view) && unsavedWork && unsavedWork !== 'answers') {
+    const isCardUnsaved = unsavedWork === 'changes' || unsavedWork === 'new-card';
+    if (isOtherPage(target) && !isOtherPage(view) && unsavedWork && isCardUnsaved) {
       setLeaving({ work: unsavedWork, go: () => setView(target), toOtherPage: true });
       return;
     }
@@ -641,15 +717,17 @@ export function App() {
   };
 
   const handleSaveAndLeave = () => {
-    if (!activeStory || !leaving) return;
+    if (!card || !leaving) return;
     setLeaving(null);
-    if (!handleSaveStoryToCollection(activeStory)) {
+    if (isDraftDirty) handleUpdateActiveStory(card);
+    setCardDraft(null);
+    if (!handleSaveStoryToCollection(card)) {
       // The browser storage is full, and the card page says so.
       setView('story-card');
       return;
     }
-    // The card is safe now. Answers given after it was written may not be.
-    const left = findUnsavedWork(activeStory, messages, [activeStory]);
+    // The card is safe now. Answers and choices made after it was written may not be.
+    const left = findUnsavedWork(card, messages, [card], hasChoices);
     if (left && !leaving.toOtherPage) setLeaving({ ...leaving, work: left });
     else leaving.go();
   };
@@ -697,18 +775,22 @@ export function App() {
         )}
         {unsavedWork && activeObject && isOtherPage(view) && (
           <div className="calm-notice-banner app-notice" id="unfinished-notice" role="status">
-            <span>
-              {unsavedWork === 'answers'
-                ? `Your answers about “${activeObject.name}” aren’t in a card yet.`
-                : `Your card about “${activeObject.name}” isn’t saved yet.`}
-            </span>
+            <span>{UNFINISHED[unsavedWork].text(activeObject.name)}</span>
             <button
               type="button"
               className="btn-ghost"
-              onClick={() => setView(unsavedWork === 'answers' ? 'conversation' : 'story-card')}
+              onClick={() => setView(UNFINISHED[unsavedWork].view)}
             >
-              {unsavedWork === 'answers' ? 'Back to the interview' : 'Back to the card'}
+              {UNFINISHED[unsavedWork].back}
             </button>
+          </div>
+        )}
+        {busyStory && writingIds.includes(busyStory.id) && isOtherPage(view) && (
+          <div className="calm-notice-banner app-notice" id="story-busy-notice" role="status">
+            <span>
+              A new version of your story about “{busyStory.objectName}” is being written. You can
+              open it in a moment.
+            </span>
           </div>
         )}
         {view === 'landing' && (
@@ -716,7 +798,7 @@ export function App() {
             aiService={aiService}
             onStartStory={() => setView('choose-object')}
             onQuickSelectObject={(object) => leaveFor(() => void handleStartWithObject(object))}
-            onOpenExampleStory={() => leaveFor(handleOpenExampleStory)}
+            onOpenExampleStory={() => openCard(EXAMPLE_STORY, handleOpenExampleStory)}
           />
         )}
 
@@ -753,7 +835,7 @@ export function App() {
             activeEngineMode={activeEngineMode}
             calmNotice={calmNotice}
             hasExistingDraft={Boolean(activeStory)}
-            hasManualEditsOnDraft={Boolean(activeStory?.hasManualEdits)}
+            hasManualEditsOnDraft={Boolean(card?.hasManualEdits)}
             onDismissNotice={() => setCalmNotice(null)}
             onSendMessage={handleSendUserMessage}
             onGenerateStory={() => {
@@ -820,6 +902,8 @@ export function App() {
             isSavedInCollection={isCurrentStorySaved}
             hasUnsavedChanges={hasUnsavedCard}
             storageError={storageError}
+            draft={cardDraft}
+            onChangeDraft={setCardDraft}
             onUpdateStory={handleUpdateActiveStory}
             onSaveToCollection={handleSaveStoryToCollection}
             onDeleteFromCollection={handleDeleteStoryFromCollection}
@@ -832,7 +916,7 @@ export function App() {
           <CollectionPage
             stories={savedStories}
             cloudSynced={cloudSyncActive && savedStories.every((s) => s.cloudSyncedAt)}
-            onOpenStory={(story) => leaveFor(() => handleOpenSavedStory(story))}
+            onOpenStory={(story) => openCard(story)}
             onStartNewStory={() => setView('choose-object')}
           />
         )}

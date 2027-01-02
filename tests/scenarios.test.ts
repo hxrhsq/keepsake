@@ -57,9 +57,9 @@ describe('P1 · Reference conversation scenarios (Local Simulation Mode)', () =>
         expect(textContainsPhrase([story.title, ...story.people, ...story.places].join('\n'), forbidden)).toBe(false);
       }
       expect(story.title).toBe(`The ${scenario.object.name}`);
-      // Every sentence is there, except a "Yes." at the start. Short answers share a paragraph.
+      // Every sentence is there. Short answers share a paragraph.
       const count = (text: string) => splitStorySentences(text).length;
-      expect(count(story.body)).toBe(scenario.userTurns.reduce((sum, turn) => sum + count(turn.replace(/^Yes\. /, '')), 0));
+      expect(count(story.body)).toBe(scenario.userTurns.reduce((sum, turn) => sum + count(turn), 0));
     });
   }
 
