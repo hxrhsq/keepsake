@@ -24,7 +24,7 @@ export const STANDARD_QUESTIONS = [
   'What else would you like to tell me about that?',
   'Who or what should not be left out of this story?',
   'Where do you keep me these days?',
-  'Is there anything you would like to add before you make your card?',
+  'Is there anything you would like to add before you write your story?',
 ];
 
 export const STANDARD_QUESTION_NOTICE =

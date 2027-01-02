@@ -79,7 +79,7 @@ describe('What the site says about its AI', () => {
     renderToStaticMarkup(
       createElement(LandingPage, { aiService, onStartStory: () => {}, onQuickSelectObject: () => {}, onOpenExampleStory: () => {} })
     );
-  const conversation = (aiRecipient: string | null, messages = [OPENING]) =>
+  const conversation = (aiRecipient: string | null, messages = [OPENING], openNotice: 'photo' | null = null) =>
     renderToStaticMarkup(
       createElement(ConversationPage, {
         object: CUSTOM,
@@ -89,7 +89,7 @@ describe('What the site says about its AI', () => {
         isLookingAtPhoto: false,
         aiRecipient,
         dataNotice: '',
-        openNotice: null,
+        openNotice,
         demoDisclosure: null,
         onAnswerNotice: () => {},
         onReviewPhotoDetail: () => {},
@@ -126,5 +126,12 @@ describe('What the site says about its AI', () => {
     expect(conversation(null, [])).not.toContain('without live AI');
     expect(conversation(null)).toContain('<span>Built-in questions</span>');
     expect(conversation('Google Gemini, an external AI service')).not.toMatch(/built-in questions/i);
+  });
+
+  it('names no mode before the interview has started', () => {
+    expect(conversation('Google Gemini, an external AI service', [], 'photo')).toContain('This photo will be sent to Google Gemini');
+    for (const html of [conversation('Google Gemini, an external AI service', [], 'photo'), conversation(null, [])]) {
+      expect(html).not.toContain('mode-indicator-row');
+    }
   });
 });

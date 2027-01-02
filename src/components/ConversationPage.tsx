@@ -148,17 +148,17 @@ export function ConversationPage({
             onClick={handleRequestGenerateStory}
             title={
               userTurnCount === 0
-                ? 'Share at least one answer before compiling your story card'
-                : 'Compile your answers into an archival story card'
+                ? 'Answer at least one question first'
+                : 'You look over your sentences first, then your story is written'
             }
           >
             <Feather size={15} />
             <span>
               {isSynthesizing
-                ? 'Compiling card...'
+                ? 'Writing your story…'
                 : hasExistingDraft
-                  ? 'Recompile Story Card'
-                  : 'Compile Story Card'}
+                  ? 'Write my story again'
+                  : 'Write my story'}
             </span>
           </button>
 
@@ -170,7 +170,7 @@ export function ConversationPage({
               onClick={onViewExistingDraft}
             >
               <BookOpen size={15} />
-              <span>Open Story Card</span>
+              <span>Open my card</span>
             </button>
           )}
         </div>
@@ -215,13 +215,16 @@ export function ConversationPage({
             : 'Your card is built from what you say here. You can check every line before you keep it.'}
         </p>
 
-        <div className="mode-indicator-row" aria-label="Story engine status">
-          <span
-            className={`mode-dot ${activeEngineMode === 'live-llm' ? 'live' : 'sim'}`}
-            aria-hidden="true"
-          />
-          <span>{getUnobtrusiveModeLabel(activeEngineMode)}</span>
-        </div>
+        {/* Before the first message it is not yet decided who asks the questions. */}
+        {messages.length > 0 && !isNoticeOpen && (
+          <div className="mode-indicator-row" aria-label="Story engine status">
+            <span
+              className={`mode-dot ${activeEngineMode === 'live-llm' ? 'live' : 'sim'}`}
+              aria-hidden="true"
+            />
+            <span>{getUnobtrusiveModeLabel(activeEngineMode)}</span>
+          </div>
+        )}
       </aside>
 
       <section className="dialogue-sheet" aria-label={`Conversation with ${object.name}`}>
@@ -368,7 +371,7 @@ export function ConversationPage({
               placeholder={
                 userTurnCount === 0
                   ? 'Your answer, or “I don’t remember”'
-                  : 'Add a detail, or compile your card'
+                  : 'Add a detail, or choose “Write my story”'
               }
               value={draftInput}
               onChange={(e) => setDraftInput(e.target.value)}

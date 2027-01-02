@@ -35,6 +35,12 @@ export function titleFor(name: string): string {
     : `The ${typed}`;
 }
 
+/** True for "The Old Camera" and "Old Camera": showing both would say the same thing twice. */
+export function isOnlyObjectName(title: string, objectName: string): boolean {
+  const plain = (text: string) => text.trim().replace(/^the\s+/i, '').toLowerCase();
+  return plain(title) === plain(objectName);
+}
+
 export function withIndefiniteArticle(name: string): string {
   const cleaned = name.trim();
   if (!cleaned) return 'an old keepsake';

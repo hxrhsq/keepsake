@@ -103,7 +103,7 @@ const LAST_QUESTIONS: Question[] = [
   WHERE_NOW,
   WHO_COMES_TO_MIND,
   { text: 'What should someone know about me fifty years from now?', isPlayful: true },
-  { text: 'Is there anything you’d like to add before you write your card?' },
+  { text: 'Is there anything you’d like to add before you write your story?' },
 ];
 const GENTLE_QUESTIONS: Question[] = [
   { text: 'Is there one small thing you’d like the card to hold on to?' },
@@ -112,9 +112,9 @@ const GENTLE_QUESTIONS: Question[] = [
 const EASY_QUESTIONS: Question[] = [WHERE_NOW, WHY_KEPT, WHO_COMES_TO_MIND];
 
 const CLOSINGS = [
-  'That’s all I wanted to ask. You can write your card whenever you like, or tell me more.',
-  'Thank you. That’s kept too. Your card is ready when you are.',
-  'I’m still listening. There’s no hurry with the card.',
+  'That’s all I wanted to ask. You can write your story whenever you like, or tell me more.',
+  'Thank you. That’s kept too. We can write your story when you’re ready.',
+  'I’m still listening. There’s no hurry with the story.',
 ];
 
 const REPLIES = [
@@ -273,7 +273,7 @@ export function builtInReply(
     latest.length > 220
       ? 'Thank you for telling me all of that.'
       : answers.length === 5
-        ? 'Thank you. That’s enough for a card, whenever you like.'
+        ? 'Thank you. That’s enough for a story, whenever you like.'
         : isShort
           ? ''
           : REPLIES[answers.length % REPLIES.length];

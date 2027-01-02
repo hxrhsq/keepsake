@@ -291,6 +291,20 @@ describe('Before we write: answers like "Yes."', () => {
   });
 });
 
+describe('The small line above the title', () => {
+  const kickerOf = (story: Partial<KeepsakeStory>) =>
+    renderCard({ ...EXAMPLE_STORY, ...story }).match(/story-meta-kicker">(.*?)<span class="archival-verify-stamp/)![1];
+
+  it('names the object only when the title does not already', () => {
+    for (const title of ['Old Camera', 'The Old Camera']) {
+      const kicker = kickerOf({ objectName: 'Old Camera', title });
+      expect(kicker).not.toContain('Old Camera');
+      expect(kicker).toContain('2026');
+    }
+    expect(kickerOf({ objectName: 'Old Camera', title: 'The Old Camera & Maine' })).toContain('Old Camera');
+  });
+});
+
 describe('Before we write: the owner\u2019s choices', () => {
   it('keeps every sentence when nothing is touched', () => {
     expect(textsOf(MESSAGES, [])).toEqual([
