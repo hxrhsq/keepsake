@@ -15,27 +15,35 @@ const personMessages = EXAMPLE_STORY.conversation.filter((m) => m.sender === 'pe
 const everythingThePersonSaid = personMessages.map((m) => m.text).join('\n');
 
 describe('Preloaded example card', () => {
-  it.each(EXAMPLE_STORY_PROVENANCE_LINES)('traces "$text" to the message it cites', (line) => {
+  // Word check only: it catches added details, not words rearranged into a new meaning.
+  it.each(EXAMPLE_STORY_PROVENANCE_LINES)('finds the words of "$text" in the message it cites', (line) => {
     const source = personMessages.find((m) => m.id === line.sourceMessageId);
     expect(source, `No person message with ID ${line.sourceMessageId}`).toBeDefined();
     // The object's own name ("bear") is the only word the person did not have to say.
     expect(allContentWordsPresent(line.text, `${source!.text} ${EXAMPLE_OBJECT.name}`)).toBe(true);
   });
 
-  it('traces the title, introduction, and people to the sample conversation', () => {
+  it('keeps who did what in line 2 the same as in its source message', () => {
+    const line = EXAMPLE_STORY_PROVENANCE_LINES[1];
+    const source = personMessages.find((m) => m.id === line.sourceMessageId)!.text;
+
+    expect(source).toMatch(/^Mom dragged you everywhere until your feet wore through\./);
+    expect(line.text).toMatch(/^Mom dragged him everywhere until his feet wore through,/);
+
+    expect(source).toMatch(/\. Rose stitched them up at the kitchen table\.$/);
+    expect(line.text).toMatch(/, and Rose stitched them up at the kitchen table\.$/);
+  });
+
+  it('finds the words of the title, introduction, and people in the sample conversation', () => {
     const evidence = `${everythingThePersonSaid} ${EXAMPLE_OBJECT.name}`;
     for (const text of [EXAMPLE_STORY.title, EXAMPLE_STORY.introduction, ...EXAMPLE_STORY.people]) {
       expect(allContentWordsPresent(text, evidence), text).toBe(true);
     }
   });
 
-  it('passes the same story verification as a user story', () => {
+  it('passes story verification with the title, introduction, and body the app stores', () => {
     const result = verifyStoryAgainstRecord(
-      {
-        title: EXAMPLE_STORY.title,
-        introduction: EXAMPLE_STORY.introduction,
-        body: EXAMPLE_STORY_PROVENANCE_LINES.map((line) => line.text).join('\n\n'),
-      },
+      EXAMPLE_STORY,
       extractConfirmedMemoryRecord(EXAMPLE_STORY.conversation),
       EXAMPLE_OBJECT.name
     );

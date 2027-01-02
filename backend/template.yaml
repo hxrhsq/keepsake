@@ -16,6 +16,13 @@ Parameters:
       Amazon Bedrock model invoked via Converse: a foundation model ID available in
       the stack's Region, or a US cross-region inference profile ID (us.*). The IAM
       policy below does not cover eu.*, apac.* or global.* profiles.
+    # The value goes into IAM resource ARNs, so wildcards must be rejected. Geographic
+    # prefixes are two letters, apac, global or us-gov; only us. is supported.
+    AllowedPattern: '^(us\.)?(?!([a-z]{2}|apac|global|us-gov)\.)[a-z0-9-]+\.[A-Za-z0-9.:-]+$'
+    ConstraintDescription: >-
+      Use a foundation model ID (amazon.nova-pro-v1:0) or a US inference profile ID
+      (us.amazon.nova-pro-v1:0). Wildcards, ARNs and other geographic prefixes are
+      not accepted.
   ModelProvider:
     Type: String
     AllowedValues: ['bailian', 'bedrock']

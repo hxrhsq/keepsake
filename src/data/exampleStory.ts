@@ -25,7 +25,8 @@ export const EXAMPLE_OBJECT: KeepsakeObject = {
 /**
  * Every line restates the person's message it cites in `sourceMessageId`.
  * "Photo" marks a line that can also be seen in the photo on the card.
- * tests/exampleStory.test.ts checks each line against its source.
+ * tests/exampleStory.test.ts checks that each line's words appear in its source;
+ * it cannot check meaning in general, so re-read both when changing a line.
  */
 export const EXAMPLE_STORY_PROVENANCE_LINES: StoryProvenanceLine[] = [
   {
@@ -40,7 +41,7 @@ export const EXAMPLE_STORY_PROVENANCE_LINES: StoryProvenanceLine[] = [
   },
   {
     label: 'Photo',
-    text: 'He sits on a wooden windowsill beside a linen curtain, the stitches still showing on his feet.',
+    text: 'The bear sits on a wooden windowsill beside a linen curtain, the stitches still showing on his feet.',
     sourceMessageId: 'example-msg-6',
   },
 ];

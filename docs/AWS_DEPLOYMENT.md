@@ -1,6 +1,6 @@
 # Keepsake AWS Deployment Guide
 
-> **Current Status:** The backend is **deployed**: on 2027-01-02, `GET /health` on the live API returned `200`. That check shows only that API Gateway and the Lambda function respond. It does not show which model provider is active or how well live model responses work, and neither has been verified. The automated tests use mocks, not live AWS services. When `VITE_KEEPSAKE_API_BASE_URL` is not set, the frontend runs in **Local Simulation Mode** and indicates that mode.
+> **Current Status:** The backend is **deployed but not yet reliable**. On 2027-01-02, `GET /health` returned `200`, but in a 7-call test of the production backend 3 calls returned `200` and 4 returned `502`, on `/reply` and `/story/synthesize`. Reliability work is under way. Which model provider answered those calls has not been verified. The automated tests use mocks, not live services. When `VITE_KEEPSAKE_API_BASE_URL` is not set, the frontend runs in **Local Simulation Mode** and indicates that mode.
 
 ---
 
@@ -14,14 +14,18 @@ Amazon API Gateway (HTTP API, CORS + Rate Throttling)
   │
   ▼
 AWS Lambda (Node.js 22, IAM Execution Role, Request Validation, Zero PII Logging)
-  │  Converse API (IAM SigV4) + Stage A/B Evidence Verification
+  │  Stage A/B Evidence Verification
   ▼
-Amazon Bedrock (Amazon Nova Pro or configured inference profile), or Alibaba Cloud Bailian Qwen fallback (MODEL_PROVIDER=bailian)
+One model provider, chosen by the operator with ModelProvider:
+  ├── bailian (default): Alibaba Cloud Bailian, Qwen models (HTTPS, API key)
+  └── bedrock: Amazon Bedrock, Nova Pro or another configured model (Converse API, IAM SigV4)
 
 Optional Cloud Persistence (EnableCloudPersistence=true):
   ├── Amazon S3 (Private encrypted bucket + presigned PUT/GET URLs for custom object photos)
   └── Amazon DynamoDB (On-demand table, PK: clientId, SK: storyId)
 ```
+
+The backend never switches providers by itself. If the chosen provider fails, the request fails, and the frontend continues in Local Simulation Mode. To change provider, deploy again with a different `ModelProvider`.
 
 ---
 
@@ -58,6 +62,8 @@ All routes live under your API Gateway stage URL (e.g. `https://<api-id>.execute
 
 ## Real Bedrock Local Evaluation & Live UI Testing (Before Deploying)
 
+This section is for the Bedrock option. To run the same commands against Qwen, set `MODEL_PROVIDER=bailian` and `DASHSCOPE_API_KEY` in your shell instead of the Bedrock variables.
+
 Once you have AWS credentials with `bedrock:InvokeModel` permission in your shell (via `aws configure`, AWS SSO, or temporary env vars):
 
 ### 1. Run the 3-Scenario Automated Bedrock Evaluation
@@ -92,7 +98,8 @@ VITE_KEEPSAKE_API_BASE_URL=http://localhost:8787 npm run dev
 ### Prerequisites
 - AWS CLI configured (`aws configure`) with permission to deploy CloudFormation, Lambda, API Gateway, IAM (and S3/DynamoDB if enabling cloud persistence).
 - AWS SAM CLI installed (`sam --version`).
-- Model access enabled in **Amazon Bedrock** in your target region (e.g., `us-east-1`).
+- For Qwen (the default): an Alibaba Cloud Bailian (DashScope) API key.
+- For Bedrock only: model access enabled in **Amazon Bedrock** in your target region (e.g., `us-east-1`).
 
 ### 1. Build the Backend
 
@@ -106,6 +113,37 @@ This runs strict TypeScript type-checking (`tsc -p tsconfig.json --noEmit`) and 
 
 ### 2. Deploy with AWS SAM
 
+`ModelProvider` decides which model service the backend calls. Use one of the two options below.
+
+#### Option A: Alibaba Cloud Qwen (default)
+
+In Bash, read the key into a variable without showing it, then deploy:
+
+```bash
+read -rsp 'DashScope API key: ' BAILIAN_API_KEY; echo
+
+sam deploy \
+  --template-file template.yaml \
+  --stack-name keepsake-backend \
+  --capabilities CAPABILITY_IAM \
+  --resolve-s3 \
+  --parameter-overrides \
+    AllowedOrigin=https://your-keepsake-domain.com \
+    ModelProvider=bailian \
+    BailianApiKey="$BAILIAN_API_KEY" \
+    EnableCloudPersistence=true
+
+unset BAILIAN_API_KEY
+```
+
+> **Protect the key.** Never commit it, and do not type it directly into the `sam deploy` command, because your shell history would keep it. If you use `sam deploy --guided`, do not save the key to `samconfig.toml`: that file is not in `.gitignore`.
+
+`BailianApiKey` is empty by default. Without it the stack still deploys and `/health` still returns `200`, but every AI route returns `502`. The model is `qwen-plus` unless you also set `BailianModelId`.
+
+#### Option B: Amazon Bedrock
+
+This option needs Bedrock model access on your AWS account. It uses the Lambda function's IAM role, so there is no API key.
+
 ```bash
 sam deploy \
   --template-file template.yaml \
@@ -114,6 +152,7 @@ sam deploy \
   --resolve-s3 \
   --parameter-overrides \
     AllowedOrigin=https://your-keepsake-domain.com \
+    ModelProvider=bedrock \
     BedrockModelId=us.amazon.nova-pro-v1:0 \
     EnableCloudPersistence=true
 ```
@@ -123,9 +162,9 @@ sam deploy \
 - **US cross-region inference profile** (`us.*`, the default): the role may invoke that profile, and its foundation model in `us-east-1`, `us-east-2` and `us-west-2` (plus `us-west-1` when the stack runs there), only through that profile. These are the [destination Regions AWS lists for Nova Pro](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-pro.html); check the list again if you change the model.
 - **Foundation model** (for example `amazon.nova-pro-v1:0`): the role may invoke that model in the stack's own Region.
 
-`eu.*`, `apac.*` and `global.*` profiles need their own destination Regions added to `template.yaml` first. An existing stack gets a changed policy only when you deploy it again.
+`eu.*`, `apac.*` and `global.*` profiles are rejected; supporting one means adding its destination Regions to the policy in `template.yaml`. An existing stack gets a changed policy only when you deploy it again.
 
-Set `EnableCloudPersistence=false` if you only want Bedrock AI endpoints and browser `localStorage`.
+With either option, set `EnableCloudPersistence=false` if you only want the AI endpoints and browser `localStorage`.
 
 ### 3. Connect the Frontend
 

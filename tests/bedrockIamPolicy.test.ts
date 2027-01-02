@@ -93,6 +93,32 @@ describe('Bedrock IAM policy in backend/template.yaml', () => {
     expect(model.Condition).toBeUndefined();
   });
 
+  it('accepts only the two supported model ID forms, so no wildcard reaches the policy', () => {
+    const allowed = new RegExp(template.Parameters.BedrockModelId.AllowedPattern);
+    for (const id of [
+      template.Parameters.BedrockModelId.Default,
+      'amazon.nova-pro-v1:0',
+      'us.anthropic.claude-sonnet-4-5-20250929-v1:0',
+    ]) {
+      expect(allowed.test(id), id).toBe(true);
+    }
+    for (const id of [
+      '',
+      '*',
+      'us.*',
+      'amazon.*',
+      'us.amazon.*',
+      'amazon.nova-pro-v1:?',
+      'us.amazon',
+      'eu.amazon.nova-pro-v1:0',
+      'apac.amazon.nova-pro-v1:0',
+      'global.anthropic.claude-sonnet-4-5-20250929-v1:0',
+      'arn:aws:bedrock:us-east-1::foundation-model/amazon.nova-pro-v1:0',
+    ]) {
+      expect(allowed.test(id), id).toBe(false);
+    }
+  });
+
   it('grants only bedrock:InvokeModel and never a wildcard resource', () => {
     for (const modelId of ['us.amazon.nova-pro-v1:0', 'amazon.nova-pro-v1:0']) {
       for (const statement of bedrockStatements('us-east-1', modelId)) {
