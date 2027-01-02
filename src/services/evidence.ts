@@ -209,26 +209,6 @@ export function relationshipGroupsIn(text: string): Set<string> {
   return groups;
 }
 
-const EMOTION_TERMS = [
-  'felt', 'feel', 'feeling', 'happy', 'happiness', 'sad', 'sadness', 'cried', 'cry', 'tears',
-  'heartbroken', 'heartbreak', 'joy', 'joyful', 'grateful', 'gratitude', 'proud', 'pride',
-  'nostalgic', 'nostalgia', 'love', 'loved', 'miss', 'missed', 'smile', 'smiled', 'laugh',
-  'laughed', 'laughing', 'grief', 'grieve', 'lonely', 'angry', 'scared', 'afraid', 'excited',
-  'thrilled', 'devastated', 'overjoyed', 'tender', 'ache', 'longing', 'bittersweet',
-];
-
-export const EMOTION_STEMS = new Set(EMOTION_TERMS.map((t) => stemWord(t)));
-
-export function emotionStemsIn(text: string): string[] {
-  const found: string[] = [];
-  for (const word of normalizeForEvidence(text).split(' ')) {
-    if (!word) continue;
-    const stem = stemWord(word);
-    if (EMOTION_STEMS.has(stem) && !found.includes(stem)) found.push(stem);
-  }
-  return found;
-}
-
 export function knownPlacesIn(text: string): string[] {
   const found: string[] = [];
   for (const place of KNOWN_PLACES) {
@@ -239,9 +219,4 @@ export function knownPlacesIn(text: string): string[] {
 
 export function numbersIn(text: string): string[] {
   return Array.from(new Set(text.match(/\b\d+(?:s)?\b/g) ?? [])).map((n) => n.replace(/s$/, ''));
-}
-
-/** Drops a leading possessive like "my"/"our" so "my dad" and "dad" compare equal. */
-export function stripPossessive(value: string): string {
-  return normalizeForEvidence(value).replace(/^(?:my|our|the|a|an)\s+/, '');
 }

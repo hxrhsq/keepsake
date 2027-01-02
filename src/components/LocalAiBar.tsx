@@ -29,11 +29,14 @@ export function LocalAiBar({ apiBaseUrl, isRecording }: LocalAiBarProps) {
 
   useEffect(() => {
     if (!isRecording) return;
-    const title = document.title;
-    document.title = line;
-    return () => {
-      document.title = title;
+    // The app sets a title of its own on every page, so this one is put back each time.
+    const keepLine = () => {
+      if (document.title !== line) document.title = line;
     };
+    keepLine();
+    const observer = new MutationObserver(keepLine);
+    observer.observe(document.head, { childList: true, characterData: true, subtree: true });
+    return () => observer.disconnect();
   }, [isRecording, line]);
 
   if (isRecording) return null;

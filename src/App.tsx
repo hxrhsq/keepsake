@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { BeforeWeWritePage } from './components/BeforeWeWritePage';
 import { ChooseObjectPage } from './components/ChooseObjectPage';
 import { CollectionPage } from './components/CollectionPage';
@@ -25,6 +25,7 @@ import {
   wordsForReply,
   writeReviewedStory,
 } from './services/beforeWeWrite';
+import { applyDraft, isDraftChanged, type CardDraft } from './services/cardDraft';
 import { cloudStorySync } from './services/cloudSync';
 import { demoDisclosureOf } from './services/demoLabel';
 import { leaveFamily, useFamilyRoute } from './services/familyRoute';
@@ -43,8 +44,8 @@ import {
   persistSavedStories,
   upsertStoryInCollection,
 } from './services/storage';
-import { findUnsavedWork, type UnsavedWork } from './services/unsavedWork';
-import { addWaitingStory, isSameVersion } from './services/waitingStories';
+import { findUnsavedWork, hasNewChoices, type UnsavedWork } from './services/unsavedWork';
+import { addWaitingStory, isSameVersion, newestVersionOf } from './services/waitingStories';
 import type {
   AppView,
   ConversationMessage,
@@ -62,6 +63,30 @@ const AI_SERVICE_WAIT_MS = 2500;
 const isOtherPage = (view: AppView) =>
   view === 'landing' || view === 'choose-object' || view === 'collection';
 
+/** What the other pages say about unsaved work, and where their button leads back to. */
+const UNFINISHED: Record<UnsavedWork, { text: (name: string) => string; back: string; view: AppView }> = {
+  answers: {
+    text: (name) => `Your answers about “${name}” aren’t in a card yet.`,
+    back: 'Back to the interview',
+    view: 'conversation',
+  },
+  choices: {
+    text: (name) => `What you left out or reworded about “${name}” isn’t in the card yet.`,
+    back: 'Back to your sentences',
+    view: 'before-we-write',
+  },
+  changes: {
+    text: (name) => `Your card about “${name}” isn’t saved yet.`,
+    back: 'Back to the card',
+    view: 'story-card',
+  },
+  'new-card': {
+    text: (name) => `Your card about “${name}” isn’t saved yet.`,
+    back: 'Back to the card',
+    view: 'story-card',
+  },
+};
+
 function makeId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
@@ -69,11 +94,19 @@ function makeId(prefix: string): string {
 export function App() {
   const familyRoute = useFamilyRoute();
   const isFamilyOpen = familyRoute !== null;
+  /** The family pages lie over the rest of the app, so going anywhere else leaves them first. */
+  const fromFamily = (go: () => void) => {
+    if (isFamilyOpen) leaveFamily();
+    go();
+  };
   const [view, setView] = useState<AppView>('landing');
   const viewRef = useRef(view);
   // A finished story that the owner has not seen yet, because they left while it was written.
   // It holds its own conversation, so it can be opened even after another interview began.
   const [waitingStories, setWaitingStories] = useState<KeepsakeStory[]>([]);
+  // Cards of which a new version is being written, and the one the owner tried to open meanwhile.
+  const [writingIds, setWritingIds] = useState<string[]>([]);
+  const [busyStory, setBusyStory] = useState<KeepsakeStory | null>(null);
   const [savedStories, setSavedStories] = useState<KeepsakeStory[]>(() =>
     loadSavedStories()
   );
@@ -83,6 +116,8 @@ export function App() {
   const [isObjectThinking, setIsObjectThinking] = useState(false);
   const [isSynthesizing, setIsSynthesizing] = useState(false);
   const [activeStory, setActiveStory] = useState<KeepsakeStory | null>(null);
+  // What is typed in the card's edit form and not saved.
+  const [cardDraft, setCardDraft] = useState<CardDraft | null>(null);
   const [activeEngineMode, setActiveEngineMode] = useState<EngineExecutionMode>(
     storyEngine.configuredMode
   );
@@ -102,6 +137,10 @@ export function App() {
     about: 'photo' | 'words';
     service: AiServiceInfo;
   } | null>(null);
+  // Set while a reopened card could go on with AI. Its earlier words stay here until the owner agrees.
+  const [aiOffer, setAiOffer] = useState<AiServiceInfo | null>(null);
+  // Interviews that the owner wants without AI, by their first message.
+  const staysLocalRef = useRef(new Set<string>());
   const [analyzePhoto, setAnalyzePhoto] = useState(true);
   const [isLookingAtPhoto, setIsLookingAtPhoto] = useState(false);
   // One analysis per photo, including ones still running and ones that failed.
@@ -128,7 +167,7 @@ export function App() {
 
   // The owner's choices on "Before we write", by interview, so they survive going back.
   const [choicesByInterview, setChoicesByInterview] = useState<Record<string, OwnerChoice[]>>({});
-  // How long each interview was when the owner last settled something in it.
+  // How long each interview was when the owner was last on "Before we write".
   const [reviewedCounts, setReviewedCounts] = useState<Record<string, number>>({});
   const choicesKey = interviewKey(messages);
   const ownerChoices = choicesByInterview[choicesKey] ?? activeStory?.ownerChoices ?? [];
@@ -239,8 +278,11 @@ export function App() {
     setIsSynthesizing(false);
     setIsLookingAtPhoto(false);
     setOpenNotice(null);
+    setAiOffer(null);
     setCalmNotice(null);
     setStorageError(null);
+    setCardDraft(null);
+    setBusyStory(null);
     talkTo(null);
     return session.begin();
   };
@@ -261,7 +303,7 @@ export function App() {
       handleOpenSavedStory(savedCopy);
       return;
     }
-    void resumeInterview(beginSession());
+    void offerAi(beginSession(), EXAMPLE_STORY.conversation);
     setActiveObject(EXAMPLE_OBJECT);
     setActiveStory(EXAMPLE_STORY);
     setMessages(EXAMPLE_STORY.conversation);
@@ -292,15 +334,29 @@ export function App() {
     setActiveEngineMode(mode);
     if (storyEngine.hasBackend) return;
     setAiService('off');
+    setAiOffer(null);
     setInterviewService(null);
   };
 
-  /** A reopened card: the notice appears by the reply box, before the next answer. */
-  const resumeInterview = async (isCurrent: () => boolean) => {
+  /**
+   * A reopened card goes on without AI. Its words may have been written when nothing was sent,
+   * so the conversation first asks whether they may go to the AI together with the next answer.
+   */
+  const offerAi = async (isCurrent: () => boolean, conversation: ConversationMessage[]) => {
     setActiveEngineMode('contextual-simulation');
+    if (staysLocalRef.current.has(interviewKey(conversation))) return;
     const service = await askAiService();
-    if (!service || !isCurrent()) return;
-    talkTo(service);
+    if (service && isCurrent()) setAiOffer(service);
+  };
+
+  const answerAiOffer = (isAccepted: boolean) => {
+    if (!aiOffer) return;
+    setAiOffer(null);
+    if (!isAccepted) {
+      staysLocalRef.current.add(interviewKey(messages));
+      return;
+    }
+    talkTo(aiOffer);
     setActiveEngineMode('live-llm');
   };
 
@@ -356,6 +412,7 @@ export function App() {
         timestamp: new Date().toISOString(),
         photoObservationIds: result.data.photo_detail_ids ?? [],
       };
+      if (withoutAi) staysLocalRef.current.add(openingMsg.id);
       setMessages([openingMsg]);
     } catch {
       if (isCurrent()) setCalmNotice(CALM_FALLBACK_NOTICE);
@@ -396,9 +453,14 @@ export function App() {
         // A dismissed detail can change the card, and the family archive compares versions by this.
         ...(status === 'dismissed' ? { updatedAt: new Date().toISOString() } : {}),
       };
-      if (toCheck.length > 0) {
+      const inDraft =
+        status === 'dismissed' && card && card !== activeStory
+          ? removeDetailFromStory(card, reviewed, activeObject.userDescription).toCheck
+          : [];
+      const mention = [...inDraft, ...toCheck][0];
+      if (mention) {
         setCalmNotice(
-          `You edited this story card, so it was not changed. It may still mention the detail you removed: “${toCheck[0]}”`
+          `You edited this story card, so it was not changed. It may still mention the detail you removed: “${mention}”`
         );
       }
       if (status === 'dismissed' && isCurrentStorySaved) {
@@ -473,6 +535,10 @@ export function App() {
     requestInFlightRef.current = true;
     setIsSynthesizing(true);
     setCalmNotice(null);
+    // The conversation page asked before replacing what was typed.
+    setCardDraft(null);
+    const rewrittenId = activeStory?.id;
+    if (rewrittenId) setWritingIds((ids) => [...ids, rewrittenId]);
 
     try {
       const result = await writeReviewedStory(storyEngine, {
@@ -501,11 +567,17 @@ export function App() {
       if (result.fallbackNotice) {
         setCalmNotice(result.fallbackNotice);
       }
-      setActiveStory(nextStory);
+      // Whoever is editing the card at this moment keeps it. The new version waits.
+      if (!isEditingRef.current) {
+        setActiveStory(nextStory);
+        // The story also holds what was left out by default, so both must agree from here on.
+        setChoicesByInterview((prev) => takeStoryChoices(prev, nextStory));
+      }
       if (viewRef.current === 'before-we-write') setView('story-card');
     } catch {
       if (isCurrent()) setCalmNotice(CALM_FALLBACK_NOTICE);
     } finally {
+      if (rewrittenId) setWritingIds((ids) => ids.filter((id) => id !== rewrittenId));
       if (isCurrent()) {
         setIsSynthesizing(false);
         requestInFlightRef.current = false;
@@ -553,7 +625,9 @@ export function App() {
   };
 
   const handleOpenSavedStory = (story: KeepsakeStory) => {
-    void resumeInterview(beginSession());
+    // Here and not in the button, so a question about unsaved work appears over the family page.
+    if (isFamilyOpen) leaveFamily();
+    void offerAi(beginSession(), story.conversation ?? []);
     setActiveStory(story);
     setChoicesByInterview((prev) => takeStoryChoices(prev, story));
 
@@ -600,7 +674,7 @@ export function App() {
   const openWaitingStory = (story: KeepsakeStory) => {
     if (isSameVersion(story, activeStory)) {
       stopWaiting(story);
-      setView('story-card');
+      fromFamily(() => setView('story-card'));
       return;
     }
     leaveFor(() => {
@@ -609,19 +683,52 @@ export function App() {
     });
   };
 
-  const hasUnsavedCard = findUnsavedWork(activeStory, [], savedStories) === 'changes';
+  /** Opens a card in its newest version. `open` is for a card that needs more than that. */
+  const openCard = (story: KeepsakeStory, open = () => handleOpenSavedStory(story)) => {
+    const newest = newestVersionOf(story, waitingStories, writingIds);
+    if (!newest) {
+      // Still in the session that writes it: back to that page. Otherwise a line says so.
+      if (isSynthesizing && activeStory?.id === story.id) fromFamily(() => setView('before-we-write'));
+      else {
+        setBusyStory(story);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+      return;
+    }
+    if (newest === story) leaveFor(open);
+    else openWaitingStory(newest);
+  };
+
+  // The open card as the owner sees it, with what is typed in its edit form.
+  const isDraftDirty = Boolean(cardDraft && activeStory && isDraftChanged(cardDraft, activeStory));
+  const card = isDraftDirty && cardDraft && activeStory ? applyDraft(cardDraft, activeStory) : activeStory;
+  const isEditingRef = useRef(false);
+  useEffect(() => {
+    isEditingRef.current = isDraftDirty;
+  }, [isDraftDirty]);
+
+  const sessionChoices = choicesByInterview[choicesKey];
+  const note = activeObject?.userDescription;
+  const hasChoices = useMemo(
+    () => hasNewChoices({ messages, note }, sessionChoices, activeStory),
+    [messages, note, sessionChoices, activeStory]
+  );
+  const hasUnsavedCard = findUnsavedWork(card, [], savedStories) === 'changes';
   // A waiting story stays open to the owner whatever they do next, as if it were saved.
   const unsavedWork = findUnsavedWork(
-    activeStory,
+    card,
     messages,
-    waitingStories.some((s) => isSameVersion(s, activeStory)) ? waitingStories : savedStories
+    waitingStories.some((s) => isSameVersion(s, activeStory)) ? waitingStories : savedStories,
+    hasChoices
   );
+  // What is being written into a story is not lost by leaving: the finished story waits. Only text
+  // typed into the edit form meanwhile is not in it.
+  const isOnItsWay = isSynthesizing && !isDraftDirty;
   const wouldLoseSomething = unsavedWork !== null || waitingStories.length > 0;
 
   /** Does something that gives up the current card or interview. Asks first when that loses work. */
   const leaveFor = (go: () => void) => {
-    // Answers that are being written into a story are not lost: the finished story waits.
-    if (!unsavedWork || (unsavedWork === 'answers' && isSynthesizing)) go();
+    if (!unsavedWork || isOnItsWay) go();
     else setLeaving({ work: unsavedWork, go, toOtherPage: false });
   };
 
@@ -635,7 +742,8 @@ export function App() {
 
   const handleNavigate = (target: AppView) => {
     // An unsaved card is asked about when it is left. An interview is not: the page leads back to it.
-    if (isOtherPage(target) && !isOtherPage(view) && unsavedWork && unsavedWork !== 'answers') {
+    const isCardUnsaved = unsavedWork === 'changes' || unsavedWork === 'new-card';
+    if (isOtherPage(target) && !isOtherPage(view) && unsavedWork && isCardUnsaved && !isOnItsWay) {
       setLeaving({ work: unsavedWork, go: () => setView(target), toOtherPage: true });
       return;
     }
@@ -651,15 +759,17 @@ export function App() {
   };
 
   const handleSaveAndLeave = () => {
-    if (!activeStory || !leaving) return;
+    if (!card || !leaving) return;
     setLeaving(null);
-    if (!handleSaveStoryToCollection(activeStory)) {
+    if (isDraftDirty) handleUpdateActiveStory(card);
+    setCardDraft(null);
+    if (!handleSaveStoryToCollection(card)) {
       // The browser storage is full, and the card page says so.
       fromFamily(() => setView('story-card'));
       return;
     }
-    // The card is safe now. Answers given after it was written may not be.
-    const left = findUnsavedWork(activeStory, messages, [activeStory]);
+    // The card is safe now. Answers and choices made after it was written may not be.
+    const left = findUnsavedWork(card, messages, [card], hasChoices);
     if (left && !leaving.toOtherPage) setLeaving({ ...leaving, work: left });
     else leaving.go();
   };
@@ -675,17 +785,13 @@ export function App() {
     activeStory && savedStories.some((s) => s.id === activeStory.id)
   );
 
-  const namedService = openNotice?.service ?? interviewService;
-
-  /** The family pages lie over the rest of the app, so going anywhere else leaves them first. */
-  const fromFamily = (go: () => void) => {
-    if (familyRoute) leaveFamily();
-    go();
-  };
+  // Not while an answer is on its way: that one was given without AI.
+  const isAiOffered = aiOffer !== null && !isObjectThinking && !isSynthesizing;
+  const namedService = openNotice?.service ?? (isAiOffered ? aiOffer : interviewService);
 
   return (
     <div className="app-shell">
-      {/* DEV is false in every build, so this never reaches the public site. */}
+      {/* A normal build leaves this out: only the development server has both settings. */}
       {import.meta.env.DEV && import.meta.env.VITE_KEEPSAKE_LOCAL_AI && (
         <LocalAiBar
           apiBaseUrl={import.meta.env.VITE_KEEPSAKE_API_BASE_URL}
@@ -704,7 +810,7 @@ export function App() {
           {waitingStories.map((story) => (
             <div className="calm-notice-banner app-notice" key={story.id}>
               <span>Your story about “{story.objectName}” is ready.</span>
-              <button type="button" className="btn-ghost" onClick={() => fromFamily(() => openWaitingStory(story))}>
+              <button type="button" className="btn-ghost" onClick={() => openWaitingStory(story)}>
                 Open it
               </button>
             </div>
@@ -713,18 +819,22 @@ export function App() {
       )}
       {unsavedWork && activeObject && (isFamilyOpen || isOtherPage(view)) && (
         <div className="calm-notice-banner app-notice" id="unfinished-notice" role="status">
-          <span>
-            {unsavedWork === 'answers'
-              ? `Your answers about “${activeObject.name}” aren’t in a card yet.`
-              : `Your card about “${activeObject.name}” isn’t saved yet.`}
-          </span>
+          <span>{UNFINISHED[unsavedWork].text(activeObject.name)}</span>
           <button
             type="button"
             className="btn-ghost"
-            onClick={() => fromFamily(() => setView(unsavedWork === 'answers' ? 'conversation' : 'story-card'))}
+            onClick={() => fromFamily(() => setView(UNFINISHED[unsavedWork].view))}
           >
-            {unsavedWork === 'answers' ? 'Back to the interview' : 'Back to the card'}
+            {UNFINISHED[unsavedWork].back}
           </button>
+        </div>
+      )}
+      {busyStory && writingIds.includes(busyStory.id) && (isFamilyOpen || isOtherPage(view)) && (
+        <div className="calm-notice-banner app-notice" id="story-busy-notice" role="status">
+          <span>
+            A new version of your story about “{busyStory.objectName}” is being written. You can
+            open it in a moment.
+          </span>
         </div>
       )}
 
@@ -732,18 +842,18 @@ export function App() {
         <FamilyArchivePage
           route={familyRoute}
           browserStories={savedStories}
-          onOpenStory={(story) => leaveFor(() => fromFamily(() => handleOpenSavedStory(story)))}
+          onOpenStory={(story) => openCard(story)}
           onNavigate={(target) => fromFamily(() => handleNavigate(target))}
         />
       )}
-      {/* Hidden, not removed: a card that is being edited is still there on the way back. */}
+      {/* Hidden, not removed: what is open behind a family page is still there on the way back. */}
       <div className="main-stage" hidden={isFamilyOpen}>
         {view === 'landing' && (
           <LandingPage
             aiService={aiService}
             onStartStory={() => setView('choose-object')}
             onQuickSelectObject={(object) => leaveFor(() => void handleStartWithObject(object))}
-            onOpenExampleStory={() => leaveFor(handleOpenExampleStory)}
+            onOpenExampleStory={() => openCard(EXAMPLE_STORY, handleOpenExampleStory)}
           />
         )}
 
@@ -767,9 +877,12 @@ export function App() {
             aiRecipient={namedService && describeAiService(namedService)}
             dataNotice={namedService?.dataNotice ?? ''}
             demoDisclosure={demoDisclosureOf(activeStory)}
-            openNotice={openNotice?.about ?? null}
+            openNotice={openNotice?.about ?? (isAiOffered ? 'earlier-words' : null)}
             onAnswerNotice={(answer) => {
-              if (!openNotice) return;
+              if (!openNotice) {
+                answerAiOffer(answer !== 'without-ai');
+                return;
+              }
               void handleStartWithObject(openNotice.object, {
                 usePhoto: answer === 'with-photo',
                 withoutAi: answer === 'without-ai',
@@ -780,11 +893,12 @@ export function App() {
             activeEngineMode={activeEngineMode}
             calmNotice={calmNotice}
             hasExistingDraft={Boolean(activeStory)}
-            hasManualEditsOnDraft={Boolean(activeStory?.hasManualEdits)}
+            hasManualEditsOnDraft={Boolean(card?.hasManualEdits)}
             onDismissNotice={() => setCalmNotice(null)}
             onSendMessage={handleSendUserMessage}
             onGenerateStory={() => {
               setCalmNotice(null);
+              setReviewedCounts((prev) => ({ ...prev, [choicesKey]: messages.length }));
               setView('before-we-write');
             }}
             onViewExistingDraft={() => {
@@ -810,7 +924,7 @@ export function App() {
           !hasUnsavedCard &&
           !activeStory?.cloudSyncedAt && (
             <p className="not-ai-card-note" id="not-synced-note" role="status">
-              This version is saved on this device only, not in your cloud archive.
+              This version is saved on this device only, not in your cloud copy.
             </p>
           )}
         {view === 'story-card' &&
@@ -819,7 +933,7 @@ export function App() {
           !hasUnsavedCard &&
           settledCopyOf(activeStory) !== activeStory && (
             <p className="not-ai-card-note" id="settled-copy-note" role="status">
-              Your cloud archive has only the sentences you settled on. What you left out or
+              Your cloud copy has only the sentences you settled on. What you left out or
               reworded stays in this browser, as you first said it.
             </p>
           )}
@@ -833,7 +947,6 @@ export function App() {
             notice={calmNotice}
             onChangeChoices={(choices) => {
               setChoicesByInterview((prev) => ({ ...prev, [choicesKey]: choices }));
-              setReviewedCounts((prev) => ({ ...prev, [choicesKey]: messages.length }));
             }}
             onWriteStory={handleGenerateStory}
             onBack={() => setView('conversation')}
@@ -847,6 +960,8 @@ export function App() {
             isSavedInCollection={isCurrentStorySaved}
             hasUnsavedChanges={hasUnsavedCard}
             storageError={storageError}
+            draft={cardDraft}
+            onChangeDraft={setCardDraft}
             onUpdateStory={handleUpdateActiveStory}
             onSaveToCollection={handleSaveStoryToCollection}
             onDeleteFromCollection={handleDeleteStoryFromCollection}
@@ -859,7 +974,7 @@ export function App() {
           <CollectionPage
             stories={savedStories}
             cloudSynced={cloudSyncActive && savedStories.every((s) => s.cloudSyncedAt)}
-            onOpenStory={(story) => leaveFor(() => handleOpenSavedStory(story))}
+            onOpenStory={(story) => openCard(story)}
             onStartNewStory={() => setView('choose-object')}
           />
         )}

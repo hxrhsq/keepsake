@@ -72,7 +72,10 @@ export function BeforeWeWritePage({
   // The text field is gone once the editor closes, so focus returns to the button that opened it.
   useEffect(() => {
     if (editor || !editedIdRef.current) return;
-    document.getElementById(`edit-${editedIdRef.current}`)?.focus();
+    const button = document.getElementById(`edit-${editedIdRef.current}`);
+    const group = button?.closest('details');
+    if (group) group.open = true;
+    button?.focus();
     editedIdRef.current = null;
   }, [editor]);
 
@@ -112,6 +115,8 @@ export function BeforeWeWritePage({
   const closeEditor = (id: string) => {
     editedIdRef.current = id;
     setEditor(null);
+    // Another row may be open by now, which hides the buttons of this one.
+    if (rest.some((s) => s.statement.id === id)) setOpenRowId(id);
   };
 
   const renderSentence = (sentence: ReviewSentence, isRow = false) => {

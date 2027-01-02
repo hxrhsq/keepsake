@@ -29,11 +29,13 @@ With `{"available":false}`, a setting is missing and AI is off. With an error su
 
 **Why this order:** the site is published as soon as `main` changes, but the backend is deployed by hand. An older backend may send visitors' words to another AI provider, and cannot say to which. The site checks this too: it sends nothing to an AI until the backend has named Google Gemini, and runs in Local Simulation Mode instead. So in the wrong order, visitors would get a site without AI.
 
+**Do not go back to an older backend while AI is on.** The site asks who receives the words at the start of every interview, but not during one. Answers in an interview that is already running would go to the older backend and its AI provider. To undo a release, first turn AI off (`GeminiPaidTierConfirmed=no`), wait until open interviews have ended, and then replace the backend.
+
 **Releasing the site alone, without live AI,** is therefore possible: it works with the backend code on `main` at `5fc60d7`, and `tests/mainBackend.test.ts` checks this against a copy of that code. The backend is deployed by hand, so the one that runs may be older; this was not checked. Cards and photos are still saved, listed and deleted there, but it drops what it does not know: the owner's choices, their note, photo details, the text before edits, and the demo label. When the owner left out or reworded something, the site therefore sends that backend a copy of the card with only the settled sentences. The browser keeps the complete card. It also refuses cards with more than 40 messages or 64 KB, which the card then shows as not synced.
 
 ---
 
-> **Current Status:** The backend is **deployed but not yet reliable**. On 2027-01-02, `GET /health` returned `200`, but in a 7-call test of the production backend 3 calls returned `200` and 4 returned `502`, on `/reply` and `/story/synthesize`. Reliability work is under way. Which model provider answered those calls has not been verified. The automated tests use mocks, not live services. When `VITE_KEEPSAKE_API_BASE_URL` is not set, the frontend runs in **Local Simulation Mode** and indicates that mode.
+> **Current Status:** On 2027-01-02, the backend that was running then answered `GET /health` with `200`, but 4 of 7 test calls failed with `502`, on `/reply` and `/story/synthesize`. That AI code has since been replaced. The new backend described here **has not been deployed yet, and has not been tried against the real Gemini**. The automated tests use made-up model answers. The first release of the site runs without live AI. When `VITE_KEEPSAKE_API_BASE_URL` is not set, the frontend runs in **Local Simulation Mode** and indicates that mode.
 
 ---
 
@@ -116,6 +118,7 @@ Logs have one line for each try that failed (`keepsake_ai_attempt`): the task, t
    - The per-address limits (30 requests and 6 photos a minute) are counted **separately in each Lambda instance**, so they slow down abuse but do not cap it.
    - Spending is capped by the [daily limit](#daily-limit), which counts for all instances together.
    - Lambda enforces a 64 KB body limit (about 700 KB on `/photos/observe`, 350 KB on `/stories/save`), max 40 messages per AI request (400 in a saved story), max 2,000 characters per message, strict photo MIME/size bounds (2 MB), and soft per-IP rate limiting.
+   - Two limits that an owner can reach: AI writes a story from at most 40 answers, the note included, and after that the card is made of the owner's own sentences. A card with more than 12,000 characters of text is not saved to the cloud. The app says so in both cases.
 4. **Privacy-Safe Logging**: Error logs emit only the route, the error class, a fixed reason code and the provider's HTTP status—never user memories, photos, conversation transcripts or provider messages.
 
 ---

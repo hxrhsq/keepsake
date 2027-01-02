@@ -25,7 +25,6 @@
     "../src/services/promptArchitecture.ts",
     "../src/services/modelValidation.ts",
     "../src/services/photoObservations.ts",
-    "../src/services/storyVerifier.ts",
     "../tests/fixtures/conversationScenarios.ts"
   ]
 }

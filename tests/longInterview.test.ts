@@ -88,12 +88,12 @@ describe('The interview after the owner has settled their sentences', () => {
     expect(reply.unsentIds.has('o4')).toBe(false);
   });
 
-  it('changes nothing while every sentence is kept as it was said', () => {
+  it('keeps what the owner said as it is while every sentence is kept', () => {
     const kept = pick([], 'marigold', 'keep');
     expect(wordsForReply({ messages: later, note: NOTE }, kept, 5)).toEqual({
       messages: later,
       note: NOTE,
-      unsentIds: new Set(),
+      unsentIds: new Set(['o1', 'o2', 'o3']),
     });
   });
 

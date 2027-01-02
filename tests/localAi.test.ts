@@ -150,6 +150,17 @@ describe('The local API', () => {
     expect(body).toContain('quota_used_up');
   });
 
+  it('has a limit without being asked for one', () => {
+    const source = readFileSync('backend/scripts/local-ai.ts', 'utf8');
+    expect(source).toMatch(/const DEFAULT_MAX_CALLS = 200;/);
+    expect(source).toMatch(/limit === undefined \? DEFAULT_MAX_CALLS/);
+  });
+
+  it('is not the only local server that refuses other websites: dev:api does too', () => {
+    const source = readFileSync('backend/scripts/local-api.ts', 'utf8');
+    expect(source).toMatch(/serveLocally\(\{ handle, port, allowedOrigin \}\)/);
+  });
+
   it('refuses other websites', async () => {
     const google = vi.fn(async () => answer());
     const { url } = await start(google as unknown as typeof fetch);
