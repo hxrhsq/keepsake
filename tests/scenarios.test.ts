@@ -3,6 +3,7 @@ import type { ConversationMessage } from '../src/types/keepsake';
 import { ContextualSimulatedEngine } from '../src/services/contextualSimulator';
 import { textContainsPhrase } from '../src/services/evidence';
 import { extractConfirmedMemoryRecord } from '../src/services/memoryExtractor';
+import { splitStorySentences } from '../src/services/sentenceSplitter';
 import { CONVERSATION_SCENARIOS } from './fixtures/conversationScenarios';
 
 /**
@@ -55,9 +56,10 @@ describe('P1 · Reference conversation scenarios (Local Simulation Mode)', () =>
         }
         expect(textContainsPhrase([story.title, ...story.people, ...story.places].join('\n'), forbidden)).toBe(false);
       }
-      expect(story.title).toBe(scenario.object.name);
-      // Every sentence is there, in order: one paragraph for each answer.
-      expect(story.body.split('\n\n')).toHaveLength(scenario.userTurns.length);
+      expect(story.title).toBe(`The ${scenario.object.name}`);
+      // Every sentence is there, except a "Yes." at the start. Short answers share a paragraph.
+      const count = (text: string) => splitStorySentences(text).length;
+      expect(count(story.body)).toBe(scenario.userTurns.reduce((sum, turn) => sum + count(turn.replace(/^Yes\. /, '')), 0));
     });
   }
 

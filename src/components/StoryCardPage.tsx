@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import { DEMO_STORY_DISCLOSURE } from '../data/exampleStory';
+import { isOnlyObjectName } from '../services/retelling';
 import { formatEditorialDate } from '../services/storage';
 import { rememberTextBeforeEdits, traceStory } from '../services/storyTrace';
 import type { KeepsakeStory } from '../types/keepsake';
@@ -113,7 +114,9 @@ export function StoryCardPage({
         : story.body;
     const lines = [
       story.title,
-      `${story.objectName} · ${formatEditorialDate(story.createdAt)}`,
+      isOnlyObjectName(story.title, story.objectName)
+        ? formatEditorialDate(story.createdAt)
+        : `${story.objectName} · ${formatEditorialDate(story.createdAt)}`,
       '',
       story.introduction ? `${story.introduction}\n` : '',
       storyText,
@@ -202,8 +205,12 @@ export function StoryCardPage({
           {!isEditing ? (
             <>
               <div className="story-meta-kicker">
-                <span>{story.objectName}</span>
-                <span className="meta-dot">·</span>
+                {!isOnlyObjectName(story.title, story.objectName) && (
+                  <>
+                    <span>{story.objectName}</span>
+                    <span className="meta-dot">·</span>
+                  </>
+                )}
                 <span>{formatEditorialDate(story.createdAt)}</span>
                 <span className="archival-verify-stamp" id="story-archival-stamp">
                   <BookOpen size={13} />
@@ -240,7 +247,7 @@ export function StoryCardPage({
                     </div>
                   ) : (
                     <div className="index-cell-value" style={{ color: 'var(--ink-muted)' }}>
-                      None mentioned
+                      None listed
                     </div>
                   )}
                 </div>
@@ -257,7 +264,7 @@ export function StoryCardPage({
                     </div>
                   ) : (
                     <div className="index-cell-value" style={{ color: 'var(--ink-muted)' }}>
-                      None mentioned
+                      None listed
                     </div>
                   )}
                 </div>

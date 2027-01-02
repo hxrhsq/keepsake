@@ -43,7 +43,7 @@ function getUnobtrusiveModeLabel(mode: EngineExecutionMode): string {
     case 'fallback-simulation':
       return 'Not written by AI (fallback)';
     default:
-      return 'Local simulation';
+      return 'Built-in questions';
   }
 }
 
@@ -72,7 +72,8 @@ export function ConversationPage({
   const isNoticeOpen = openNotice !== null;
   const [draftInput, setDraftInput] = useState('');
   const [showOverwritePrompt, setShowOverwritePrompt] = useState(false);
-  const endOfMessagesRef = useRef<HTMLDivElement | null>(null);
+  const composerRef = useRef<HTMLFormElement | null>(null);
+  const hasAnsweredHereRef = useRef(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const userTurnCount = messages.filter((m) => m.sender === 'person').length;
@@ -81,17 +82,21 @@ export function ConversationPage({
     isObjectThinking || isSynthesizing || isNoticeOpen;
   const canGenerateStory = userTurnCount >= 1 && !isObjectThinking && !isSynthesizing;
 
+  // After each turn the reply box is in view with the new question right above it, ready to type.
+  // Until the first answer the page stays at the top, where the interview is introduced.
   useEffect(() => {
-    endOfMessagesRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [messages.length, isObjectThinking]);
+    if (!hasAnsweredHereRef.current) return;
+    composerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    if (!isComposerDisabled) textareaRef.current?.focus({ preventScroll: true });
+  }, [messages.length, isComposerDisabled]);
 
   const handleSend = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     const trimmed = draftInput.trim();
     if (!trimmed || isComposerDisabled) return;
     setDraftInput('');
+    hasAnsweredHereRef.current = true;
     onSendMessage(trimmed);
-    setTimeout(() => textareaRef.current?.focus(), 20);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -148,17 +153,17 @@ export function ConversationPage({
             onClick={handleRequestGenerateStory}
             title={
               userTurnCount === 0
-                ? 'Share at least one answer before compiling your story card'
-                : 'Compile your answers into an archival story card'
+                ? 'Answer at least one question first'
+                : 'You look over your sentences first, then your story is written'
             }
           >
             <Feather size={15} />
             <span>
               {isSynthesizing
-                ? 'Compiling card...'
+                ? 'Writing your story…'
                 : hasExistingDraft
-                  ? 'Recompile Story Card'
-                  : 'Compile Story Card'}
+                  ? 'Write my story again'
+                  : 'Write my story'}
             </span>
           </button>
 
@@ -170,7 +175,7 @@ export function ConversationPage({
               onClick={onViewExistingDraft}
             >
               <BookOpen size={15} />
-              <span>Open Story Card</span>
+              <span>Open my card</span>
             </button>
           )}
         </div>
@@ -215,18 +220,28 @@ export function ConversationPage({
             : 'Your card is built from what you say here. You can check every line before you keep it.'}
         </p>
 
-        <div className="mode-indicator-row" aria-label="Story engine status">
-          <span
-            className={`mode-dot ${activeEngineMode === 'live-llm' ? 'live' : 'sim'}`}
-            aria-hidden="true"
-          />
-          <span>{getUnobtrusiveModeLabel(activeEngineMode)}</span>
-        </div>
+        {/* Before the first message it is not yet decided who asks. In an example nobody did. */}
+        {messages.length > 0 && !isNoticeOpen && !demoDisclosure && (
+          <div className="mode-indicator-row" aria-label="Story engine status">
+            <span
+              className={`mode-dot ${activeEngineMode === 'live-llm' ? 'live' : 'sim'}`}
+              aria-hidden="true"
+            />
+            <span>{getUnobtrusiveModeLabel(activeEngineMode)}</span>
+          </div>
+        )}
       </aside>
 
       <section className="dialogue-sheet" aria-label={`Conversation with ${object.name}`}>
         <div className="dialogue-scroll">
           <DemoDisclosure text={demoDisclosure} />
+          {/* Waits for the first message: until then the app is still asking who would answer. */}
+          {!aiRecipient && !demoDisclosure && messages.length > 0 && (
+            <p className="ai-disclosure builtin-note" id="builtin-questions-note">
+              The object is asking built-in questions, without live AI. What you write is not sent to
+              an AI. It becomes your card, in your own words.
+            </p>
+          )}
           {isNoticeOpen && (
             <section className="photo-panel" aria-labelledby="photo-notice-heading">
               <h2 id="photo-notice-heading" className="photo-panel-heading">
@@ -321,10 +336,9 @@ export function ConversationPage({
             </div>
           )}
 
-          <div ref={endOfMessagesRef} />
         </div>
 
-        <form onSubmit={handleSend} className="dialogue-composer">
+        <form ref={composerRef} onSubmit={handleSend} className="dialogue-composer">
           {calmNotice && (
             <div className="calm-notice-banner" role="status">
               <span>{calmNotice}</span>
@@ -361,7 +375,7 @@ export function ConversationPage({
               placeholder={
                 userTurnCount === 0
                   ? 'Your answer, or “I don’t remember”'
-                  : 'Add a detail, or compile your card'
+                  : 'Add a detail, or choose “Write my story”'
               }
               value={draftInput}
               onChange={(e) => setDraftInput(e.target.value)}

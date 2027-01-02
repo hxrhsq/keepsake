@@ -3,6 +3,7 @@
  * Nothing here adds a word the owner did not say, except the object's name.
  */
 import { splitStorySentences } from './sentenceSplitter';
+
 function isPluralObjectName(name: string): boolean {
   return /\b(boots|shoes|keys|glasses|earrings|gloves|jeans|scissors|binoculars|skates|records|letters|photos|postcards|tickets)\b/i.test(
     name.trim()
@@ -11,15 +12,44 @@ function isPluralObjectName(name: string): boolean {
 
 const BELONGS_TO = /^.*['’]s\s+(?=\S)/;
 
+/** Words that need no capital inside a sentence. Any other word may be a name, so it keeps its own. */
+const COMMON_WORDS = new Set(
+  ('old new little big small tiny vintage antique wooden silver gold golden brass red blue green black white brown ' +
+    'pink yellow leather straw wool cotton handmade handwritten childhood favorite favourite first last lucky broken ' +
+    'camera film jacket coat vinyl record watch wristwatch coffee tea mug cup postcard toy teddy bear letter ring ' +
+    'necklace bracelet brooch locket book notebook diary guitar piano violin radio clock lamp chair box tin bag ' +
+    'suitcase hat cap scarf dress shirt sweater tie boots shoes hiking sewing machine key keys photo photos letters ' +
+    'postcards records glasses gloves knife pen pan pot bowl spoon plate quilt blanket pillow doll ball bicycle bike ' +
+    'baseball glove ticket tickets concert map compass umbrella mirror frame vase candle apron cookbook recipe card')
+    .split(' ')
+);
+
+const insideSentence = (name: string) =>
+  name.replace(/\p{L}[\p{L}'’]*/gu, (word) => (COMMON_WORDS.has(word.toLowerCase()) ? word.toLowerCase() : word));
+
+/** "The Old Camera", but "My old camera" and "Grandpa's watch" stay as the owner typed them. */
+export function titleFor(name: string): string {
+  const typed = name.trim();
+  return /^(?:my|our|his|her|their|the|a|an)\s/i.test(typed) || BELONGS_TO.test(typed)
+    ? typed.charAt(0).toUpperCase() + typed.slice(1)
+    : `The ${typed}`;
+}
+
+/** True for "The Old Camera" and "Old Camera": showing both would say the same thing twice. */
+export function isOnlyObjectName(title: string, objectName: string): boolean {
+  const plain = (text: string) => text.trim().replace(/^the\s+/i, '').toLowerCase();
+  return plain(title) === plain(objectName);
+}
+
 export function withIndefiniteArticle(name: string): string {
   const cleaned = name.trim();
   if (!cleaned) return 'an old keepsake';
   if (/^(a|an|the|my|our)\s+/i.test(cleaned)) {
-    return cleaned.charAt(0).toLowerCase() + cleaned.slice(1);
+    return insideSentence(cleaned.charAt(0).toLowerCase() + cleaned.slice(1));
   }
   // "Grandfather's Wristwatch" already says whose it is.
   if (BELONGS_TO.test(cleaned)) return cleaned;
-  const lower = cleaned.toLowerCase();
+  const lower = insideSentence(cleaned);
   if (isPluralObjectName(cleaned)) return lower;
   const article = /^[aeiou]/i.test(lower) ? 'an' : 'a';
   return `${article} ${lower}`;
@@ -31,8 +61,8 @@ function toObjectNounPhrase(name: string, firstMention: boolean): string {
   if (!firstMention) {
     return plural ? 'them' : 'it';
   }
-  const stripped = cleaned.replace(BELONGS_TO, '').replace(/^(a|an|the|my|our)\s+/i, '').toLowerCase();
-  return plural ? `these ${stripped}` : `this ${stripped}`;
+  const stripped = cleaned.replace(BELONGS_TO, '').replace(/^(a|an|the|my|our)\s+/i, '');
+  return `${plural ? 'these' : 'this'} ${insideSentence(stripped)}`;
 }
 
 function toSubjectNounPhrase(name: string, firstMention: boolean): string {

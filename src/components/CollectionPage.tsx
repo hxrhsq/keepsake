@@ -1,4 +1,5 @@
 import { Info, Plus } from 'lucide-react';
+import { isOnlyObjectName } from '../services/retelling';
 import { formatEditorialDate } from '../services/storage';
 import type { KeepsakeStory } from '../types/keepsake';
 
@@ -80,7 +81,7 @@ export function CollectionPage({
                 </span>
               )}
               <div className="archive-card-kicker">
-                <span>{story.objectName}</span>
+                {!isOnlyObjectName(story.title, story.objectName) && <span>{story.objectName}</span>}
                 <span>{formatEditorialDate(story.createdAt)}</span>
               </div>
               <h2 className="archive-card-title">{story.title}</h2>

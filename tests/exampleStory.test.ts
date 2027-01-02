@@ -7,9 +7,11 @@ import {
   EXAMPLE_STORY,
   EXAMPLE_STORY_PROVENANCE_LINES,
 } from '../src/data/exampleStory';
+import { simulateStory } from '../src/services/contextualSimulator';
 import { allContentWordsPresent } from '../src/services/evidence';
 import { extractConfirmedMemoryRecord } from '../src/services/memoryExtractor';
 import { verifyStoryAgainstRecord } from '../src/services/storyVerifier';
+import { CONVERSATION_SCENARIOS } from './fixtures/conversationScenarios';
 
 const personMessages = EXAMPLE_STORY.conversation.filter((m) => m.sender === 'person');
 const everythingThePersonSaid = personMessages.map((m) => m.text).join('\n');
@@ -53,6 +55,16 @@ describe('Preloaded example card', () => {
   it('has an adult narrator, who says so in the conversation', () => {
     expect(everythingThePersonSaid).toContain('forty-five now');
     expect(EXAMPLE_STORY.introduction).toContain('forty-five');
+  });
+
+  // Edit, Copy Text and print all use these texts.
+  it('has no source labels in any text, in the example or in a simulated story', () => {
+    const simulated = CONVERSATION_SCENARIOS.map(({ object, userTurns }) =>
+      simulateStory(object, userTurns.map((text, i) => ({ id: `u${i}`, sender: 'person', text, timestamp: '' })))
+    );
+    for (const { title, introduction, body } of [EXAMPLE_STORY, ...simulated]) {
+      expect(`${title}\n${introduction}\n${body}`).not.toMatch(/\[[^\]]*\]/);
+    }
   });
 
   it('keeps the fictional-demo disclosure and a bundled photo', () => {

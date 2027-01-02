@@ -16,6 +16,7 @@ import {
   interviewKey,
   settleStatements,
   takeStoryChoices,
+  wordsForReply,
   writeReviewedStory,
 } from '../src/services/beforeWeWrite';
 import type { ConversationMessage, KeepsakeStory, OwnerChoice } from '../src/types/keepsake';
@@ -211,6 +212,96 @@ describe('Before we write: what the story step receives', () => {
     const typed = [msg('u1', 'person', 'It was my dad\u2019s\nHe lived in Reno\nWe kept it')];
     const choices = choose([], 'Reno', 'leave-out', undefined, typed);
     expect(messagesForStory({ messages: typed }, settleStatements({ messages: typed }, choices))[0].text).toBe('It was my dad\u2019s\nWe kept it');
+  });
+});
+
+describe('Before we write: answers like "Yes."', () => {
+  const SHORT = [
+    msg('u1', 'person', 'My dad bought you in Chicago.'),
+    msg('u2', 'person', 'Yes.'),
+    msg('u3', 'person', "No, I don't know. Thanks!"),
+  ];
+  const CAMERA_WORDS = 'My dad bought you in Chicago.';
+  const actionsOf = (messages: ConversationMessage[], choices: OwnerChoice[] = [], previous?: KeepsakeStory) =>
+    listReviewSentences({ messages }, choices, previous).map((s) => s.action);
+  const writeShort = (choices: OwnerChoice[], previousStory: KeepsakeStory | null = null) =>
+    writeReviewedStory(new ResilientStoryEngine({ simulatorDelayMs: 0 }), { object: CAMERA, messages: SHORT, choices, previousStory });
+  const screen = (messages: ConversationMessage[], choices: OwnerChoice[] = []) =>
+    renderToStaticMarkup(createElement(BeforeWeWritePage, { ...SCREEN_PROPS, messages, choices }));
+
+  it.each(['Yes.', 'no', 'Thanks.', 'That is all.', 'That’s it, thanks.', "I don't know.", 'Nothing really.', 'Ok. Done.', 'I’m not sure, though.'])(
+    'starts left out: %s',
+    (text) => expect(new Set(actionsOf([msg('u1', 'person', text)]))).toEqual(new Set(['leave-out']))
+  );
+
+  it.each(['In 1984.', 'Mom.', 'Yes, Mom.', 'A gift.', 'No, my sister.', 'Coffee.', "Mom bought it. I don't know when.", "I don't know his name.", 'Thanks to my uncle.', 'Nothing fancy.'])(
+    'stays in: %s',
+    (text) => expect(actionsOf([msg('u1', 'person', text)])).not.toContain('leave-out')
+  );
+
+  it('stays off the card, and the choice is saved with it', async () => {
+    const { data } = await writeShort([]);
+    expect(data.body).toBe('My dad bought this old camera in Chicago.');
+    expect(data.ownerChoices?.map((c) => c.action)).toEqual(['leave-out', 'leave-out', 'leave-out']);
+    const reopened = listReviewSentences({ messages: SHORT }, data.ownerChoices!, asSaved(data));
+    expect(reopened.map((s) => [s.action, s.isNew])).toEqual([[undefined, false], ['leave-out', false], ['leave-out', false], ['leave-out', false]]);
+  });
+
+  it('comes back when the owner keeps it, also after more answers', async () => {
+    const kept = choose([], 'Yes.', 'keep', undefined, SHORT);
+    const later = [...SHORT, msg('u4', 'person', 'It hangs by the door.'), msg('u5', 'person', 'Ok')];
+    expect(actionsOf(later, kept)).toEqual([undefined, 'keep', 'leave-out', 'leave-out', undefined, 'leave-out']);
+    const { data } = await writeShort(kept);
+    expect(data.body).toContain('Yes.');
+    expect(actionsOf(later, data.ownerChoices, asSaved(data))[1]).toBe('keep');
+  });
+
+  it('changes nothing for a card that already used the answer', async () => {
+    const { data } = await writeShort([]);
+    // As saved before short answers started as left out.
+    const old = asSaved({ ...data, ownerChoices: [], ownerStatements: listReviewSentences({ messages: SHORT }, []).map((s) => s.statement) });
+    expect(actionsOf(SHORT, [], old)).toEqual([undefined, undefined, undefined, undefined]);
+    expect((await writeShort([], old)).data.body).toContain('Yes.');
+  });
+
+  it('is still heard in the interview, unless the owner left it out', () => {
+    const later = [...MESSAGES, msg('u3', 'person', 'Yes.'), msg('u4', 'person', "I don't know.")];
+    const heard = (choices: OwnerChoice[]) =>
+      wordsForReply({ messages: later }, choices, MESSAGES.length).messages.filter((m) => m.sender === 'person').map((m) => m.text);
+    const choices = choose([], 'zeppelin', 'leave-out');
+    expect(heard(choices).slice(-2)).toEqual(['Yes.', "I don't know."]);
+    expect(heard(choices).join(' ')).not.toContain('zeppelin');
+    expect(heard(choose(choices, 'Yes.', 'leave-out', undefined, later))).not.toContain('Yes.');
+  });
+
+  it('is counted in the folded line and can be kept with one click', () => {
+    const html = screen(SHORT);
+    expect(html).toContain('1 sentence we’ll use as you said it · 3 short answers are left out');
+    expect(html).toContain('aria-label="Keep: Yes."');
+    expect(html).toContain(`aria-label="Change: ${CAMERA_WORDS}"`);
+    expect(html).not.toContain('Worth a look');
+  });
+
+  it('leaves nothing to write when there is nothing else', () => {
+    const html = screen([SHORT[1]]);
+    expect(html).toContain('1 short answer is left out');
+    expect(html).toContain('Everything is left out. Go back and tell a little more');
+    expect(html).toMatch(/id="write-story-btn"[^>]*disabled/);
+    expect(html).not.toContain('you can go ahead');
+  });
+});
+
+describe('The small line above the title', () => {
+  const kickerOf = (story: Partial<KeepsakeStory>) =>
+    renderCard({ ...EXAMPLE_STORY, ...story }).match(/story-meta-kicker">(.*?)<span class="archival-verify-stamp/)![1];
+
+  it('names the object only when the title does not already', () => {
+    for (const title of ['Old Camera', 'The Old Camera']) {
+      const kicker = kickerOf({ objectName: 'Old Camera', title });
+      expect(kicker).not.toContain('Old Camera');
+      expect(kicker).toContain('2026');
+    }
+    expect(kickerOf({ objectName: 'Old Camera', title: 'The Old Camera & Maine' })).toContain('Old Camera');
   });
 });
 

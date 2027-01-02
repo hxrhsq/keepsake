@@ -713,6 +713,7 @@ export function App() {
         )}
         {view === 'landing' && (
           <LandingPage
+            aiService={aiService}
             onStartStory={() => setView('choose-object')}
             onQuickSelectObject={(object) => leaveFor(() => void handleStartWithObject(object))}
             onOpenExampleStory={() => leaveFor(handleOpenExampleStory)}
