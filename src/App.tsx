@@ -128,6 +128,10 @@ export function App() {
     about: 'photo' | 'words';
     service: AiServiceInfo;
   } | null>(null);
+  // Set while a reopened card could go on with AI. Its earlier words stay here until the owner agrees.
+  const [aiOffer, setAiOffer] = useState<AiServiceInfo | null>(null);
+  // Interviews that the owner wants without AI, by their first message.
+  const staysLocalRef = useRef(new Set<string>());
   const [analyzePhoto, setAnalyzePhoto] = useState(true);
   const [isLookingAtPhoto, setIsLookingAtPhoto] = useState(false);
   // One analysis per photo, including ones still running and ones that failed.
@@ -154,7 +158,7 @@ export function App() {
 
   // The owner's choices on "Before we write", by interview, so they survive going back.
   const [choicesByInterview, setChoicesByInterview] = useState<Record<string, OwnerChoice[]>>({});
-  // How long each interview was when the owner last settled something in it.
+  // How long each interview was when the owner was last on "Before we write".
   const [reviewedCounts, setReviewedCounts] = useState<Record<string, number>>({});
   const choicesKey = interviewKey(messages);
   const ownerChoices = choicesByInterview[choicesKey] ?? activeStory?.ownerChoices ?? [];
@@ -261,6 +265,7 @@ export function App() {
     setIsSynthesizing(false);
     setIsLookingAtPhoto(false);
     setOpenNotice(null);
+    setAiOffer(null);
     setCalmNotice(null);
     setStorageError(null);
     setCardDraft(null);
@@ -285,7 +290,7 @@ export function App() {
       handleOpenSavedStory(savedCopy);
       return;
     }
-    void resumeInterview(beginSession());
+    void offerAi(beginSession(), EXAMPLE_STORY.conversation);
     setActiveObject(EXAMPLE_OBJECT);
     setActiveStory(EXAMPLE_STORY);
     setMessages(EXAMPLE_STORY.conversation);
@@ -316,15 +321,29 @@ export function App() {
     setActiveEngineMode(mode);
     if (storyEngine.hasBackend) return;
     setAiService('off');
+    setAiOffer(null);
     setInterviewService(null);
   };
 
-  /** A reopened card: the notice appears by the reply box, before the next answer. */
-  const resumeInterview = async (isCurrent: () => boolean) => {
+  /**
+   * A reopened card goes on without AI. Its words may have been written when nothing was sent,
+   * so the conversation first asks whether they may go to the AI together with the next answer.
+   */
+  const offerAi = async (isCurrent: () => boolean, conversation: ConversationMessage[]) => {
     setActiveEngineMode('contextual-simulation');
+    if (staysLocalRef.current.has(interviewKey(conversation))) return;
     const service = await askAiService();
-    if (!service || !isCurrent()) return;
-    talkTo(service);
+    if (service && isCurrent()) setAiOffer(service);
+  };
+
+  const answerAiOffer = (isAccepted: boolean) => {
+    if (!aiOffer) return;
+    setAiOffer(null);
+    if (!isAccepted) {
+      staysLocalRef.current.add(interviewKey(messages));
+      return;
+    }
+    talkTo(aiOffer);
     setActiveEngineMode('live-llm');
   };
 
@@ -380,6 +399,7 @@ export function App() {
         timestamp: new Date().toISOString(),
         photoObservationIds: result.data.photo_detail_ids ?? [],
       };
+      if (withoutAi) staysLocalRef.current.add(openingMsg.id);
       setMessages([openingMsg]);
     } catch {
       if (isCurrent()) setCalmNotice(CALM_FALLBACK_NOTICE);
@@ -533,7 +553,11 @@ export function App() {
         setCalmNotice(result.fallbackNotice);
       }
       // Whoever is editing the card at this moment keeps it. The new version waits.
-      if (!isEditingRef.current) setActiveStory(nextStory);
+      if (!isEditingRef.current) {
+        setActiveStory(nextStory);
+        // The story also holds what was left out by default, so both must agree from here on.
+        setChoicesByInterview((prev) => takeStoryChoices(prev, nextStory));
+      }
       if (viewRef.current === 'before-we-write') setView('story-card');
     } catch {
       if (isCurrent()) setCalmNotice(CALM_FALLBACK_NOTICE);
@@ -586,7 +610,7 @@ export function App() {
   };
 
   const handleOpenSavedStory = (story: KeepsakeStory) => {
-    void resumeInterview(beginSession());
+    void offerAi(beginSession(), story.conversation ?? []);
     setActiveStory(story);
     setChoicesByInterview((prev) => takeStoryChoices(prev, story));
 
@@ -744,11 +768,13 @@ export function App() {
     activeStory && savedStories.some((s) => s.id === activeStory.id)
   );
 
-  const namedService = openNotice?.service ?? interviewService;
+  // Not while an answer is on its way: that one was given without AI.
+  const isAiOffered = aiOffer !== null && !isObjectThinking && !isSynthesizing;
+  const namedService = openNotice?.service ?? (isAiOffered ? aiOffer : interviewService);
 
   return (
     <div className="app-shell">
-      {/* DEV is false in every build, so this never reaches the public site. */}
+      {/* A normal build leaves this out: only the development server has both settings. */}
       {import.meta.env.DEV && import.meta.env.VITE_KEEPSAKE_LOCAL_AI && (
         <LocalAiBar
           apiBaseUrl={import.meta.env.VITE_KEEPSAKE_API_BASE_URL}
@@ -823,9 +849,12 @@ export function App() {
             aiRecipient={namedService && describeAiService(namedService)}
             dataNotice={namedService?.dataNotice ?? ''}
             demoDisclosure={demoDisclosureOf(activeStory)}
-            openNotice={openNotice?.about ?? null}
+            openNotice={openNotice?.about ?? (isAiOffered ? 'earlier-words' : null)}
             onAnswerNotice={(answer) => {
-              if (!openNotice) return;
+              if (!openNotice) {
+                answerAiOffer(answer !== 'without-ai');
+                return;
+              }
               void handleStartWithObject(openNotice.object, {
                 usePhoto: answer === 'with-photo',
                 withoutAi: answer === 'without-ai',
@@ -841,6 +870,7 @@ export function App() {
             onSendMessage={handleSendUserMessage}
             onGenerateStory={() => {
               setCalmNotice(null);
+              setReviewedCounts((prev) => ({ ...prev, [choicesKey]: messages.length }));
               setView('before-we-write');
             }}
             onViewExistingDraft={() => {
@@ -889,7 +919,6 @@ export function App() {
             notice={calmNotice}
             onChangeChoices={(choices) => {
               setChoicesByInterview((prev) => ({ ...prev, [choicesKey]: choices }));
-              setReviewedCounts((prev) => ({ ...prev, [choicesKey]: messages.length }));
             }}
             onWriteStory={handleGenerateStory}
             onBack={() => setView('conversation')}

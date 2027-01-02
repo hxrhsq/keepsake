@@ -27,12 +27,15 @@ today. Every request to Google counts, photos and second tries included. The cou
 `.local-ai/calls.json`, which git ignores, and starts again at midnight Pacific time, like
 Google's own quotas. Calls made elsewhere with the same key are not counted.
 
-When Google says that the day's quota is used up, no more calls are made that day, and the app
-continues with its built-in questions.
+The program stops after 200 calls a day, or earlier when Google says that the day's quota is
+used up. The app then continues with its built-in questions.
+
+**With a paid key** every call costs money. This mode has no limit in dollars, only the number of
+calls, and it still says "Free tier".
 
 | To | Command |
 | --- | --- |
-| stop after 50 calls a day | `npm run local:ai -- --max-calls=50` |
+| change the daily limit of 200 calls | `npm run local:ai -- --max-calls=50` |
 | use another model | `$env:GEMINI_MODEL_ID = 'gemini-3.6-flash'` before starting |
 | film the app | `npm run local:ai -- --recording` |
 

@@ -343,16 +343,16 @@ export function settledCopyOf(story: KeepsakeStory): KeepsakeStory {
 /**
  * What the next interview turn may know once the owner has settled their sentences: those, and
  * everything they said since. Left-out sentences are gone and edited ones read as edited, in
- * the note too. The object's turns up to the review may repeat something that was left out, so
- * they stay on this device; they are only good for not asking the same question twice.
+ * the note too. The object's turns up to the review may repeat something that was left out, or a
+ * wording that was taken back later. So they stay on this device whatever the choices are now;
+ * they are only good for not asking the same question twice.
  */
 export function wordsForReply(
   words: OwnerWords,
   choices: OwnerChoice[],
-  /** How many messages there were when the owner last settled their sentences. */
+  /** How many messages there were when the owner was last on "Before we write". */
   reviewedCount: number
 ): OwnerWords & { unsentIds: ReadonlySet<string> } {
-  if (choices.every((c) => c.action === 'keep')) return { ...words, unsentIds: new Set() };
   // "Yes." says little on a card, but the object must hear it. Only the owner's own choices count.
   const heard = listReviewSentences(words, choices)
     .filter((s) => s.isLeftOutByDefault)

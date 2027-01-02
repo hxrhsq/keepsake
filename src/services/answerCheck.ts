@@ -227,6 +227,10 @@ export function isTitleFromOwner(title: string, ownerText: string, known: string
   );
 }
 
+/** "$1,200" and "1200 dollars" read the same. */
+const spellAmounts = (text: string) =>
+  text.replace(/(\d),(?=\d{3}\b)/g, '$1').replace(/\$\s?(\d+(?:\.\d+)?)/g, '$1 dollars');
+
 export interface UnlikeOwner {
   kind: 'unsupported_sentence' | 'changed_denial';
   /** The story sentence, for the correction sent to the model. Never log it. */
@@ -249,10 +253,10 @@ export function findSentencesUnlikeOwner(
 ): UnlikeOwner[] {
   const statements = listOwnerStatements(messages);
   const ownerWords = new Set(
-    contentTokens([objectName, ...statements.map((s) => s.text)].join('\n'))
+    contentTokens(spellAmounts([objectName, ...statements.map((s) => s.text)].join('\n')))
   );
   return splitStorySentences(body).flatMap(({ text }): UnlikeOwner[] => {
-    const words = contentTokens(text);
+    const words = contentTokens(spellAmounts(text));
     if (words.filter((w) => ownerWords.has(w)).length * 2 < words.length) {
       return [{ kind: 'unsupported_sentence', value: text }];
     }
