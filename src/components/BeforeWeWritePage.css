@@ -97,6 +97,19 @@
   text-decoration-thickness: 1px;
 }
 
+.owner-sentence-source {
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent-olive);
+  margin: 0 0 0.35rem;
+}
+
+.is-row .owner-sentence-source {
+  margin: 0.55rem 0 -0.45rem;
+}
+
 /* The folded list reads like a page of text, so the owner can take it in at a glance. */
 .owner-sentence-line {
   display: flex;

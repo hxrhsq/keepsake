@@ -299,7 +299,7 @@ function validateStorySources(s: Record<string, unknown>): Partial<KeepsakeStory
     const action = oneOf(v.action, ['keep', 'edit', 'leave-out'], 'ownerChoices.action');
     return {
       statementId: boundedString(v.statementId, 120, 'ownerChoices.statementId', true),
-      messageId: boundedString(v.messageId, 80, 'ownerChoices.messageId'),
+      messageId: boundedString(v.messageId, 80, 'ownerChoices.messageId') || undefined,
       original: boundedString(v.original, MAX_MESSAGE_CHARS, 'ownerChoices.original', true),
       action,
       edited:
@@ -323,6 +323,7 @@ function validateStorySources(s: Record<string, unknown>): Partial<KeepsakeStory
   return {
     ownerStatements,
     ownerChoices,
+    ownerNote: boundedString(s.ownerNote, MAX_MESSAGE_CHARS, 'ownerNote') || undefined,
     provenanceLines,
     textBeforeEdits,
     isDemo: s.isDemo === true || undefined,

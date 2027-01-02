@@ -41,13 +41,13 @@ function choose(
   wording?: string,
   messages = MESSAGES
 ): OwnerChoice[] {
-  const found = listReviewSentences(messages, choices).filter((s) => s.statement.text.includes(part));
+  const found = listReviewSentences({ messages }, choices).filter((s) => s.statement.text.includes(part));
   expect(found).toHaveLength(1);
-  return chooseForSentence(messages, choices, found[0].statement, action, wording);
+  return chooseForSentence({ messages }, choices, found[0].statement, action, wording);
 }
 
 const textsOf = (messages: ConversationMessage[], choices: OwnerChoice[]) =>
-  settleStatements(messages, choices).map((s) => s.text);
+  settleStatements({ messages }, choices).map((s) => s.text);
 
 /** Everything on a story except the two private records of the conversation itself. */
 function storyWithoutTranscript(story: Partial<KeepsakeStory>): string {
@@ -65,6 +65,51 @@ const asSaved = (data: Omit<KeepsakeStory, 'id' | 'createdAt' | 'updatedAt'>): K
   updatedAt: '2027-01-01T00:00:00.000Z',
 });
 
+const save = async (story: unknown) => {
+  const items: StoredStoryItem[] = [];
+  const handler = createLambdaHandler({
+    enableRateLimit: false,
+    getStorage: async () => ({
+      stories: {
+        putStory: async (item) => void items.push(item),
+        listStories: async () => items,
+        deleteStory: async () => {},
+      },
+      photos: {
+        createUploadUrl: async () => ({ uploadUrl: '', objectKey: '', expiresInSeconds: 0 }),
+        createReadUrl: async () => '',
+      },
+    }),
+  });
+  const res = await handler({
+    requestContext: { http: { method: 'POST', path: '/stories/save' } },
+    body: JSON.stringify({ clientId: 'client-1234567890-abcdef', story }),
+  });
+  return { status: res.statusCode, stored: items[0]?.story };
+};
+
+const renderCard = (story: KeepsakeStory) =>
+  renderToStaticMarkup(
+    createElement(StoryCardPage, {
+      story,
+      isSavedInCollection: true,
+      onUpdateStory: () => {},
+      onSaveToCollection: () => {},
+      onDeleteFromCollection: () => {},
+      onReturnToConversation: () => {},
+      onGoToCollection: () => {},
+    })
+  );
+
+const SCREEN_PROPS = {
+  object: CAMERA,
+  previousStory: null,
+  isWriting: false,
+  notice: null,
+  onChangeChoices: () => {},
+  onWriteStory: () => {},
+  onBack: () => {},
+};
 describe('Before we write: what the story step receives', () => {
   it('never lets a left-out sentence reach the simulated story', async () => {
     const engine = new ResilientStoryEngine({ simulatorDelayMs: 0 });
@@ -169,13 +214,13 @@ describe('Before we write: what the story step receives', () => {
 
   it('sends an untouched answer exactly as it was typed', () => {
     const typed = [msg('u1', 'person', 'No full stop here\nand a second line')];
-    expect(messagesForStory(typed, settleStatements(typed, []))).toEqual(typed);
+    expect(messagesForStory({ messages: typed }, settleStatements({ messages: typed }, []))).toEqual(typed);
   });
 
   it('does not run sentences together when one in between is left out', () => {
     const typed = [msg('u1', 'person', 'It was my dad\u2019s\nHe lived in Reno\nWe kept it')];
     const choices = choose([], 'Reno', 'leave-out', undefined, typed);
-    expect(messagesForStory(typed, settleStatements(typed, choices))[0].text).toBe('It was my dad\u2019s\nWe kept it');
+    expect(messagesForStory({ messages: typed }, settleStatements({ messages: typed }, choices))[0].text).toBe('It was my dad\u2019s\nWe kept it');
   });
 });
 
@@ -205,7 +250,7 @@ describe('Before we write: the owner\u2019s choices', () => {
     const { data } = await write(new ResilientStoryEngine({ simulatorDelayMs: 0 }), choices);
     const later = [...MESSAGES, msg('u3', 'person', 'The strap broke in June.')];
 
-    const reviewed = listReviewSentences(later, choices, asSaved(data));
+    const reviewed = listReviewSentences({ messages: later }, choices, asSaved(data));
     expect(reviewed.map((s) => s.action)).toEqual([undefined, 'leave-out', undefined, undefined]);
     expect(reviewed.map((s) => s.notes.includes('New since your last card.'))).toEqual([false, false, false, true]);
   });
@@ -215,25 +260,25 @@ describe('Before we write: the owner\u2019s choices', () => {
     const changed = MESSAGES.map((m) =>
       m.id === 'u1' ? { ...m, text: 'My dad bought you in Chicago. He hid a zeppelin ticket in my coat.' } : m
     );
-    const [, sentence] = listReviewSentences(changed, choices);
+    const [, sentence] = listReviewSentences({ messages: changed }, choices);
     expect(sentence.notes[0]).toBe('This answer changed after you last looked.');
     expect(textsOf(changed, choices).join(' ')).not.toContain('zeppelin');
 
     const kept = choose(choices, 'zeppelin', 'keep', undefined, changed);
-    expect(listReviewSentences(changed, kept)[1].notes).not.toContain('This answer changed after you last looked.');
+    expect(listReviewSentences({ messages: changed }, kept)[1].notes).not.toContain('This answer changed after you last looked.');
     expect(textsOf(changed, kept).join(' ')).toContain('zeppelin');
   });
 
   it('follows a choice to the right one of two identical sentences', () => {
     const twice = [msg('u1', 'person', 'It rained. We laughed. It rained.')];
-    const second = listReviewSentences(twice, [])[2].statement;
-    const choices = chooseForSentence(twice, [], second, 'leave-out');
-    expect(settleStatements(twice, choices).map((s) => s.id)).toEqual(['u1:0', 'u1:1']);
+    const second = listReviewSentences({ messages: twice }, [])[2].statement;
+    const choices = chooseForSentence({ messages: twice }, [], second, 'leave-out');
+    expect(settleStatements({ messages: twice }, choices).map((s) => s.id)).toEqual(['u1:0', 'u1:1']);
   });
 
   it('only says "You sounded unsure" about a sentence that does', () => {
     const unsure = [msg('u1', 'person', 'Mom kept it in Portland. Maybe it was Salem.')];
-    const [sure, doubtful] = listReviewSentences(unsure, []);
+    const [sure, doubtful] = listReviewSentences({ messages: unsure }, []);
     expect(doubtful.notes).toContain('You sounded unsure.');
     expect(sure.notes).not.toContain('You sounded unsure.');
     expect(sure.notes.length).toBeGreaterThan(0);
@@ -241,10 +286,88 @@ describe('Before we write: the owner\u2019s choices', () => {
 
   it('leaves room so an edited answer still fits in one message', () => {
     const long = [msg('u1', 'person', `${'a'.repeat(1200)}. Short one.`)];
-    const all = listReviewSentences(long, []);
+    const all = listReviewSentences({ messages: long }, []);
     const room = roomForEdit(all, all[1].statement);
-    const choices = chooseForSentence(long, [], all[1].statement, 'edit', 'b'.repeat(room));
-    expect(messagesForStory(long, settleStatements(long, choices))[0].text.length).toBeLessThanOrEqual(2000);
+    const choices = chooseForSentence({ messages: long }, [], all[1].statement, 'edit', 'b'.repeat(room));
+    expect(messagesForStory({ messages: long }, settleStatements({ messages: long }, choices))[0].text.length).toBeLessThanOrEqual(2000);
+  });
+});
+
+describe('Before we write: the note about the object', () => {
+  const NOTE = 'Grandpa won it at a fair. He kept a marigold in the strap.';
+  // As ChooseObjectPage builds it: the note is also the subtitle.
+  const HAT = { ...CAMERA, id: 'custom-1', name: 'Straw Hat', subtitle: NOTE, userDescription: NOTE, isCustom: true };
+  const WORDS = { messages: MESSAGES, note: NOTE };
+  const pick = (choices: OwnerChoice[], part: string, action: OwnerChoice['action'], wording?: string) => {
+    const { statement } = listReviewSentences(WORDS, choices).find((s) => s.statement.text.includes(part))!;
+    return chooseForSentence(WORDS, choices, statement, action, wording);
+  };
+  const writeHat = (engine: ResilientStoryEngine, choices: OwnerChoice[]) =>
+    writeReviewedStory(engine, { object: HAT, messages: MESSAGES, choices, previousStory: null });
+  const withoutPrivateRecords = ({ ownerNote: _note, ...story }: Partial<KeepsakeStory>) => storyWithoutTranscript(story);
+
+  it('lists its sentences first, as a source of their own', () => {
+    const list = settleStatements(WORDS, []);
+    expect(list.map((s) => s.source)).toEqual(['note', 'note', 'message', 'message', 'message']);
+    expect(list[0]).toMatchObject({ id: 'note:0', text: 'Grandpa won it at a fair.' });
+    expect(list[0]).not.toHaveProperty('messageId');
+  });
+
+  it('uses kept note sentences in the story and saves the note as typed', async () => {
+    const { data } = await writeHat(new ResilientStoryEngine({ simulatorDelayMs: 0 }), pick([], 'marigold', 'keep'));
+    expect(data.body).toContain('marigold');
+    expect(data.ownerNote).toBe(NOTE);
+    expect(data.conversation).toEqual(MESSAGES);
+    expect(data.verification?.issues).toEqual([]);
+  });
+
+  it('never sends a left-out note sentence anywhere', async () => {
+    const choices = pick([], 'marigold', 'leave-out');
+    const bodies: string[] = [];
+    const live = new ResilientStoryEngine({
+      apiBaseUrl: 'https://api.test',
+      simulatorDelayMs: 0,
+      fetchImpl: (async (_url: string, init: RequestInit) => {
+        bodies.push(String(init.body));
+        return new Response('{}', { status: 502 });
+      }) as unknown as typeof fetch,
+    });
+    const fallback = await writeHat(live, choices);
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).toContain('Grandpa won it at a fair.');
+    expect(bodies[0]).not.toContain('marigold');
+    expect(withoutPrivateRecords(fallback.data)).not.toContain('marigold');
+
+    const simulated = await writeHat(new ResilientStoryEngine({ simulatorDelayMs: 0 }), choices);
+    expect(withoutPrivateRecords(simulated.data)).not.toContain('marigold');
+    expect(renderCard(asSaved(simulated.data)).toLowerCase()).not.toContain('marigold');
+  });
+
+  it('keeps edited note wording apart from interview answers', () => {
+    const [, edited] = settleStatements(WORDS, pick([], 'marigold', 'edit', 'He kept a daisy in the strap.'));
+    expect(edited).toMatchObject({ id: 'note:1', source: 'edited', text: 'He kept a daisy in the strap.' });
+    expect(edited.messageId).toBeUndefined();
+  });
+
+  it('remembers choices about the note after a cloud save', async () => {
+    const choices = pick([], 'marigold', 'leave-out');
+    const { data } = await writeHat(new ResilientStoryEngine({ simulatorDelayMs: 0 }), choices);
+    const { stored } = await save(asSaved(data));
+    const plain: KeepsakeStory = JSON.parse(JSON.stringify(stored));
+    expect(plain.ownerNote).toBe(NOTE);
+    expect(
+      settleStatements({ messages: plain.conversation, note: plain.ownerNote }, plain.ownerChoices ?? []).map((s) => s.text)
+    ).not.toContain('He kept a marigold in the strap.');
+  });
+
+  it('adds no note to a story without one', async () => {
+    const { data } = await write(new ResilientStoryEngine({ simulatorDelayMs: 0 }), []);
+    expect(data).not.toHaveProperty('ownerNote');
+  });
+
+  it('labels note sentences on the screen', () => {
+    const html = renderToStaticMarkup(createElement(BeforeWeWritePage, { ...SCREEN_PROPS, object: HAT, messages: MESSAGES, choices: [] }));
+    expect(html.match(/From your note/g)).toHaveLength(2);
   });
 });
 
@@ -252,7 +375,7 @@ describe('Before we write: saved stories', () => {
   it('opens older stories without claiming a review', () => {
     expect(EXAMPLE_STORY.ownerStatements).toBeUndefined();
     const old = asSaved({ ...EXAMPLE_STORY, conversation: MESSAGES, isDemo: undefined });
-    for (const sentence of listReviewSentences(MESSAGES, [], old)) {
+    for (const sentence of listReviewSentences({ messages: MESSAGES }, [], old)) {
       expect(sentence.action).toBeUndefined();
       expect(sentence.notes.join()).not.toMatch(/last card|last looked/);
     }
@@ -273,29 +396,6 @@ describe('Before we write: saved stories', () => {
     const { data } = await write(new ResilientStoryEngine({ simulatorDelayMs: 0 }), []);
     expect(data).not.toHaveProperty('isDemo');
   });
-
-  const save = async (story: unknown) => {
-    const items: StoredStoryItem[] = [];
-    const handler = createLambdaHandler({
-      enableRateLimit: false,
-      getStorage: async () => ({
-        stories: {
-          putStory: async (item) => void items.push(item),
-          listStories: async () => items,
-          deleteStory: async () => {},
-        },
-        photos: {
-          createUploadUrl: async () => ({ uploadUrl: '', objectKey: '', expiresInSeconds: 0 }),
-          createReadUrl: async () => '',
-        },
-      }),
-    });
-    const res = await handler({
-      requestContext: { http: { method: 'POST', path: '/stories/save' } },
-      body: JSON.stringify({ clientId: 'client-1234567890-abcdef', story }),
-    });
-    return { status: res.statusCode, stored: items[0]?.story };
-  };
 
   it('keeps the choices, the demo label, and the line labels on cloud save', async () => {
     const choices = choose(choose([], 'zeppelin', 'leave-out'), 'coast', 'edit', 'We drove north.');
@@ -330,17 +430,7 @@ describe('Before we write: the card', () => {
   it('quotes edited wording as the owner\u2019s and never a left-out sentence', async () => {
     const choices = choose(choose([], 'zeppelin', 'leave-out'), 'coast', 'edit', 'We drove north every winter.');
     const { data } = await write(new ResilientStoryEngine({ simulatorDelayMs: 0 }), choices);
-    const html = renderToStaticMarkup(
-      createElement(StoryCardPage, {
-        story: asSaved(data),
-        isSavedInCollection: true,
-        onUpdateStory: () => {},
-        onSaveToCollection: () => {},
-        onDeleteFromCollection: () => {},
-        onReturnToConversation: () => {},
-        onGoToCollection: () => {},
-      })
-    );
+    const html = renderCard(asSaved(data));
     expect(html).toContain('We drove north every winter.');
     expect(html.toLowerCase()).not.toContain('zeppelin');
   });
@@ -348,19 +438,7 @@ describe('Before we write: the card', () => {
 
 describe('Before we write: the screen', () => {
   const render = (messages: ConversationMessage[], choices: OwnerChoice[] = []) =>
-    renderToStaticMarkup(
-      createElement(BeforeWeWritePage, {
-        object: CAMERA,
-        messages,
-        choices,
-        previousStory: null,
-        isWriting: false,
-        notice: null,
-        onChangeChoices: () => {},
-        onWriteStory: () => {},
-        onBack: () => {},
-      })
-    );
+    renderToStaticMarkup(createElement(BeforeWeWritePage, { ...SCREEN_PROPS, messages, choices }));
   const writeButton = (html: string) => html.match(/<button id="write-story-btn"[^>]*>/)?.[0];
 
   it('is one closed line and one button when nothing stood out', () => {

@@ -309,6 +309,7 @@ export function App() {
           archetype: inferArchetypeFromName(story.objectName),
           imageUrl: story.imageUrl,
           editorialCaption: '',
+          userDescription: story.ownerNote,
           isCustom: true,
         };
 

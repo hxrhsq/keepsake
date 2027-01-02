@@ -155,7 +155,9 @@ function SourceNote({
       ? isDemo
         ? 'The closest thing in the sample conversation'
         : source === 'edited'
-          ? 'The closest thing you said, edited by you'
+          ? closest.statement.messageId
+            ? 'The closest thing you said, edited by you'
+            : 'The closest thing in your note, edited by you'
           : source === 'note'
             ? 'The closest thing in your note'
             : 'The closest thing you said'

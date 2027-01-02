@@ -38,7 +38,7 @@ const sentences = (count: number) => `${count} ${count === 1 ? 'sentence' : 'sen
 const STATUS: Record<OwnerChoice['action'], string> = {
   keep: 'We’ll use this as you said it.',
   edit: 'We’ll use your new wording.',
-  'leave-out': 'Left out. It stays in your conversation, but not in your story.',
+  'leave-out': 'Left out. What you said stays as it was, but this won’t be in your story.',
 };
 
 export function BeforeWeWritePage({
@@ -61,7 +61,8 @@ export function BeforeWeWritePage({
     headingRef.current?.focus({ preventScroll: true });
   }, []);
 
-  const all = listReviewSentences(messages, choices, previousStory);
+  const words = { messages, note: object.userDescription };
+  const all = listReviewSentences(words, choices, previousStory);
   const toCheck = all.filter((s) => s.notes.length > 0);
   const rest = all.filter((s) => s.notes.length === 0);
   const leftOutCount = all.filter((s) => s.action === 'leave-out').length;
@@ -75,7 +76,7 @@ export function BeforeWeWritePage({
     sentence: ReviewSentence,
     action: OwnerChoice['action'] | undefined,
     edited?: string
-  ) => onChangeChoices(chooseForSentence(messages, choices, sentence.statement, action, edited));
+  ) => onChangeChoices(chooseForSentence(words, choices, sentence.statement, action, edited));
 
   const closeEditor = (id: string) => {
     setEditor(null);
@@ -88,11 +89,13 @@ export function BeforeWeWritePage({
     const isEditing = editor?.id === statement.id;
     const shown = action === 'edit' && edited ? edited : statement.text;
     const showsActions = !isRow || openRowId === statement.id;
+    const isNote = !statement.messageId;
     return (
       <li
         key={statement.id}
         className={`owner-sentence ${isRow ? 'is-row' : ''} ${action === 'leave-out' ? 'is-left-out' : ''}`}
       >
+        {isNote && <p className="owner-sentence-source">From your note</p>}
         {notes.length > 0 && (
           <ul className="owner-sentence-notes" aria-label="Why look at this one">
             {notes.map((note) => (
@@ -169,14 +172,14 @@ export function BeforeWeWritePage({
         )}
 
         {(isEditing || action === 'edit') && (
-          <p className="owner-sentence-original">You said: “{statement.text}”</p>
+          <p className="owner-sentence-original">{isNote ? 'You wrote' : 'You said'}: “{statement.text}”</p>
         )}
 
         {/* Stays in the page while editing, so focus can return to it. */}
         <div
           className="owner-sentence-actions"
           role="group"
-          aria-label={`Your choice for: ${statement.text}`}
+          aria-label={`Your choice for ${isNote ? 'this line from your note' : 'this sentence'}: ${statement.text}`}
           hidden={isEditing || !showsActions}
         >
           <button

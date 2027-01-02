@@ -20,6 +20,17 @@ import { listOwnerStatements, rewordStatement, type OwnerStatement } from './own
 /** The backend rejects longer messages (MAX_MESSAGE_CHARS in backend/src/validation.ts). */
 const MAX_MESSAGE_CHARS = 2000;
 
+/** ID of the message that carries the owner's note to the story step. */
+const NOTE_MESSAGE_ID = 'owner-note';
+
+/** Everything the owner said: in the interview, and in the note they typed about the object. */
+export interface OwnerWords {
+  messages: ConversationMessage[];
+  note?: string;
+}
+
+const listSentences = (words: OwnerWords) => listOwnerStatements(words.messages, words.note);
+
 export interface ReviewSentence {
   statement: OwnerStatement;
   /** The owner's choice, or undefined while they have not touched it. */
@@ -80,11 +91,11 @@ function describeReasons(statement: OwnerStatement): string[] {
 
 /** Every sentence the owner said, in order, with their choice so far and the reasons to look. */
 export function listReviewSentences(
-  messages: ConversationMessage[],
+  words: OwnerWords,
   choices: OwnerChoice[],
   previousStory?: KeepsakeStory | null
 ): ReviewSentence[] {
-  const statements = listOwnerStatements(messages);
+  const statements = listSentences(words);
   const matched = matchChoices(statements, choices);
   const seen = previousStory?.ownerStatements && new Set([
     ...previousStory.ownerStatements.map((s) => s.id),
@@ -104,13 +115,13 @@ export function listReviewSentences(
  * keeping the sentence. Without an action the sentence goes back to untouched.
  */
 export function chooseForSentence(
-  messages: ConversationMessage[],
+  words: OwnerWords,
   choices: OwnerChoice[],
   statement: OwnerStatement,
   action: OwnerChoice['action'] | undefined,
   newWording = ''
 ): OwnerChoice[] {
-  const replaced = matchChoices(listOwnerStatements(messages), choices).get(statement.id)?.choice;
+  const replaced = matchChoices(listSentences(words), choices).get(statement.id)?.choice;
   const others = choices.filter((c) => c !== replaced && c.statementId !== statement.id);
   if (!action) return others;
 
@@ -120,7 +131,7 @@ export function chooseForSentence(
     ...others,
     {
       statementId: statement.id,
-      messageId: statement.messageId ?? '',
+      messageId: statement.messageId,
       original: statement.text,
       action: action === 'edit' && !isEdit ? 'keep' : action,
       ...(isEdit ? { edited } : {}),
@@ -130,10 +141,10 @@ export function chooseForSentence(
 
 /** The sentences the story may use, in order, as the owner settled them. */
 export function settleStatements(
-  messages: ConversationMessage[],
+  words: OwnerWords,
   choices: OwnerChoice[]
 ): OwnerStatement[] {
-  return listReviewSentences(messages, choices).flatMap(({ statement, action, edited }) => {
+  return listReviewSentences(words, choices).flatMap(({ statement, action, edited }) => {
     if (action === 'leave-out') return [];
     return [action === 'edit' && edited ? rewordStatement(statement, edited) : statement];
   });
@@ -149,20 +160,28 @@ export function roomForEdit(sentences: ReviewSentence[], statement: OwnerStateme
 
 /**
  * What the story step receives: the settled sentences as the owner's messages, without the
- * object's turns. Message IDs stay, so every fact still points at the real answer.
+ * object's turns. Message IDs stay, so every fact still points at the real answer. The note
+ * comes first, as a message of its own.
  */
 export function messagesForStory(
-  messages: ConversationMessage[],
+  words: OwnerWords,
   settled: OwnerStatement[]
 ): ConversationMessage[] {
-  const said = listOwnerStatements(messages);
-  return messages.flatMap((message) => {
+  const said = listSentences(words);
+  const noteMessage: ConversationMessage = {
+    id: NOTE_MESSAGE_ID,
+    sender: 'person',
+    text: words.note ?? '',
+    timestamp: words.messages[0]?.timestamp ?? new Date().toISOString(),
+  };
+  return [noteMessage, ...words.messages].flatMap((message) => {
     if (message.sender !== 'person') return [];
-    const kept = settled.filter((s) => s.messageId === message.id);
+    const isFromHere = (s: OwnerStatement) =>
+      s.messageId === (message === noteMessage ? undefined : message.id);
+    const kept = settled.filter(isFromHere);
     if (kept.length === 0) return [];
     const isUntouched =
-      kept.every((s) => s.source === 'message') &&
-      kept.length === said.filter((s) => s.messageId === message.id).length;
+      kept.every((s) => s.source !== 'edited') && kept.length === said.filter(isFromHere).length;
     if (isUntouched) return [message];
     // Without end punctuation a space would run two sentences together.
     const text = kept.reduce(
@@ -187,10 +206,13 @@ export async function writeReviewedStory(
   }
 ): Promise<EngineActionResult<Omit<KeepsakeStory, 'id' | 'createdAt' | 'updatedAt'>>> {
   const { object, messages, choices, previousStory } = params;
-  const settled = settleStatements(messages, choices);
+  const note = object.userDescription;
+  const words = { messages, note };
+  const settled = settleStatements(words, choices);
   const result = await engine.synthesizeStory({
-    object,
-    messages: messagesForStory(messages, settled),
+    // The note travels as settled sentences. The object repeats it in full, also as its subtitle.
+    object: note ? { ...object, userDescription: undefined, subtitle: '' } : object,
+    messages: messagesForStory(words, settled),
     existingStory: previousStory,
     // The conversation page asks before it replaces a card the owner edited by hand.
     allowOverwriteManualEdits: true,
@@ -203,6 +225,7 @@ export async function writeReviewedStory(
       hasManualEdits: false,
       ownerStatements: settled,
       ownerChoices: choices,
+      ...(note ? { ownerNote: note } : {}),
       ...(previousStory?.isDemo
         ? { isDemo: true, demoDisclosure: previousStory.demoDisclosure }
         : {}),
