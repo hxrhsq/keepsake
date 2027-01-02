@@ -355,8 +355,8 @@ export function ConversationPage({
               rows={2}
               placeholder={
                 userTurnCount === 0
-                  ? 'Type a sentence or a quick detail—or say "I don\'t remember"...'
-                  : 'Add a detail, or compile your card whenever you\'re ready...'
+                  ? 'Your answer, or “I don’t remember”'
+                  : 'Add a detail, or compile your card'
               }
               value={draftInput}
               onChange={(e) => setDraftInput(e.target.value)}

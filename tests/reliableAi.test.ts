@@ -98,6 +98,9 @@ describe('What the object may say', () => {
     ["I'll never forget it. What happened next?", 'memory_claim'],
     ['Paris is a city I remember so clearly. Do you?', 'memory_claim'],
     ['We drove for hours. What came next?', 'memory_claim'],
+    ['I was there when he smiled at you. What did he say?', 'memory_claim'],
+    ["I've been with you through it all. What came next?", 'memory_claim'],
+    ['I spent years in his pocket. What came next?', 'memory_claim'],
     ['Margaret gave you the camera. What was she like?', 'invented_name'],
     ['So it came from Margaret. What was she like?', 'invented_name'],
     ['Boston, then. What took you there?', 'invented_name'],
@@ -211,6 +214,30 @@ describe('What a story may say', () => {
       { messages: ownerMessages(...OWNER), objectName: 'Old Camera' }
     );
     expect(checked).toMatchObject({ value: { people: ['My grandfather'], places: [] } });
+  });
+});
+
+describe('Numbers written in another way', () => {
+  it.each([
+    ['I was twenty-five.', 'You were 25. What changed?'],
+    ['I was 25.', 'You were twenty five. What changed?'],
+    ['It cost 1200 dollars.', 'It cost $1,200. Was that a lot?'],
+    ['It cost two hundred dollars.', 'It cost 200 dollars. Was that a lot?'],
+    ['We had two dozen.', 'You had 24. Where are they now?'],
+    ['He bought it in 1962.', 'He bought it in nineteen sixty-two. Where was that?'],
+    ['It was his twelfth, in 2010.', 'That was in twenty ten. Where were you?'],
+    ['It was one summer.', 'One summer, then. Which one was it?'],
+  ])('"%s" and "%s" agree', (said, reply) => {
+    expect(problemsIn(reply, said)).toEqual([]);
+  });
+
+  it.each([
+    ['I was twenty-five.', 'You were twenty. What changed?'],
+    ['I was twenty-five.', 'You were 26. What changed?'],
+    ['It cost 1200 dollars.', 'It cost $1,300. Was that a lot?'],
+    ['It was one summer.', 'You had three or four summers. Which was best?'],
+  ])('"%s" and "%s" do not', (said, reply) => {
+    expect(problemsIn(reply, said)).toContain('invented_number');
   });
 });
 

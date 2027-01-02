@@ -247,8 +247,9 @@ export function removeDetailFromStory(
     story.memoryRecord,
     [
       story.objectName,
-      ownerNote,
-      ...story.conversation.filter((m) => m.sender === 'person').map((m) => m.text),
+      ...(story.ownerStatements
+        ? story.ownerStatements.map((s) => s.text)
+        : [ownerNote, ...story.conversation.filter((m) => m.sender === 'person').map((m) => m.text)]),
     ].join('\n')
   );
   const isAffected = (sentence: string) => statesPhotoDetail(sentence, dismissed, ownerTokens);

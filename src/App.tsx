@@ -55,6 +55,9 @@ function makeId(prefix: string): string {
 
 export function App() {
   const [view, setView] = useState<AppView>('landing');
+  const viewRef = useRef(view);
+  // A finished story that the owner has not seen yet, because they left while it was written.
+  const [isStoryWaiting, setIsStoryWaiting] = useState(false);
   const [savedStories, setSavedStories] = useState<KeepsakeStory[]>(() =>
     loadSavedStories()
   );
@@ -180,6 +183,7 @@ export function App() {
   }, [view, aiService]);
 
   useEffect(() => {
+    viewRef.current = view;
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, [view]);
 
@@ -221,6 +225,7 @@ export function App() {
     setIsSynthesizing(false);
     setIsLookingAtPhoto(false);
     setOpenNotice(null);
+    setIsStoryWaiting(false);
     setCalmNotice(null);
     setStorageError(null);
     talkTo(null);
@@ -462,7 +467,9 @@ export function App() {
         updatedAt: nowIso,
       };
       setActiveStory(nextStory);
-      setView('story-card');
+      // Someone who went to look at something else is told, not pulled back.
+      if (viewRef.current === 'before-we-write') setView('story-card');
+      else setIsStoryWaiting(true);
     } catch {
       if (isCurrent()) setCalmNotice(CALM_FALLBACK_NOTICE);
     } finally {
@@ -546,6 +553,11 @@ export function App() {
     setView('story-card');
   };
 
+  const showStoryCard = () => {
+    setIsStoryWaiting(false);
+    setView('story-card');
+  };
+
   const handleNavigate = (target: AppView) => {
     if (target === 'conversation' && !activeObject) {
       setView('choose-object');
@@ -573,6 +585,14 @@ export function App() {
       />
 
       <div className="main-stage">
+        {isStoryWaiting && (
+          <div className="calm-notice-banner app-notice" id="story-ready-notice" role="status">
+            <span>Your story is ready.</span>
+            <button type="button" className="btn-ghost" onClick={showStoryCard}>
+              Open it
+            </button>
+          </div>
+        )}
         {view === 'landing' && (
           <LandingPage
             onStartStory={() => setView('choose-object')}
@@ -619,7 +639,7 @@ export function App() {
               setView('before-we-write');
             }}
             onViewExistingDraft={() => {
-              if (activeStory) setView('story-card');
+              if (activeStory) showStoryCard();
             }}
             onChangeObject={() => setView('choose-object')}
           />
@@ -631,6 +651,14 @@ export function App() {
           !activeStory.hasManualEdits && (
             <p className="not-ai-card-note" id="not-ai-card-note" role="status">
               {OWN_SENTENCES_NOTICE}
+            </p>
+          )}
+        {view === 'story-card' &&
+          cloudSyncActive &&
+          isCurrentStorySaved &&
+          !activeStory?.cloudSyncedAt && (
+            <p className="not-ai-card-note" id="not-synced-note" role="status">
+              This version is saved on this device only, not in your cloud archive.
             </p>
           )}
         {view === 'before-we-write' && activeObject && (
