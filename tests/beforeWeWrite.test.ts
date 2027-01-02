@@ -221,12 +221,19 @@ describe('Before we write: the owner\u2019s choices', () => {
     ]);
   });
 
-  it('treats empty or unchanged wording as keeping the sentence', () => {
-    for (const wording of ['', '   ', 'He hid a zeppelin ticket in the case.']) {
-      const choices = choose([], 'zeppelin', 'edit', wording);
-      expect(choices[0].action).toBe('keep');
-      expect(textsOf(MESSAGES, choices)).toContain('He hid a zeppelin ticket in the case.');
+  it('treats unchanged wording as keeping the sentence', () => {
+    const choices = choose([], 'zeppelin', 'edit', 'He hid a zeppelin ticket in the case.');
+    expect(choices[0].action).toBe('keep');
+    expect(textsOf(MESSAGES, choices)).toContain('He hid a zeppelin ticket in the case.');
+  });
+
+  it('does not accept empty wording, so a left-out sentence stays left out', () => {
+    const leftOut = choose([], 'zeppelin', 'leave-out');
+    for (const wording of ['', '   ', '\n']) {
+      expect(choose(leftOut, 'zeppelin', 'edit', wording)).toBe(leftOut);
+      expect(choose([], 'zeppelin', 'edit', wording)).toEqual([]);
     }
+    expect(textsOf(MESSAGES, leftOut).join(' ')).not.toContain('zeppelin');
   });
 
   it('goes back to untouched when an edit is cancelled', () => {

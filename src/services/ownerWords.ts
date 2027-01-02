@@ -86,10 +86,11 @@ const plain = (text: string) => text.toLowerCase().replace(/[\u2018\u2019\u02bc]
 
 const OBJECT = '<object>';
 const ARTICLES = set('a an the');
-const SAME_FORM: Record<string, string> = {
+/** A Map, because a plain object also answers to words such as "constructor". */
+const SAME_FORM = new Map(Object.entries({
   is: 'be', are: 'be', am: 'be', were: 'was', has: 'have', does: 'do', "i'm": 'i be', "it's": 'it be', "can't": 'can not',
   cannot: 'can not', "won't": 'will not',
-};
+}));
 const PRONOUNS = set('he him his she her hers they them their');
 const NUMBER_WORDS = set(
   'one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty hundred thousand once twice dozen'
@@ -127,7 +128,7 @@ function readWords(text: string, objectName: string): Word[] {
     const breakBefore = /[^\s"\u201c\u201d]/.test(text.slice(previousEnd, start));
     previousEnd = end;
     if (ARTICLES.has(norm)) continue;
-    const forms = (SAME_FORM[norm] ?? norm.replace(/n't$/, ' not')).split(' ');
+    const forms = (SAME_FORM.get(norm) ?? norm.replace(/n't$/, ' not')).split(' ');
     forms.forEach((form, i) => {
       let key = form;
       if (key === 'you' || key === 'it') key = OBJECT;
@@ -229,7 +230,7 @@ function readSigns(list: OwnerStatement[]): OwnerStatement[] {
  */
 export function listOwnerStatements(messages: ConversationMessage[], note?: string): OwnerStatement[] {
   const split = (text: string, idPrefix: string, from: Pick<OwnerStatement, 'source' | 'messageId'>) =>
-    splitStorySentences(text, { casualPunctuation: true }).map(
+    splitStorySentences(text).map(
       (span, i): OwnerStatement => ({ id: `${idPrefix}:${i}`, ...from, text: span.text, reasons: [] })
     );
   return readSigns([
@@ -250,10 +251,12 @@ export function rewordStatement(statement: OwnerStatement, text: string): OwnerS
 // The closest statement
 // ---------------------------------------------------------------------------
 
-/** Where the story's words stand in the quote as one unbroken stretch, or -1. */
-function findRun(quote: Word[], story: Word[]): number {
-  return quote.findIndex((_, i) => story.every((word, k) => quote[i + k]?.key === word.key));
+/** Every place where the story's words stand in the quote as one unbroken stretch. */
+function findRuns(quote: Word[], story: Word[]): number[] {
+  return [...quote.keys()].filter((i) => story.every((word, k) => quote[i + k]?.key === word.key));
 }
+
+const squash = (text: string) => plain(text).replace(/\s+/g, ' ').trim();
 
 function highlight(quote: Word[], used: (word: Word, index: number) => boolean): TextRange[] {
   const ranges: TextRange[] = [];
@@ -272,7 +275,14 @@ function highlight(quote: Word[], used: (word: Word, index: number) => boolean):
 
 interface Prepared {
   objectName: string;
-  quotes: Array<{ statement: OwnerStatement; quote: Word[]; keys: Set<string> }>;
+  quotes: Array<{
+    statement: OwnerStatement;
+    quote: Word[];
+    keys: Set<string>;
+    /** Word positions where a sentence starts, and the end. New wording can have several sentences. */
+    bounds: Set<number>;
+    sentences: Set<string>;
+  }>;
   everyone: Set<string>;
 }
 
@@ -286,7 +296,14 @@ function prepare(statements: OwnerStatement[], objectName: string): Prepared {
     objectName,
     quotes: statements.map((statement) => {
       const quote = readWords(statement.text, objectName);
-      return { statement, quote, keys: new Set(quote.map((w) => w.key)) };
+      const spans = splitStorySentences(statement.text);
+      return {
+        statement,
+        quote,
+        keys: new Set(quote.map((w) => w.key)),
+        bounds: new Set([...spans.map((s) => quote.findIndex((w) => w.start >= s.start)), quote.length]),
+        sentences: new Set(spans.map((s) => squash(s.text))),
+      };
     }),
     everyone: new Set(statements.flatMap((s) => [...readFacts(s.text).people])),
   };
@@ -308,16 +325,27 @@ export function closestStatement(
   if (story.length === 0) return null;
 
   const { quotes, everyone } = prepare(statements, objectName);
-  const candidates = quotes.map(({ statement, quote, keys }) => ({
-    statement,
-    quote,
-    keys,
-    run: findRun(quote, story),
-    shared: [...meaningful].filter((key) => keys.has(key)).length,
-    missing: story.filter((w) => !keys.has(w.key)),
-  }));
+  const candidates = quotes.map(({ statement, quote, keys, bounds, sentences }) => {
+    const runs = findRuns(quote, story);
+    const whole = runs.find((i) => bounds.has(i) && bounds.has(i + story.length));
+    return {
+      statement,
+      quote,
+      keys,
+      run: whole ?? runs[0] ?? -1,
+      isWhole: whole !== undefined,
+      isLiteral: sentences.has(squash(storySentence)),
+      shared: [...meaningful].filter((key) => keys.has(key)).length,
+      missing: story.filter((w) => !keys.has(w.key)),
+    };
+  });
   type Candidate = (typeof candidates)[number];
+  const isOwnEdit = (c: Candidate) => c.isWhole && c.statement.source === 'edited';
   const isCloser = (a: Candidate, b: Candidate) =>
+    // "I sold it." is the whole of "I sold it.", and only a part of "I never said I sold it."
+    Number(a.isWhole) - Number(b.isWhole) ||
+    Number(isOwnEdit(a)) - Number(isOwnEdit(b)) ||
+    Number(a.isLiteral) - Number(b.isLiteral) ||
     Number(a.run >= 0) - Number(b.run >= 0) ||
     a.shared - b.shared ||
     b.missing.length - a.missing.length ||
@@ -330,10 +358,9 @@ export function closestStatement(
   const add = (reason: CheckReason) => {
     if (!reasons.includes(reason)) reasons.push(reason);
   };
-  const isWhole = best.run === 0 && story.length === best.quote.length;
   // With nothing left out there is nothing to mix up. Any part left out can change the meaning:
   // "I'm pretty sure Mom bought it", "Mom was happy until…".
-  if (isWhole) reasons = reasons.filter((r) => r !== 'several');
+  if (best.isWhole) reasons = reasons.filter((r) => r !== 'several');
   if (everyone.size > 1 && story.some((w) => PRONOUNS.has(w.key))) add('several');
 
   if (best.missing.length > 0) {
@@ -341,7 +368,7 @@ export function closestStatement(
     const isElsewhere = (word: Word) => candidates.some((c) => c.keys.has(word.key));
     const missing = best.missing.filter((w) => !isSmall(w));
     if (missing.length > 0 && missing.every(isElsewhere)) add('several-quotes');
-  } else if (!isWhole) {
+  } else if (!best.isWhole) {
     add('reordered');
   }
 
