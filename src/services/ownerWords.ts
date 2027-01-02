@@ -381,3 +381,43 @@ export function closestStatement(
     reasons,
   };
 }
+
+/**
+ * A second quote when `first` leaves at least two meaningful words of `storySentence` uncovered
+ * and one other statement in `statements` contains all of them. Uses the same normalized keys as
+ * `closestStatement`, so forms such as "it sits" and "you sit" still match.
+ */
+export function secondClosestStatement(
+  storySentence: string,
+  first: ClosestStatement,
+  statements: OwnerStatement[],
+  objectName: string
+): ClosestStatement | undefined {
+  const { quotes } = prepare(statements, objectName);
+  const firstQuote = quotes.find((q) => q.statement.id === first.statement.id);
+  if (!firstQuote) return undefined;
+
+  const story = readWords(storySentence, objectName);
+  const uncovered = new Set(
+    story.filter((w) => !isSmall(w) && !firstQuote.keys.has(w.key)).map((w) => w.key)
+  );
+  if (uncovered.size < 2) return undefined;
+
+  const matching = quotes.filter(
+    (q) => q.statement.id !== first.statement.id && [...uncovered].every((key) => q.keys.has(key))
+  );
+  if (matching.length === 0) return undefined;
+
+  const best = matching.reduce((top, c) =>
+    c.quote.length < top.quote.length ||
+    (c.quote.length === top.quote.length && c.statement.reasons.length > top.statement.reasons.length)
+      ? c
+      : top
+  );
+  return {
+    statement: best.statement,
+    highlights: highlight(best.quote, (word) => uncovered.has(word.key)),
+    newWords: [],
+    reasons: [...best.statement.reasons],
+  };
+}

@@ -127,11 +127,11 @@ Logs have one line for each try that failed (`keepsake_ai_attempt`): the task, t
 
 Both commands below send requests to Gemini, which cost money on a paid key. Set `GEMINI_API_KEY` in your shell first, and never type a key into a command that your shell history keeps.
 
-- **The evaluation** sends only invented conversations and the app's own sample photo, and settles a left-out, a reworded and a corrected sentence through “Before we write” just as the app does, so it may also run on a free-tier key. With `--max-calls=18`, it runs the same three interviews on either model (14 expected calls, never more than 18 retries included) in about four minutes, for an estimated $0.004–$0.01 on Lite or $0.02–$0.03 on 3.6 Flash on a paid key. An interview starts only if it could finish with every answer retried, so after several retries only two of the three run. Pass `--out=<path>` to keep two reports side by side.
+- **The evaluation** sends only invented conversations and the app's own sample photo, and settles a left-out, a reworded and a corrected sentence through “Before we write” just as the app does, so it may also run on a free-tier key. With `--max-calls=18`, it targets the same three interviews on either model (14 expected calls when no retries occur, never more than 18 retries included) in about four minutes, for an estimated $0.004–$0.01 on Lite or $0.02–$0.03 on 3.6 Flash on a paid key. An interview starts only if its worst-case call count (every answer retried) fits in the remaining budget, so even one retry in the first two interviews leaves no room for the third; when comparing models, compare matching completed interviews. Pass `--out=<path>` to keep two reports side by side.
 - **The full app** sends whatever you type. It also needs `GEMINI_PAID_TIER_CONFIRMED=yes`, so read [Set up Gemini](#2-set-up-gemini) first, and `AI_DAILY_LIMIT_USD`.
 
 ```bash
-# Same three interviews on Lite (default) and 3.6 Flash, at most 18 calls each
+# Targets the same three interviews on Lite (default) and 3.6 Flash, at most 18 calls each
 cd backend
 npm install
 GEMINI_MODEL_ID=gemini-3.5-flash-lite npm run eval:model -- --max-calls=18 --out=../docs/model-eval-lite.md

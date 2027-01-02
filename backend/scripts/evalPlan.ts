@@ -101,6 +101,18 @@ export function callsFor(interview: EvalInterview): { expected: number; most: nu
   return { expected: answers + photo, most: answers * 2 + photo };
 }
 
+/** Formats the evaluation's estimated cost line, flagging any billable call without token counts. */
+export function formatEvalCost(
+  usage: { input: number; output: number; missing?: number },
+  prices: { input: number; output: number } | undefined
+): string {
+  if (!prices) return 'unknown, because the prices of this model are not built in';
+  const dollars = ((usage.input * prices.input + usage.output * prices.output) / 1_000_000).toFixed(4);
+  const missing = usage.missing ?? 0;
+  if (missing === 0) return `$${dollars}`;
+  return `$${dollars} (incomplete: ${missing} ${missing === 1 ? 'call' : 'calls'} missing token counts)`;
+}
+
 /** The next interview that is sure to finish, or undefined. */
 export function nextInterview(
   waiting: EvalInterview[],

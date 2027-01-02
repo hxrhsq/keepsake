@@ -27,6 +27,7 @@ import {
   applyEvalReview,
   callsFor,
   EVAL_INTERVIEWS,
+  formatEvalCost,
   nextInterview,
   type EvalInterview,
 } from './evalPlan';
@@ -58,7 +59,7 @@ function readReportPath(): string {
 
 class StopRun extends Error {}
 
-const usage = { input: 0, output: 0 };
+const usage = { input: 0, output: 0, missing: 0 };
 const callTimes: number[] = [];
 
 /** Counts calls and tokens. Refuses the call that would go over the cap. */
@@ -66,14 +67,26 @@ function countingFetch(maxCalls: number): typeof fetch {
   return async (input, init) => {
     if (callTimes.length >= maxCalls) throw new StopRun('the cap was reached');
     callTimes.push(Date.now());
-    const response = await fetch(input, init);
+    let response: Response;
+    try {
+      response = await fetch(input, init);
+    } catch (err) {
+      // A timeout or network error may still have been billed.
+      usage.missing += 1;
+      throw err;
+    }
+    if (!response.ok) return response;
     const body = (await response
       .clone()
       .json()
       .catch(() => null)) as { usageMetadata?: Record<string, number> } | null;
     const tokens = body?.usageMetadata;
-    usage.input += tokens?.promptTokenCount ?? 0;
-    usage.output += (tokens?.candidatesTokenCount ?? 0) + (tokens?.thoughtsTokenCount ?? 0);
+    if (typeof tokens?.promptTokenCount !== 'number') {
+      usage.missing += 1;
+      return response;
+    }
+    usage.input += tokens.promptTokenCount;
+    usage.output += (tokens.candidatesTokenCount ?? 0) + (tokens.thoughtsTokenCount ?? 0);
     return response;
   };
 }
@@ -209,9 +222,7 @@ async function main(): Promise<void> {
   }
   const times = attempts.map((a) => a.ms).sort((a, b) => a - b);
   const prices = GEMINI_PRICES.get(modelId);
-  const cost = prices
-    ? `$${((usage.input * prices.input + usage.output * prices.output) / 1_000_000).toFixed(4)}`
-    : 'unknown, because the prices of this model are not built in';
+  const cost = formatEvalCost(usage, prices);
   const summary = [
     '- Content: invented conversations and the app’s own sample photo. No real memories.',
     `- Model: \`${modelId}\``,

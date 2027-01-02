@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyEvalReview, callsFor, EVAL_INTERVIEWS, nextInterview } from '../backend/scripts/evalPlan';
+import { applyEvalReview, callsFor, EVAL_INTERVIEWS, formatEvalCost, nextInterview } from '../backend/scripts/evalPlan';
 import { SAMPLE_OBJECTS } from '../src/data/sampleObjects';
 import { isTitleFromOwner } from '../src/services/answerCheck';
 import { checkInterviewReply, checkStory } from '../src/services/modelValidation';
@@ -162,6 +162,24 @@ describe('Second quote on the card for joined sentences', () => {
     expect(traced.trace.sourceMessageIds).toEqual(['u2', 'u1']);
   });
 
+  it('preserves normalized verb forms such as "it sits" / "you sit" when finding the second quote', () => {
+    const story = storyWith(
+      ['I bought it in Seattle last summer.', 'It sits upstairs.'],
+      'I bought it in Seattle last summer and it sits upstairs.'
+    );
+    const [traced] = traceStory(story).blocks.flatMap((b) => b.sentences);
+    expect(traced.closest?.statement.text).toBe('I bought it in Seattle last summer.');
+    expect(traced.alsoClosest?.statement.text).toBe('It sits upstairs.');
+    expect(traced.trace.sourceMessageIds).toEqual(['u1', 'u2']);
+
+    const addressed = storyWith(
+      ['I bought you in Seattle last summer.', 'You sit upstairs.'],
+      'I bought it in Seattle last summer and it sits upstairs.'
+    );
+    const [tracedAddressed] = traceStory(addressed).blocks.flatMap((b) => b.sentences);
+    expect(tracedAddressed.alsoClosest?.statement.text).toBe('You sit upstairs.');
+  });
+
   it('handles two statements from the same message without duplicating sourceMessageIds', () => {
     const story = storyWith(
       ['It belonged to my grandfather. He passed away in 2019.'],
@@ -274,5 +292,17 @@ describe('Evaluation through Before we write', () => {
     }
     expect(labels).toEqual(EVAL_INTERVIEWS.slice(0, 3).map((i) => i.label));
     expect(calls).toBe(14);
+  });
+
+  it('marks the estimated cost as incomplete when any billable call lacked token counts', () => {
+    const lite = { input: 0.3, output: 2.5 };
+    expect(formatEvalCost({ input: 10_000, output: 1_000, missing: 0 }, lite)).toBe('$0.0055');
+    expect(formatEvalCost({ input: 10_000, output: 1_000, missing: 1 }, lite)).toBe(
+      '$0.0055 (incomplete: 1 call missing token counts)'
+    );
+    expect(formatEvalCost({ input: 10_000, output: 1_000, missing: 2 }, lite)).toBe(
+      '$0.0055 (incomplete: 2 calls missing token counts)'
+    );
+    expect(formatEvalCost({ input: 0, output: 0, missing: 0 }, undefined)).toContain('unknown');
   });
 });

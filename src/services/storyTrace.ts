@@ -10,6 +10,7 @@ import { STOPWORDS, normalizeForEvidence } from './evidence';
 import {
   closestStatement,
   listOwnerStatements,
+  secondClosestStatement,
   type ClosestStatement,
   type OwnerStatement,
 } from './ownerWords';
@@ -48,19 +49,6 @@ export function createSentenceTracer(story: KeepsakeStory): (sentence: string, m
   const photos = (story.photoObservations ?? []).filter((p) => p.status !== 'dismissed' && p.detail?.trim());
   const photoStatements = photos.map((p): OwnerStatement => ({ id: p.id, source: 'note', text: p.detail, reasons: [] }));
   const nameOnly = (text: string) => normalizeForEvidence(text).replace(/^(?:a|an|the|my|this)\s+/, '');
-  const objectWords = new Set(normalizeForEvidence(objectName).split(' ').filter(Boolean));
-
-  const findSecondQuote = (
-    first: ClosestStatement,
-    scope: OwnerStatement[]
-  ): ClosestStatement | undefined => {
-    const uncovered = first.newWords.filter((w) => !STOPWORDS.has(w) && !objectWords.has(w));
-    if (uncovered.length < 2) return undefined;
-    const others = scope.filter((s) => s.id !== first.statement.id);
-    if (others.length === 0) return undefined;
-    const second = closestStatement(uncovered.join(' '), others, objectName);
-    return second && second.newWords.length === 0 ? second : undefined;
-  };
 
   return (sentence, messageId) => {
     const make = (
@@ -100,7 +88,7 @@ export function createSentenceTracer(story: KeepsakeStory): (sentence: string, m
         return make('photo', seen, { photo: photos.find((p) => p.id === seen.statement.id) });
       }
     }
-    const alsoClosest = own ? findSecondQuote(own, scope) : undefined;
+    const alsoClosest = own ? secondClosestStatement(sentence, own, scope, objectName) : undefined;
     return make(own ? 'said' : 'unsupported', own, alsoClosest ? { alsoClosest } : {});
   };
 }
