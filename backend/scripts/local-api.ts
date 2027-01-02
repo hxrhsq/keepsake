@@ -2,11 +2,11 @@
  * Local HTTP wrapper around the Lambda handler, for end-to-end testing of the
  * real AI path without deploying:
  *
- *   (backend/)  AWS_REGION=us-east-1 BEDROCK_MODEL_ID=... npm run dev:api
+ *   (backend/)  npm run dev:api   with GEMINI_API_KEY in the environment; paid calls
  *   (root)      VITE_KEEPSAKE_API_BASE_URL=http://localhost:8787 npm run dev
  *
- * Uses the same validation, rate limiting and Bedrock adapter as production.
- * AWS credentials are read by the SDK on this machine only — never by the browser.
+ * Uses the same validation, rate limiting and model adapter as production. The key
+ * stays on this machine, never in the browser.
  */
 import { createServer } from 'node:http';
 import { createLambdaHandler } from '../src/handler';
@@ -19,7 +19,7 @@ const server = createServer((req, res) => {
   let size = 0;
   req.on('data', (chunk: Buffer) => {
     size += chunk.length;
-    if (size > 256 * 1024) {
+    if (size > 1024 * 1024) {
       res.writeHead(413, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'Request body too large.' }));
       req.destroy();

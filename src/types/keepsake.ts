@@ -25,7 +25,10 @@ export interface ObjectPersonalityProfile {
   voiceGuidance: string;
 }
 
-/** One detail noticed in the object's photo. Dismissed details are never a source. */
+/**
+ * Something an AI model reported as visible in the object's photo.
+ * It is never a memory and never counts as something the owner said.
+ */
 export interface PhotoObservation {
   id: string;
   detail: string;
@@ -42,6 +45,7 @@ export interface KeepsakeObject {
   userDescription?: string;
   isUploadedImage?: boolean;
   isCustom?: boolean;
+  /** Present (possibly empty) only after an AI model actually looked at the photo. */
   photoObservations?: PhotoObservation[];
 }
 
@@ -50,6 +54,8 @@ export interface ConversationMessage {
   sender: 'object' | 'person';
   text: string;
   timestamp: string;
+  /** Photo details an object message was, or may have been, based on. */
+  photoObservationIds?: string[];
 }
 
 export type EmotionalRegister =
@@ -156,6 +162,8 @@ export interface StructuredConversationResponse {
   };
   emotional_tone: string;
   suggested_follow_up: boolean;
+  /** Photo details this reply is, or may be, based on. */
+  photo_detail_ids?: string[];
 }
 
 export interface StructuredStorySynthesisOutput {
@@ -231,6 +239,7 @@ export interface KeepsakeStory {
   demoDisclosure?: string;
   /** Optional per-line provenance labels shown instead of plain prose. */
   provenanceLines?: StoryProvenanceLine[];
+  /** Details seen in the photo. Label them as such; never attribute them to the owner. */
   photoObservations?: PhotoObservation[];
   textBeforeEdits?: StoryTextBeforeEdits;
   /**

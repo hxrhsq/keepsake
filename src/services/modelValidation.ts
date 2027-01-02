@@ -1,5 +1,6 @@
 import type {
   ConfirmedMemoryRecord,
+  PhotoObservation,
   StructuredConversationResponse,
   StructuredStorySynthesisOutput,
   TraceableFact,
@@ -17,6 +18,7 @@ import {
   textContainsPhrase,
 } from './evidence';
 import { isNonAnswerOrDecline } from './memoryExtractor';
+import { claimsHistoryFromPhoto, parsePhotoObservations, photoSourcesOf } from './photoObservations';
 
 const VALID_TONES = new Set([
   'warm',
@@ -142,6 +144,20 @@ function filterEntitiesToTranscript(values: string[], userTranscript: string): s
   return values.filter((v) => allContentWordsPresent(v, userTranscript));
 }
 
+/**
+ * Validates the vision model's JSON. Keeps only details the model marked as certain
+ * and that describe something visible; returns null when the output is malformed.
+ */
+export function validatePhotoVisionOutput(raw: unknown): PhotoObservation[] | null {
+  const obj = extractJsonObject(raw);
+  if (!obj || !Array.isArray(obj.details)) return null;
+  const certain = obj.details.filter(
+    (d): d is { detail: unknown } =>
+      Boolean(d) && typeof d === 'object' && (d as { certain?: unknown }).certain === true
+  );
+  return parsePhotoObservations(certain.map((d) => ({ detail: d.detail }))) ?? null;
+}
+
 export function validateConversationModelOutput(
   raw: unknown,
   userTranscript = '',
@@ -179,6 +195,44 @@ export function validateConversationModelOutput(
     },
     emotional_tone: emotionalTone,
     suggested_follow_up: suggestedFollowUp,
+  };
+}
+
+/**
+ * validateConversationModelOutput plus the stricter photo rules, which apply only
+ * when the model was given photo details.
+ */
+export function validateInterviewReply(
+  raw: unknown,
+  userTranscript: string,
+  objectName: string,
+  photoObservations: PhotoObservation[]
+): StructuredConversationResponse | null {
+  const validated = withPhotoSources(raw, userTranscript, objectName, photoObservations);
+  if (!validated || photoObservations.length === 0) return validated;
+  return claimsHistoryFromPhoto(validated.reply, photoObservations, userTranscript, objectName)
+    ? null
+    : validated;
+}
+
+/** validateConversationModelOutput, plus which photo details the reply may be based on. */
+export function withPhotoSources(
+  raw: unknown,
+  userTranscript: string,
+  objectName: string,
+  photoObservations: PhotoObservation[]
+): StructuredConversationResponse | null {
+  const validated = validateConversationModelOutput(raw, userTranscript, objectName);
+  if (!validated || photoObservations.length === 0) return validated;
+  return {
+    ...validated,
+    photo_detail_ids: photoSourcesOf({
+      text: validated.reply,
+      declared: extractJsonObject(raw)?.photo_detail_ids,
+      offered: photoObservations,
+      ownerTranscript: userTranscript,
+      objectName,
+    }),
   };
 }
 
