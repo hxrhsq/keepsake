@@ -51,6 +51,16 @@ describe('the example family story', () => {
     expect([...members.values()]).not.toContain(EXAMPLE_FAMILY_STORY.ownerName);
   });
 
+  it('gives every voice an adult’s age, because the site is for adults only', () => {
+    const memories = Object.fromEntries(EXAMPLE_FAMILY_STORY.contributions.map((c) => [c.authorId, c.body]));
+    expect(memories['example-helen']).toContain('For sixty years');
+    expect(memories['example-helen']).toContain('Nora is forty-five now');
+    expect(memories['example-frank']).toContain('at seventy-one');
+    expect(memories['example-ines']).toContain('I’m forty-two now');
+    expect(EXAMPLE_FAMILY_STORY.ownerName).toBe('Nora');
+    expect(EXAMPLE_FAMILY_STORY.contributions).toHaveLength(3);
+  });
+
   it('opens from its own link, with no account and no backend', () => {
     expect(parseFamilyRoute('#family/example')).toEqual({ kind: 'example' });
   });

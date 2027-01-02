@@ -440,6 +440,14 @@
   white-space: nowrap;
 }
 
+.example-family-link svg {
+  flex: none;
+}
+
+.my-memory-actions .family-confirm {
+  margin-top: 0.35rem;
+}
+
 .landing-demo-card .example-family-link {
   margin: 0.6rem 0 0 0.6rem;
 }

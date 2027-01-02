@@ -121,7 +121,9 @@ export function FamilyArchivePage({ route, browserStories, onOpenStory, onNaviga
         <div className="family-gate">
           <h1 className="page-title">Family Archive</h1>
           <p className="family-notice" role="alert" id="family-unreachable">
-            {UNREACHABLE_MESSAGE}
+            {isFamilyArchiveConfigured
+              ? UNREACHABLE_MESSAGE
+              : 'This site doesn’t have a family archive yet. The stories in this browser still work.'}
           </p>
           <div className="family-form-actions">
             {isFamilyArchiveConfigured && (

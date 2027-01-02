@@ -127,7 +127,10 @@ export function FamilyStoryView({
   const alongside = story.contributions.filter((c) => !c.quotedLine);
   // Only whole lines count as the owner's words; the database checks the same when one is pinned.
   const storyLines = new Set([...splitIntoLines(story.introduction), ...splitIntoLines(story.body)]);
-  const rememberers = [story.ownerName, ...story.contributions.map(nameOf)];
+  const rememberers = [
+    story.ownerName,
+    ...story.contributions.map((c) => (isExample && c.authorId === viewerId ? 'you' : nameOf(c))),
+  ];
 
   const openArchived = (prepare: (archived: KeepsakeStory) => KeepsakeStory) =>
     void loadOwnStory(story).then(
@@ -285,7 +288,7 @@ export function FamilyStoryView({
                 key={c.id}
                 id={`memory-${c.id}`}
                 tabIndex={-1}
-                aria-label={`${nameOf(c)} remembers a line differently`}
+                aria-label={`Memory from ${nameOf(c)}, about a line remembered differently`}
                 className="memory-pair"
               >
                 <div className="memory-pair-side">
@@ -323,7 +326,7 @@ export function FamilyStoryView({
                 key={c.id}
                 id={`memory-${c.id}`}
                 tabIndex={-1}
-                aria-label={`${nameOf(c)}’s memory`}
+                aria-label={`Memory from ${nameOf(c)}`}
                 className="voice-card"
               >
                 <VoiceHeader
@@ -565,7 +568,7 @@ function MarkedText({ text, marks }: { text: string; marks: Array<{ line: string
           key={pieces.length}
           type="button"
           className="marked-by"
-          aria-label={`${name} remembers this differently. Go to their memory.`}
+          aria-label={`Remembered differently by ${name}. Go to that memory.`}
           onClick={() => goToMemory(id)}
         >
           {name}
