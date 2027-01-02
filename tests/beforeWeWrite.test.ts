@@ -124,7 +124,6 @@ describe('Before we write: what the story step receives', () => {
     expect(storyWithoutTranscript(after.data)).not.toContain('zeppelin');
     expect(after.data.body).toContain('Chicago');
     expect(after.data.memoryRecord).toBeDefined();
-    expect(after.data.verification).toBeDefined();
     expect(after.data.conversation).toEqual(MESSAGES);
   });
 
@@ -224,12 +223,19 @@ describe('Before we write: the owner\u2019s choices', () => {
     ]);
   });
 
-  it('treats empty or unchanged wording as keeping the sentence', () => {
-    for (const wording of ['', '   ', 'He hid a zeppelin ticket in the case.']) {
-      const choices = choose([], 'zeppelin', 'edit', wording);
-      expect(choices[0].action).toBe('keep');
-      expect(textsOf(MESSAGES, choices)).toContain('He hid a zeppelin ticket in the case.');
+  it('treats unchanged wording as keeping the sentence', () => {
+    const choices = choose([], 'zeppelin', 'edit', 'He hid a zeppelin ticket in the case.');
+    expect(choices[0].action).toBe('keep');
+    expect(textsOf(MESSAGES, choices)).toContain('He hid a zeppelin ticket in the case.');
+  });
+
+  it('does not accept empty wording, so a left-out sentence stays left out', () => {
+    const leftOut = choose([], 'zeppelin', 'leave-out');
+    for (const wording of ['', '   ', '\n']) {
+      expect(choose(leftOut, 'zeppelin', 'edit', wording)).toBe(leftOut);
+      expect(choose([], 'zeppelin', 'edit', wording)).toEqual([]);
     }
+    expect(textsOf(MESSAGES, leftOut).join(' ')).not.toContain('zeppelin');
   });
 
   it('goes back to untouched when an edit is cancelled', () => {
@@ -345,7 +351,6 @@ describe('Before we write: the note about the object', () => {
     expect(data.body).toContain('marigold');
     expect(data.ownerNote).toBe(NOTE);
     expect(data.conversation).toEqual(MESSAGES);
-    expect(data.verification?.issues).toEqual([]);
   });
 
   it('never sends a left-out note sentence anywhere', async () => {

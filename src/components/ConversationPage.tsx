@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, BookOpen, Eye, Feather, Send } from 'lucide-react';
+import { REPLACE_EDITS_NOTICE } from '../services/beforeWeWrite';
 import type {
   ConversationMessage,
   EngineExecutionMode,
   KeepsakeObject,
 } from '../types/keepsake';
 import { usablePhotoObservations } from '../services/photoObservations';
+import { DemoDisclosure } from './DemoDisclosure';
 
 interface ConversationPageProps {
   object: KeepsakeObject;
@@ -20,6 +22,8 @@ interface ConversationPageProps {
   /** What the user must first be told about: the photo and their words, or only their words. */
   openNotice: 'photo' | 'words' | null;
   onAnswerNotice: (answer: 'with-photo' | 'without-photo' | 'without-ai') => void;
+  /** Set while the conversation belongs to a made-up example. */
+  demoDisclosure: string | null;
   onReviewPhotoDetail: (id: string, status: 'confirmed' | 'dismissed') => void;
   activeEngineMode: EngineExecutionMode;
   calmNotice: string | null;
@@ -53,6 +57,7 @@ export function ConversationPage({
   dataNotice,
   openNotice,
   onAnswerNotice,
+  demoDisclosure,
   onReviewPhotoDetail,
   activeEngineMode,
   calmNotice,
@@ -173,8 +178,7 @@ export function ConversationPage({
         {showOverwritePrompt && (
           <div className="overwrite-guard-box" role="alert">
             <p>
-              You have manual edits on this story card. Recompiling from the interview will
-              replace them.
+              {REPLACE_EDITS_NOTICE}
             </p>
             <div className="overwrite-guard-actions">
               <button
@@ -222,6 +226,7 @@ export function ConversationPage({
 
       <section className="dialogue-sheet" aria-label={`Conversation with ${object.name}`}>
         <div className="dialogue-scroll">
+          <DemoDisclosure text={demoDisclosure} />
           {isNoticeOpen && (
             <section className="photo-panel" aria-labelledby="photo-notice-heading">
               <h2 id="photo-notice-heading" className="photo-panel-heading">

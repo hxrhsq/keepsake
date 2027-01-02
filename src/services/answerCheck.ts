@@ -42,13 +42,14 @@ interface Word {
   isPossessive: boolean;
 }
 
-const NUMBERS: Record<string, number> = {
+/** Maps, because a plain object also answers to words such as "constructor". */
+const NUMBERS = new Map(Object.entries({
   one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
   eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17,
   eighteen: 18, nineteen: 19, twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60,
   seventy: 70, eighty: 80, ninety: 90,
-};
-const MULTIPLIERS: Record<string, number> = { dozen: 12, hundred: 100, thousand: 1000 };
+}));
+const MULTIPLIERS = new Map(Object.entries({ dozen: 12, hundred: 100, thousand: 1000 }));
 /** "The two of us" counts nobody the owner left out. */
 const US_TWO = /\b(?:the |just |us |you )?two of (?:us|you|them)\b|\b(?:you|us) two\b/gi;
 
@@ -108,12 +109,13 @@ function readNumber(words: Word[], start: number): { value: string; length: numb
   let end = start;
   for (; end < words.length; end += 1) {
     const { key } = words[end];
-    if (MULTIPLIERS[key]) {
-      value = (value || 1) * MULTIPLIERS[key];
-      previous = MULTIPLIERS[key];
+    const multiplier = MULTIPLIERS.get(key);
+    if (multiplier) {
+      value = (value || 1) * multiplier;
+      previous = multiplier;
       continue;
     }
-    const next = NUMBERS[key];
+    const next = NUMBERS.get(key);
     if (!next) break;
     const isYear = end === start + 1 && previous >= 10 && previous <= 20 && next >= 10;
     if (isYear) value = value * 100 + next;

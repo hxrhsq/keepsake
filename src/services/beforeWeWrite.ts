@@ -136,9 +136,16 @@ export function listReviewSentences(
   });
 }
 
+export const isEmptyWording = (wording: string) => wording.trim() === '';
+
+/** Shown before a card the owner edited by hand is written again. */
+export const REPLACE_EDITS_NOTICE =
+  'You edited this story card by hand. Writing it again from the interview replaces your edits. Your object keeps the name it has now, and the new story may use it.';
+
 /**
- * Records one choice. New wording that is empty or unchanged is not an edit, so it counts as
- * keeping the sentence. Without an action the sentence goes back to untouched.
+ * Records one choice. Unchanged wording counts as keeping the sentence. Empty wording is not
+ * accepted and changes nothing: it must neither bring a sentence back nor leave it out.
+ * Without an action the sentence goes back to untouched.
  */
 export function chooseForSentence(
   words: OwnerWords,
@@ -147,12 +154,13 @@ export function chooseForSentence(
   action: OwnerChoice['action'] | undefined,
   newWording = ''
 ): OwnerChoice[] {
+  if (action === 'edit' && isEmptyWording(newWording)) return choices;
   const replaced = matchChoices(listSentences(words), choices).get(statement.id)?.choice;
   const others = choices.filter((c) => c !== replaced && c.statementId !== statement.id);
   if (!action) return others;
 
   const edited = newWording.trim();
-  const isEdit = action === 'edit' && edited !== '' && edited !== statement.text;
+  const isEdit = action === 'edit' && edited !== statement.text;
   return [
     ...others,
     {
@@ -264,6 +272,8 @@ export async function writeReviewedStory(
       ownerStatements: settled,
       ownerChoices: choices,
       ...(note ? { ownerNote: note } : {}),
+      // The same photo, already in the cloud. Without this the next save would lose it.
+      cloudImageKey: previousStory?.cloudImageKey,
       ...(previousStory?.isDemo
         ? { isDemo: true, demoDisclosure: previousStory.demoDisclosure }
         : {}),

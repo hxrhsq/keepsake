@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Check, ChevronDown, Feather, Pencil, X } from 'lucide-react';
 import {
   chooseForSentence,
+  isEmptyWording,
   listReviewSentences,
   roomForEdit,
   type ReviewSentence,
@@ -12,6 +13,8 @@ import type {
   KeepsakeStory,
   OwnerChoice,
 } from '../types/keepsake';
+import { demoDisclosureOf } from '../services/demoLabel';
+import { DemoDisclosure } from './DemoDisclosure';
 import './BeforeWeWritePage.css';
 
 interface BeforeWeWritePageProps {
@@ -93,6 +96,8 @@ export function BeforeWeWritePage({
     edited?: string
   ) => onChangeChoices(chooseForSentence(words, choices, sentence.statement, action, edited));
 
+  const isEmptyEdit = editor !== null && isEmptyWording(editor.draft);
+
   const closeEditor = (id: string) => {
     editedIdRef.current = id;
     setEditor(null);
@@ -128,6 +133,8 @@ export function BeforeWeWritePage({
               value={editor.draft}
               maxLength={roomForEdit(all, statement)}
               disabled={isWriting}
+              aria-invalid={isEmptyEdit}
+              aria-describedby={isEmptyEdit ? `empty-${statement.id}` : undefined}
               onFocus={(e) => {
                 e.target.setSelectionRange(e.target.value.length, e.target.value.length);
                 // Plain focus can leave the field under the sticky header.
@@ -135,12 +142,14 @@ export function BeforeWeWritePage({
               }}
               onChange={(e) => {
                 setEditor({ ...editor, draft: e.target.value });
-                choose(sentence, 'edit', e.target.value);
+                // While the field is empty, the earlier choice stands. Write my story stays off.
+                if (isEmptyWording(e.target.value)) choose(sentence, editor.before.action, editor.before.edited);
+                else choose(sentence, 'edit', e.target.value);
               }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                   e.preventDefault();
-                  closeEditor(statement.id);
+                  if (!isEmptyEdit) closeEditor(statement.id);
                 }
                 if (e.key === 'Escape') {
                   choose(sentence, editor.before.action, editor.before.edited);
@@ -148,11 +157,16 @@ export function BeforeWeWritePage({
                 }
               }}
             />
+            {isEmptyEdit && (
+              <p id={`empty-${statement.id}`} className="owner-sentence-reason" role="alert">
+                Write your new wording, or choose Cancel. To drop this sentence, cancel and choose Leave out.
+              </p>
+            )}
             <div className="owner-sentence-actions">
               <button
                 type="button"
                 className="sentence-btn"
-                disabled={isWriting}
+                disabled={isWriting || isEmptyEdit}
                 onClick={() => closeEditor(statement.id)}
               >
                 Done
@@ -267,6 +281,8 @@ export function BeforeWeWritePage({
         </p>
       </header>
 
+      <DemoDisclosure text={demoDisclosureOf(previousStory)} />
+
       {toCheck.length > 0 && (
         <section aria-labelledby="sentences-to-check-heading">
           <h2 id="sentences-to-check-heading" className="before-write-subheading">
@@ -300,7 +316,9 @@ export function BeforeWeWritePage({
 
       <div className="before-write-bar">
         <p id="before-write-tally" role="status">
-          {usedCount === 0
+          {isEmptyEdit
+            ? 'One sentence is empty. Finish or cancel that edit first.'
+            : usedCount === 0
             ? 'Everything is left out. Keep at least one sentence to write a story.'
             : leftOutCount > 0
               ? `${sentences(usedCount)} for your story, ${leftOutCount} left out`
@@ -311,7 +329,7 @@ export function BeforeWeWritePage({
           type="button"
           className="btn-terracotta"
           aria-describedby="before-write-tally"
-          disabled={isWriting || usedCount === 0}
+          disabled={isWriting || usedCount === 0 || isEmptyEdit}
           onClick={onWriteStory}
         >
           <Feather size={16} aria-hidden="true" />

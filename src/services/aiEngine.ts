@@ -12,7 +12,7 @@ import type {
 } from '../types/keepsake';
 import {
   ContextualSimulatedEngine,
-  synthesizeGroundedStoryFromRecord,
+  simulateStory,
 } from './contextualSimulator';
 import { extractConfirmedMemoryRecord } from './memoryExtractor';
 import { checkInterviewReply, checkStory } from './modelValidation';
@@ -567,13 +567,7 @@ export class ResilientStoryEngine implements StoryEngineProvider {
     } catch (err) {
       const label = this.labelSimulated(err);
       if (err instanceof AiOffError) {
-        const data = synthesizeGroundedStoryFromRecord(
-          object,
-          params.messages,
-          memoryRecord,
-          'contextual-simulation'
-        );
-        return { data, ...label };
+        return { data: simulateStory(object, params.messages), ...label };
       }
       return {
         data: {

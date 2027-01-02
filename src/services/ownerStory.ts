@@ -2,10 +2,20 @@
  * What Keepsake says when the AI gave no usable answer. Nothing here is written by an AI,
  * and both the backend and the browser use it, so the user reads the same honest words.
  */
-import type { ConversationMessage, StructuredStorySynthesisOutput } from '../types/keepsake';
-import { withIndefiniteArticle } from './contextualSimulator';
-import { extractConfirmedMemoryRecord } from './memoryExtractor';
-import { textContainsPhrase } from './evidence';
+import type {
+  ConfirmedMemoryRecord,
+  ConversationMessage,
+  StructuredStorySynthesisOutput,
+} from '../types/keepsake';
+import { contentTokens, hasHedge, textContainsPhrase } from './evidence';
+import {
+  extractConfirmedMemoryRecord,
+  extractPeopleFromText,
+  extractPlacesFromText,
+  isNonAnswerOrDecline,
+} from './memoryExtractor';
+import { listOwnerStatements, rewordStatement } from './ownerWords';
+import { retellForObject, withIndefiniteArticle } from './retelling';
 
 export const STANDARD_OPENING = 'Hello. I have a question for you, whenever you are ready.\n\nHow did I come to be yours?';
 
@@ -55,27 +65,71 @@ export function introductionFor(objectName: string): string {
   return `${phrase.charAt(0).toUpperCase()}${phrase.slice(1)}.`;
 }
 
-/** The people and places the owner named that a card's own text mentions. */
+const FILLER = new Set(['though', 'exactly', 'certain']);
+
+/** "I'm not sure, though." leaves the sentence before it in doubt. "I'm not sure when." does not. */
+const doubtsSentenceBefore = (text: string) =>
+  (hasHedge(text) || isNonAnswerOrDecline(text)) &&
+  contentTokens(text).every((t) => FILLER.has(t)) &&
+  !/\b(?:when|where|who|why|how|what|which)\b/i.test(text);
+
+const CORRECTS = /^(?:oh,?\s+)?(?:actually|sorry|correction|i mean|i meant|no|nope|wait|scratch that)\b/i;
+
+/**
+ * The people and places that a card's own text mentions and the owner named plainly: in a
+ * sentence without doubt or denial, and not denied or corrected elsewhere. An empty list is
+ * fine; "I never went to Paris" must not put Paris on the card.
+ */
 export function peopleAndPlacesIn(
   text: string,
   messages: ConversationMessage[]
 ): { people: string[]; places: string[] } {
-  const record = extractConfirmedMemoryRecord(ownerMessages(messages));
-  const mentioned = (facts: Array<{ value: string }>) =>
-    facts.map((f) => f.value).filter((v) => textContainsPhrase(text, v.replace(/^my\s+/i, '')));
+  const sentences = listOwnerStatements(messages).map((statement) => {
+    const signs = rewordStatement(statement, statement.text).reasons;
+    return { ...statement, isDenial: signs.includes('negation'), isDoubt: signs.includes('doubt') };
+  });
+  const named = (
+    factsOf: (record: ConfirmedMemoryRecord) => Array<{ value: string }>,
+    find: (sentence: string) => string[]
+  ) => {
+    const values = sentences.flatMap((sentence, i) => {
+      const next = sentences[i + 1];
+      const isInDoubt =
+        sentence.isDoubt ||
+        (next?.messageId === sentence.messageId && doubtsSentenceBefore(next.text));
+      // "Actually it was my uncle" may replace anyone named before.
+      const isCorrected = sentences
+        .slice(i + 1)
+        .some((later) => CORRECTS.test(later.text) && find(later.text).length > 0);
+      if (sentence.isDenial || isInDoubt || isCorrected) return [];
+      const said: ConversationMessage = { id: sentence.id, sender: 'person', text: sentence.text, timestamp: '' };
+      return factsOf(extractConfirmedMemoryRecord([said])).map((fact) => fact.value);
+    });
+    return [...new Set(values)].filter((value) => {
+      const name = value.replace(/^my\s+/i, '');
+      return (
+        textContainsPhrase(text, name) &&
+        !sentences.some((s) => s.isDenial && textContainsPhrase(s.text, name))
+      );
+    });
+  };
   return {
-    people: mentioned(record.confirmedPeople),
-    places: mentioned(record.confirmedLocations),
+    people: named((record) => record.confirmedPeople, extractPeopleFromText),
+    places: named((record) => record.confirmedLocations, extractPlacesFromText),
   };
 }
 
-/** A card made of the owner's sentences, unchanged and in order. */
+/**
+ * A card made of the owner's sentences, all of them and in order. With `retell`, the ones said
+ * to the object are told about it instead; see retelling.ts. Otherwise they stay unchanged.
+ */
 export function ownSentencesStory(
   objectName: string,
-  messages: ConversationMessage[]
+  messages: ConversationMessage[],
+  { retell = false }: { retell?: boolean } = {}
 ): StructuredStorySynthesisOutput {
   const body = ownerMessages(messages)
-    .map((m) => m.text.trim())
+    .map((m) => (retell ? retellForObject(m.text, objectName) : m.text.trim()))
     .join('\n\n');
   return {
     title: objectName,
