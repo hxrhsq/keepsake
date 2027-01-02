@@ -184,6 +184,8 @@ export type StoryProvenanceLabel = 'Interview' | 'Photo' | 'User note';
 export interface StoryProvenanceLine {
   label: StoryProvenanceLabel;
   text: string;
+  /** ID of the person's conversation message this line restates. */
+  sourceMessageId?: string;
 }
 
 export interface KeepsakeStory {

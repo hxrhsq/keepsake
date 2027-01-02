@@ -101,20 +101,28 @@ textarea {
 .site-header-inner {
   max-width: 1120px;
   margin: 0 auto;
-  padding: 0.95rem 1.25rem;
+  padding: 0.5rem 1rem;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 1rem;
+  gap: 0.5rem;
+}
+
+@media (min-width: 600px) {
+  .site-header-inner {
+    padding: 0.95rem 1.25rem;
+    gap: 1rem;
+  }
 }
 
 .brand-button {
   background: none;
   border: none;
   padding: 0;
+  min-height: 44px;
   cursor: pointer;
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
   gap: 0.65rem;
   text-align: left;
 }
@@ -134,7 +142,15 @@ textarea {
   font-weight: 400;
 }
 
-@media (min-width: 680px) {
+@media (min-width: 600px) {
+  .brand-button {
+    min-height: 0;
+    align-items: baseline;
+  }
+}
+
+/* Leaves room for three labelled nav links beside the tagline */
+@media (min-width: 760px) {
   .brand-tagline-inline {
     display: inline;
   }
@@ -143,13 +159,21 @@ textarea {
 .header-nav {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.25rem;
+}
+
+@media (min-width: 600px) {
+  .header-nav {
+    gap: 0.5rem;
+  }
 }
 
 .nav-link-btn {
   background: transparent;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
+  min-width: 44px;
+  min-height: 44px;
   padding: 0.42rem 0.65rem;
   font-size: 0.82rem;
   font-weight: 500;
@@ -158,13 +182,35 @@ textarea {
   cursor: pointer;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 0.38rem;
   transition: background-color var(--transition-soft), color var(--transition-soft),
     border-color var(--transition-soft);
 }
 
-@media (min-width: 520px) {
+/* Narrow screens show icons only. The label stays in the DOM as the accessible name. */
+@media (max-width: 599.98px) {
   .nav-link-btn {
+    position: relative;
+  }
+
+  .nav-link-btn svg {
+    width: 19px;
+    height: 19px;
+  }
+
+  .nav-link-btn > span:not(.count-badge) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+@media (min-width: 600px) {
+  .nav-link-btn {
+    min-height: 0;
     padding: 0.48rem 0.8rem;
     font-size: 0.86rem;
     gap: 0.45rem;
@@ -431,11 +477,16 @@ textarea {
 .photo-plate-caption {
   margin-top: 0.6rem;
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: baseline;
-  gap: 0.5rem;
+  gap: 0.1rem 0.5rem;
   font-size: 0.78rem;
   color: var(--ink-secondary);
+}
+
+.photo-plate-caption span {
+  white-space: nowrap;
 }
 
 .photo-plate-caption span:first-child {
@@ -1282,6 +1333,7 @@ textarea {
 
 .story-photo-mat img {
   width: 100%;
+  aspect-ratio: auto 4 / 3; /* reserves space until the photo's own ratio is known */
   max-height: 430px;
   object-fit: cover;
   border-radius: 2px;

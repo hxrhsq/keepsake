@@ -204,8 +204,8 @@ export function StoryCardPage({
 
               {showProvenanceLines ? (
                 <ol className="story-provenance-list" aria-label="Story lines with provenance labels">
-                  {story.provenanceLines?.map((line) => (
-                    <li key={line.label} className="story-provenance-line">
+                  {story.provenanceLines?.map((line, idx) => (
+                    <li key={idx} className="story-provenance-line">
                       <span
                         className={`provenance-label provenance-${line.label
                           .toLowerCase()
