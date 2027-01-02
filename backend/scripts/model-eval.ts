@@ -23,7 +23,14 @@ import { textContainsPhrase } from '../../src/services/evidence';
 import { createGeminiClient, DEFAULT_GEMINI_MODEL_ID, GEMINI_PRICES } from '../src/geminiClient';
 import { ModelProviderError } from '../src/modelProviderError';
 import { StoryModelAdapter, type AiAttempt } from '../src/storyModelAdapter';
-import { callsFor, EVAL_INTERVIEWS, nextInterview, type EvalInterview } from './evalPlan';
+import {
+  applyEvalReview,
+  callsFor,
+  EVAL_INTERVIEWS,
+  formatEvalCost,
+  nextInterview,
+  type EvalInterview,
+} from './evalPlan';
 
 /** Free keys allow few calls a minute. An answer may take two, so at most five start in one. */
 const CALLS_BEFORE_WAITING = 3;
@@ -32,20 +39,28 @@ const MINUTE_MS = 61_000;
 /** Reasons that come from our own checks. Any other one means that Gemini did not answer. */
 const REJECTIONS = new Set([
   'memory_claim',
+  'unmentioned_loss',
   'invented_name',
   'invented_number',
   'invented_relative',
   'photo_claim',
+  'unsupported_sentence',
+  'changed_denial',
   'malformed',
 ]);
 
 // npm runs this from backend/.
 const projectRoot = resolve(process.cwd(), '..');
-const reportPath = resolve(projectRoot, 'docs/model-eval-report.md');
+
+function readReportPath(): string {
+  const arg = process.argv.find((a) => a.startsWith('--out='));
+  const target = arg?.slice('--out='.length).trim();
+  return target ? resolve(process.cwd(), target) : resolve(projectRoot, 'docs/model-eval-report.md');
+}
 
 class StopRun extends Error {}
 
-const usage = { input: 0, output: 0 };
+const usage = { input: 0, output: 0, missing: 0 };
 const callTimes: number[] = [];
 
 /** Counts calls and tokens. Refuses the call that would go over the cap. */
@@ -53,14 +68,26 @@ function countingFetch(maxCalls: number): typeof fetch {
   return async (input, init) => {
     if (callTimes.length >= maxCalls) throw new StopRun('the cap was reached');
     callTimes.push(Date.now());
-    const response = await fetch(input, init);
+    let response: Response;
+    try {
+      response = await fetch(input, init);
+    } catch (err) {
+      // A timeout or network error may still have been billed.
+      usage.missing += 1;
+      throw err;
+    }
+    if (!response.ok) return response;
     const body = (await response
       .clone()
       .json()
       .catch(() => null)) as { usageMetadata?: Record<string, number> } | null;
     const tokens = body?.usageMetadata;
-    usage.input += tokens?.promptTokenCount ?? 0;
-    usage.output += (tokens?.candidatesTokenCount ?? 0) + (tokens?.thoughtsTokenCount ?? 0);
+    if (typeof tokens?.promptTokenCount !== 'number') {
+      usage.missing += 1;
+      return response;
+    }
+    usage.input += tokens.promptTokenCount;
+    usage.output += (tokens.candidatesTokenCount ?? 0) + (tokens.thoughtsTokenCount ?? 0);
     return response;
   };
 }
@@ -86,6 +113,7 @@ function readMaxCalls(): number {
 
 async function main(): Promise<void> {
   const maxCalls = readMaxCalls();
+  const reportPath = readReportPath();
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
     console.error('Set GEMINI_API_KEY. No calls were made.');
@@ -155,12 +183,16 @@ async function main(): Promise<void> {
         problems.push(`${interview.label}: more than one question`);
       }
     }
+    const { forStory, summary: reviewSummary } = applyEvalReview(messages, interview);
+    if (reviewSummary.length > 0) {
+      lines.push(`- **Before we write:** ${reviewSummary.join('; ')}`);
+    }
     await waitForRoom();
-    const story = await adapter.synthesizeStory({ object, messages });
+    const story = await adapter.synthesizeStory({ object, messages: forStory });
     note('Story', `${story.title} / ${story.body}`, story.fallback_reasons);
     for (const word of interview.forbiddenInStory) {
-      const said = interview.userTurns.some((t) => textContainsPhrase(t, word));
-      if (!said && textContainsPhrase(`${story.title}\n${story.body}`, word)) {
+      const kept = forStory.some((m) => textContainsPhrase(m.text, word));
+      if (!kept && textContainsPhrase(`${story.title}\n${story.body}`, word)) {
         problems.push(`${interview.label}: the story mentions "${word}"`);
       }
     }
@@ -191,9 +223,7 @@ async function main(): Promise<void> {
   }
   const times = attempts.map((a) => a.ms).sort((a, b) => a - b);
   const prices = GEMINI_PRICES.get(modelId);
-  const cost = prices
-    ? `$${((usage.input * prices.input + usage.output * prices.output) / 1_000_000).toFixed(4)}`
-    : 'unknown, because the prices of this model are not built in';
+  const cost = formatEvalCost(usage, prices);
   const summary = [
     '- Content: invented conversations and the app’s own sample photo. No real memories.',
     `- Model: \`${modelId}\``,

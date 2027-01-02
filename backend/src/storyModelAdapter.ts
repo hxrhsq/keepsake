@@ -110,6 +110,8 @@ function describeProblem({ kind, value }: AnswerProblem): string {
   switch (kind) {
     case 'memory_claim':
       return `It claimed a memory (${quote(value)}). You have none.`;
+    case 'unmentioned_loss':
+      return `It assumed someone died (${quote(value)}), which the owner never said. Do not offer condolences or assume anyone is deceased.`;
     case 'photo_claim':
       return 'It said more about the photo than what is visible. Do not mention the photo.';
     case 'unsupported_sentence':
@@ -286,9 +288,9 @@ export class StoryModelAdapter {
           role: 'user',
           content: [
             {
-              text: `This is your first message. Greet your owner in one short sentence, then ask one open question.${
+              text: `This is your first message. Greet your owner simply—assume nothing about where you are, whether they are holding you, or how you got there—then ask one open question.${
                 details.length > 0
-                  ? ' Make the question about the most distinctive photo detail, without suggesting an answer.'
+                  ? ' Ask specifically about the most distinctive photo detail, as something visible on you, without suggesting an answer.'
                   : ''
               } Return ONLY valid JSON.`,
             },

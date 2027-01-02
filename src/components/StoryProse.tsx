@@ -145,7 +145,7 @@ function SourceNote({
   onClose,
   onEditCard,
 }: SourceNoteProps) {
-  const { closest, photo, isObjectName } = sentence;
+  const { closest, alsoClosest, photo, isObjectName } = sentence;
   const isEdited = sentence.trace.kind === 'edited';
   const source = closest?.statement.source;
   const isMissing = !closest && !isEdited && !isObjectName;
@@ -166,6 +166,16 @@ function SourceNote({
         : isObjectName
           ? 'The object’s name'
           : 'Nothing found';
+  const alsoSource = alsoClosest?.statement.source;
+  const alsoHeading = isDemo
+    ? 'Also in the sample conversation'
+    : alsoSource === 'edited'
+      ? alsoClosest?.statement.messageId
+        ? 'You also said, edited by you'
+        : 'Also in your note, edited by you'
+      : alsoSource === 'note'
+        ? 'Also in your note'
+        : 'You also said';
 
   return (
     <aside ref={noteRef} id={id} className={`source-note${isMissing ? ' source-note-missing' : ''}`} aria-label={heading}>
@@ -175,6 +185,14 @@ function SourceNote({
         <blockquote className={photo ? undefined : 'is-quoted'}>
           <HighlightedText closest={closest} />
         </blockquote>
+      )}
+      {alsoClosest && !photo && (
+        <>
+          <div className="source-note-heading">{alsoHeading}</div>
+          <blockquote className="is-quoted">
+            <HighlightedText closest={alsoClosest} />
+          </blockquote>
+        </>
       )}
       {photo && (
         <p className="source-note-remark">

@@ -43,6 +43,10 @@ To see a finished card without an interview, choose "See an Example Card" on the
 
 To see how that looks, choose "See how a family remembers it" on the home page. That family is fictional too, needs no account, and uses the same page as a real shared story.
 
+![The fictional family story, "Four people remember it." Nora's card sits above two "Remembered differently" comparisons where Helen and Frank keep their own words side by side.](docs/images/family-example.jpg)
+
+*The built-in fictional family demo: relatives' memories stay word for word beside the story.*
+
 ## How it uses AI
 
 The AI is **Google Gemini**. When it is switched on, it describes the photo, writes the object's questions and writes the card. The default model is `gemini-3.5-flash-lite`, and [a setting](docs/AWS_DEPLOYMENT.md#2-set-up-gemini) can choose another.
@@ -64,7 +68,7 @@ Without AI, the app runs in local simulation, as the public demo does now.
 **In both cases:**
 
 - Saved stories are kept in your browser. A saved story includes the whole interview, also the sentences you left out.
-- Whoever runs the site can also turn on cloud saving. Saved stories and photos are then copied to Amazon DynamoDB and Amazon S3 under a random ID kept in your browser. That ID is not a sign-in: anyone who has it could read them.
+- Whoever runs the site can also turn on cloud saving. Saved stories and photos are then copied to Amazon DynamoDB and Amazon S3 under a random ID kept in your browser. That ID is not a sign-in: anyone who has it could read them. In the 2027-01-02 check of the live site, `POST /stories/list` returned `503` (cloud storage off), so cards stay in the visitor's browser for now.
 - The cloud copy holds the whole interview too, with one exception. If you left out or reworded something and the backend is too old to store those choices, it gets only the sentences you settled.
 - The backend does not log what you write.
 - While AI is on, the backend stores a scrambled form of your network address, to share out the daily AI limit. It is set to expire after two days.
@@ -84,7 +88,7 @@ Without AI, the app runs in local simulation, as the public demo does now.
 
 ## Known limits
 
-- **Not yet tried with the real Gemini model.** The automated tests use made-up model answers. How good the real questions and stories are is still unknown.
+- **Limited testing with the real Gemini model.** Two invented evaluations have run against `gemini-3.5-flash-lite` on 2027-01-02: an earlier version (4 interviews, 21 calls, no fallback) and the revised prompts (3 interviews, 14 calls, 13 of 13 answers used at the first try, ~$0.0050 / ~$0.0017 per interview, no `"50MM"` lens hallucination). A follow-up fix for unmentioned-death condolences and repetitive photo-detail questions has been verified in unit tests only, not re-run against real Gemini; `gemini-3.6-flash` has not been tried yet, and the automated tests use made-up model answers.
 - **The checks compare words, not meaning.** A story can use only your words and still be wrong, for example by swapping who did what.
 - **The AI check misses things.** It doesn't notice when a doubt is dropped, for example when "maybe around 2015" becomes "in 2015". It can miss an invented event, feeling or reason when enough words of the sentence are yours, and an unfamiliar name at the start of a sentence.
 - **Contradictions are not noticed.** If you say "Mom bought it" and later "Dad bought it", nothing points that out.
@@ -184,6 +188,13 @@ AWS Amplify hosts the site, Amazon API Gateway provides the API, and AWS Lambda 
 | The AWS resources | [backend/template.yaml](backend/template.yaml) |
 | Who can read what in the family archive | [migrations/](migrations/20270102074831_family_archive.sql) |
 | What an archived story takes with it | [src/services/archiveSnapshot.ts](src/services/archiveSnapshot.ts) |
+
+## What it costs to run
+
+- **Public demo today:** **$0/month** on AWS Amplify's Basic plan (static hosting; live AI and the cloud database are switched off).
+- **With paid Google Gemini (`gemini-3.5-flash-lite`):** at paid-tier token pricing ($0.30/1M input, $2.50/1M output), two 2027-01-02 invented evaluations came to about **$0.0067 across four interviews** (Eval 1: 21 calls, 14,693 input / 902 output tokens, ~$0.0017 per interview) and **$0.0050 across three interviews** (Eval 2: 14 calls, 11,525 input / 616 output tokens, ~$0.0017 per interview; 13/13 first-try pass, no `"50MM"` hallucination). Real interviews vary with length and photos.
+- **Daily spending limit:** the backend requires `AiDailyLimitUsd` at deploy time (for example `$3`/day) and tracks spend in Amazon DynamoDB (two writes per AI call, estimated at about **$0.04/month** at 1,000 calls/day). Once the day's limit is reached, AI switches off until midnight Pacific time.
+- **Optional family archive (not deployed):** Amplify Gen 3 managed Postgres and sign-in are included on the Basic plan ($0/month; unused backends pause after 7 days, and built-in sign-up emails are capped at 100 per AWS account, Region and UTC day).
 
 ## Deploy it
 
