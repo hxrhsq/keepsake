@@ -39,7 +39,7 @@ All routes live under your API Gateway stage URL (e.g. `https://<api-id>.execute
 | `/opening` | `POST` | Generates first-person object greeting (`StructuredConversationResponse`) |
 | `/reply` | `POST` | Generates contextual follow-up using full messages + `ConversationMemoryState` |
 | `/story/extract` | `POST` | **Stage A**: Extracts strictly traceable `ConfirmedMemoryRecord` verified against user messages |
-| `/story/synthesize` | `POST` | **Stage B**: Composes truthful narrative card verified against Stage A evidence (with one corrective retry) |
+| `/story/synthesize` | `POST` | **Stage B**: Composes the narrative card and checks its words against Stage A evidence (with one corrective retry) |
 | `/photos/upload-url` | `POST` | Optional (503 when disabled): Returns a 5-minute presigned S3 PUT URL for JPEG/PNG/WebP photos (max 2 MB) |
 | `/stories/save` | `POST` | Optional (503 when disabled): Persists a story to DynamoDB (rejects inline `data:` image URLs) |
 | `/stories/list` | `POST` | Optional (503 when disabled): Lists saved stories for `clientId` with fresh 1-hour presigned GET photo URLs |
