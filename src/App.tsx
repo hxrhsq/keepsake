@@ -158,7 +158,7 @@ export function App() {
 
   // The owner's choices on "Before we write", by interview, so they survive going back.
   const [choicesByInterview, setChoicesByInterview] = useState<Record<string, OwnerChoice[]>>({});
-  // How long each interview was when the owner last settled something in it.
+  // How long each interview was when the owner was last on "Before we write".
   const [reviewedCounts, setReviewedCounts] = useState<Record<string, number>>({});
   const choicesKey = interviewKey(messages);
   const ownerChoices = choicesByInterview[choicesKey] ?? activeStory?.ownerChoices ?? [];
@@ -553,7 +553,11 @@ export function App() {
         setCalmNotice(result.fallbackNotice);
       }
       // Whoever is editing the card at this moment keeps it. The new version waits.
-      if (!isEditingRef.current) setActiveStory(nextStory);
+      if (!isEditingRef.current) {
+        setActiveStory(nextStory);
+        // The story also holds what was left out by default, so both must agree from here on.
+        setChoicesByInterview((prev) => takeStoryChoices(prev, nextStory));
+      }
       if (viewRef.current === 'before-we-write') setView('story-card');
     } catch {
       if (isCurrent()) setCalmNotice(CALM_FALLBACK_NOTICE);
@@ -865,6 +869,7 @@ export function App() {
             onSendMessage={handleSendUserMessage}
             onGenerateStory={() => {
               setCalmNotice(null);
+              setReviewedCounts((prev) => ({ ...prev, [choicesKey]: messages.length }));
               setView('before-we-write');
             }}
             onViewExistingDraft={() => {
@@ -913,7 +918,6 @@ export function App() {
             notice={calmNotice}
             onChangeChoices={(choices) => {
               setChoicesByInterview((prev) => ({ ...prev, [choicesKey]: choices }));
-              setReviewedCounts((prev) => ({ ...prev, [choicesKey]: messages.length }));
             }}
             onWriteStory={handleGenerateStory}
             onBack={() => setView('conversation')}
