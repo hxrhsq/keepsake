@@ -1,14 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import type { ConversationMessage, KeepsakeStory } from '../src/types/keepsake';
 import { ContextualSimulatedEngine } from '../src/services/contextualSimulator';
+import { splitStorySentences } from '../src/services/sentenceSplitter';
 import {
   createSentenceTracer,
   rememberTextBeforeEdits,
-  splitStorySentences,
   traceStory as traceWholeStory,
   type TracedSentence,
 } from '../src/services/storyTrace';
 import { CONVERSATION_SCENARIOS } from './fixtures/conversationScenarios';
+import { ADVERSARIAL_CASES, REVIEW_CASES, type TraceCase } from './fixtures/adversarialTraces';
 import { MODEL_STYLE_STORIES } from './fixtures/modelStyleStories';
 
 const traceStory = (story: KeepsakeStory) => traceWholeStory(story).blocks.flatMap((b) => b.sentences);
@@ -211,6 +212,17 @@ describe('traceStory on the three reference conversations', () => {
       });
     });
   }
+});
+
+describe.each([
+  ['cases from the review', REVIEW_CASES],
+  ['true sentences with one thing swapped', ADVERSARIAL_CASES],
+])('%s', (_name, cases: TraceCase[]) => {
+  it.each(cases)('$said -> $sentence', ({ said, sentence, expected }) => {
+    const result = trace(said, sentence);
+    expect(result.trace.sourceMessageIds).toEqual(expected === 'none' ? [] : expected.map((n) => `u${n}`));
+    expect(result.trace.kind).toBe(expected === 'none' ? 'unsupported' : 'said');
+  });
 });
 
 describe('links to the owner’s words', () => {
