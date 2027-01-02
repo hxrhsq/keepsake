@@ -37,8 +37,15 @@ const listSentences = (words: OwnerWords) => listOwnerStatements(words.messages,
 
 export interface ReviewSentence {
   statement: OwnerStatement;
-  /** The owner's choice, or undefined while they have not touched it. */
+  /**
+   * The owner's choice, or undefined while they have not touched it. Only an empty answer starts
+   * with one: it is left out until the owner chooses.
+   */
   action?: OwnerChoice['action'];
+  /** Part of an answer like "Yes." or "Thanks.", which says nothing without the question. */
+  isEmptyAnswer: boolean;
+  /** Left out because it is an empty answer, and not by the owner. */
+  isLeftOutByDefault: boolean;
   /** The owner's new wording, when they edited it. */
   edited?: string;
   /** Why it is worth a look. Missing means nothing was noticed, not that it is right. */
@@ -111,6 +118,17 @@ function findReasons(statements: OwnerStatement[]): Array<string | undefined> {
   return reasons;
 }
 
+const EMPTY_WORDS = [
+  'yes', 'yeah', 'yep', 'yup', 'no', 'nope', 'nah', 'not really', 'ok', 'okay', 'sure', 'fine', 'maybe', 'of course',
+  'hi', 'hello', 'please', 'thanks', 'thank you', 'nothing', 'nothing really', 'nothing else', 'nothing more', 'no more',
+  'done', 'all done', 'finished', 'i[’\']?m (?:done|finished)', 'i am (?:done|finished)',
+  'that(?:[’\']?s| is) (?:all|it|enough)', 'i think so', 'i guess so', 'no idea', 'i have no idea', 'i forgot',
+  'i forget', 'not sure', 'i[’\']?m not sure', 'i am not sure', 'i (?:really )?(?:don[’\']?t|do not) (?:know|remember|recall)',
+  'i (?:can[’\']?t|cannot) (?:remember|recall|say)',
+].join('|');
+/** Nothing but words from the list above. "Mom." and "In 1984." say something, so they are not here. */
+const EMPTY_ANSWER = new RegExp(`^(?:${EMPTY_WORDS})(?:[\\s,.!;…-]+(?:${EMPTY_WORDS}|though))*[\\s.!…]*$`, 'i');
+
 /** Every sentence the owner said, in order, with their choice so far and a reason to look. */
 export function listReviewSentences(
   words: OwnerWords,
@@ -124,21 +142,43 @@ export function listReviewSentences(
     ...(previousStory.ownerChoices ?? []).map((c) => c.statementId),
   ]);
   const reasons = findReasons(statements);
+  // Decided for whole answers: "Mom bought it. I don't know when." keeps both sentences.
+  const emptyAnswerIds = new Set(
+    words.messages.filter((m) => m.sender === 'person' && EMPTY_ANSWER.test(m.text.trim())).map((m) => m.id)
+  );
+  // A card that already used the sentence keeps it, so writing that card again loses nothing.
+  const usedBefore = new Set(previousStory?.ownerStatements?.map((s) => s.id));
   return statements.map((statement, i) => {
     const { choice, isStale = false } = matched.get(statement.id) ?? {};
+    const isEmptyAnswer = Boolean(statement.messageId && emptyAnswerIds.has(statement.messageId));
+    const startsLeftOut = isEmptyAnswer && !usedBefore.has(statement.id);
+    const isLeftOutByDefault = startsLeftOut && !choice;
     return {
       statement,
-      action: choice?.action,
+      action: isLeftOutByDefault ? 'leave-out' : choice?.action,
+      isEmptyAnswer,
+      isLeftOutByDefault,
       edited: choice?.edited,
-      reason: isStale ? 'This answer changed after you last looked.' : reasons[i],
+      reason: isStale
+        ? 'This answer changed after you last looked.'
+        : startsLeftOut
+          ? undefined
+          : reasons[i],
       isNew: Boolean(seen && !seen.has(statement.id)),
     };
   });
 }
 
+export const isEmptyWording = (wording: string) => wording.trim() === '';
+
+/** Shown before a card the owner edited by hand is written again. */
+export const REPLACE_EDITS_NOTICE =
+  'You edited this story card by hand. Writing it again from the interview replaces your edits. Your object keeps the name it has now, and the new story may use it.';
+
 /**
- * Records one choice. New wording that is empty or unchanged is not an edit, so it counts as
- * keeping the sentence. Without an action the sentence goes back to untouched.
+ * Records one choice. Unchanged wording counts as keeping the sentence. Empty wording is not
+ * accepted and changes nothing: it must neither bring a sentence back nor leave it out.
+ * Without an action the sentence goes back to untouched.
  */
 export function chooseForSentence(
   words: OwnerWords,
@@ -147,12 +187,13 @@ export function chooseForSentence(
   action: OwnerChoice['action'] | undefined,
   newWording = ''
 ): OwnerChoice[] {
+  if (action === 'edit' && isEmptyWording(newWording)) return choices;
   const replaced = matchChoices(listSentences(words), choices).get(statement.id)?.choice;
   const others = choices.filter((c) => c !== replaced && c.statementId !== statement.id);
   if (!action) return others;
 
   const edited = newWording.trim();
-  const isEdit = action === 'edit' && edited !== '' && edited !== statement.text;
+  const isEdit = action === 'edit' && edited !== statement.text;
   return [
     ...others,
     {
@@ -180,9 +221,10 @@ export function takeStoryChoices(
 /** The sentences the story may use, in order, as the owner settled them. */
 export function settleStatements(
   words: OwnerWords,
-  choices: OwnerChoice[]
+  choices: OwnerChoice[],
+  previousStory?: KeepsakeStory | null
 ): OwnerStatement[] {
-  return listReviewSentences(words, choices).flatMap(({ statement, action, edited }) => {
+  return listReviewSentences(words, choices, previousStory).flatMap(({ statement, action, edited }) => {
     if (action === 'leave-out') return [];
     return [action === 'edit' && edited ? rewordStatement(statement, edited) : statement];
   });
@@ -246,7 +288,11 @@ export async function writeReviewedStory(
   const { object, messages, choices, previousStory } = params;
   const note = object.userDescription;
   const words = { messages, note };
-  const settled = settleStatements(words, choices);
+  const settled = settleStatements(words, choices, previousStory);
+  // Saved like any other choice, so the card opens the same way later.
+  const allChoices = listReviewSentences(words, choices, previousStory)
+    .filter((s) => s.isLeftOutByDefault)
+    .reduce((all, s) => chooseForSentence(words, all, s.statement, 'leave-out'), choices);
   const result = await engine.synthesizeStory({
     // The note travels as settled sentences. The object repeats it in full, also as its subtitle.
     object: note ? { ...object, userDescription: undefined, subtitle: '' } : object,
@@ -262,11 +308,66 @@ export async function writeReviewedStory(
       conversation: messages,
       hasManualEdits: false,
       ownerStatements: settled,
-      ownerChoices: choices,
+      ownerChoices: allChoices,
       ...(note ? { ownerNote: note } : {}),
+      // The same photo, already in the cloud. Without this the next save would lose it.
+      cloudImageKey: previousStory?.cloudImageKey,
       ...(previousStory?.isDemo
         ? { isDemo: true, demoDisclosure: previousStory.demoDisclosure }
         : {}),
     },
+  };
+}
+
+/**
+ * The card with only what the owner settled, for a backend that would drop their choices: kept
+ * sentences, and edited ones in their new wording. The object's turns go too, because they may
+ * repeat something that was left out. The same card when nothing was left out or edited.
+ */
+export function settledCopyOf(story: KeepsakeStory): KeepsakeStory {
+  const settled = story.ownerStatements;
+  if (!settled) return story;
+  const words = { messages: story.conversation ?? [], note: story.ownerNote };
+  const isUntouched =
+    settled.length === listSentences(words).length && settled.every((s) => s.source !== 'edited');
+  if (isUntouched) return story;
+  return {
+    ...story,
+    conversation: messagesForStory(words, settled),
+    ownerNote: undefined,
+    ownerStatements: undefined,
+    ownerChoices: undefined,
+  };
+}
+
+/**
+ * What the next interview turn may know once the owner has settled their sentences: those, and
+ * everything they said since. Left-out sentences are gone and edited ones read as edited, in
+ * the note too. The object's turns up to the review may repeat something that was left out, so
+ * they stay on this device; they are only good for not asking the same question twice.
+ */
+export function wordsForReply(
+  words: OwnerWords,
+  choices: OwnerChoice[],
+  /** How many messages there were when the owner last settled their sentences. */
+  reviewedCount: number
+): OwnerWords & { unsentIds: ReadonlySet<string> } {
+  if (choices.every((c) => c.action === 'keep')) return { ...words, unsentIds: new Set() };
+  // "Yes." says little on a card, but the object must hear it. Only the owner's own choices count.
+  const heard = listReviewSentences(words, choices)
+    .filter((s) => s.isLeftOutByDefault)
+    .reduce((all, s) => chooseForSentence(words, all, s.statement, 'keep'), choices);
+  const settled = new Map(
+    messagesForStory(words, settleStatements(words, heard)).map((m) => [m.id, m])
+  );
+  return {
+    note: settled.get(NOTE_MESSAGE_ID)?.text,
+    messages: words.messages.flatMap((m) => (m.sender === 'person' ? (settled.get(m.id) ?? []) : m)),
+    unsentIds: new Set(
+      words.messages
+        .slice(0, reviewedCount)
+        .filter((m) => m.sender === 'object')
+        .map((m) => m.id)
+    ),
   };
 }

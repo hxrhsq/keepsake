@@ -98,9 +98,8 @@ export const EXAMPLE_STORY: KeepsakeStory = {
   title: "Rose's Bear: Stitched Up at the Kitchen Table",
   introduction:
     'A teddy bear bought with a first paycheck in 1962, still on my bedroom windowsill now that I’m forty-five.',
-  body: EXAMPLE_STORY_PROVENANCE_LINES.map(
-    (line) => `[${line.label}] ${line.text}`
-  ).join('\n\n'),
+  // Without the labels: the owner can edit, copy and print this text.
+  body: EXAMPLE_STORY_PROVENANCE_LINES.map((line) => line.text).join('\n\n'),
   people: ['Rose', 'Mom'],
   places: [],
   createdAt: EXAMPLE_CREATED_AT,

@@ -7,9 +7,12 @@ welcome.
 
 ## Ground rules
 
-- **Truthfulness first.** Never weaken the evidence checks in
-  `src/services/modelValidation.ts` or `src/services/storyVerifier.ts` to make
+- **Truthfulness first.** Never weaken the checks in `src/services/answerCheck.ts`,
+  `src/services/modelValidation.ts` or `src/services/photoObservations.ts` to make
   output "sound better". A story that invents a name, date, or feeling is a bug.
+- **The owner has the last word.** A sentence they left out on "Before we write" must
+  never reach the AI's story request, the card or anyone else. See
+  `src/services/beforeWeWrite.ts` and its tests.
 - **No secrets in the repo.** API keys belong in Lambda environment variables
   (SAM `NoEcho` parameters) or your shell, never in code, docs, or issues.
 - **Frontend stays key-free.** Nothing secret may be read from `VITE_*`
@@ -22,6 +25,7 @@ npm ci
 npm test          # vitest suite (frontend + backend handler tests)
 npm run lint
 npm run build
+npm --prefix backend ci          # once, for the next command
 npm --prefix backend run build   # typecheck + bundle Lambda handler
 ```
 

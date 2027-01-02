@@ -87,6 +87,21 @@ function keptTextBeforeEdits(story: KeepsakeStory): KeepsakeStory['textBeforeEdi
   };
 }
 
+/**
+ * Only so that, if the story is written again, a reworded sentence still reads as reworded and an
+ * answer like "Yes." that the owner chose to keep stays in. Holds no text but the kept sentences.
+ */
+function keptChoices(story: KeepsakeStory, statements: OwnerStatement[]): OwnerChoice[] {
+  return statements.flatMap((s): OwnerChoice[] => {
+    const choice = { statementId: s.id, messageId: s.messageId, original: s.text };
+    if (s.source === 'edited') return [{ ...choice, action: 'edit', edited: s.text }];
+    const wasKept = story.ownerChoices?.some(
+      (c) => c.action === 'keep' && c.messageId === s.messageId && c.original === s.text
+    );
+    return wasKept ? [{ ...choice, action: 'keep' }] : [];
+  });
+}
+
 /** The owner-only copy, without the picture (stored apart) or this browser's sync details. */
 export function buildSnapshot(story: KeepsakeStory): Partial<KeepsakeStory> {
   const kept = keptStatements(story);
@@ -119,10 +134,7 @@ export function buildSnapshot(story: KeepsakeStory): Partial<KeepsakeStory> {
     conversation,
     ownerNote: ownerNote || undefined,
     ownerStatements: statements.map(({ id, source, messageId, text, reasons }) => ({ id, source, messageId, text, reasons })),
-    // Only so that a reworded sentence still reads as reworded if the story is written again.
-    ownerChoices: statements
-      .filter((s) => s.source === 'edited')
-      .map((s) => ({ statementId: s.id, messageId: s.messageId, original: s.text, action: 'edit', edited: s.text })),
+    ownerChoices: keptChoices(story, statements),
     photoObservations: story.photoObservations?.filter((p) => p.status !== 'dismissed'),
     textBeforeEdits: keptTextBeforeEdits(story),
   };
@@ -183,6 +195,8 @@ export function rejoinInterview(browserCopy: KeepsakeStory, archived: KeepsakeSt
     const choice = { statementId: s.id, messageId: s.messageId, original: s.text };
     if (same) {
       settled.push({ ...same, id: s.id });
+      const wasKept = archived.ownerChoices?.some((c) => c.action === 'keep' && c.statementId === same.id);
+      if (wasKept) choices.push({ ...choice, action: 'keep' });
     } else if (reworded) {
       const edited = joinSentences(reworded);
       settled.push({ ...reworded[0], id: s.id, text: edited });

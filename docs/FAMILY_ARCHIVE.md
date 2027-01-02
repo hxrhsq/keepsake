@@ -4,7 +4,8 @@ One object, remembered by several people. The owner keeps a story in an archive 
 them across devices, and invites relatives to add their own memory of the same object. Every
 memory stays under its author's name, word for word. When two people remember something
 differently, both versions stay, side by side. A relative's words are never
-sent to an AI. Keepsake's AI, Google Gemini, is used only in the owner's interview and for writing the owner's card.
+sent to an AI. When Keepsake's AI, Google Gemini, is switched on, it is used only in the owner's interview and for
+writing the owner's card.
 
 It is built with [AWS Amplify Gen 3](AMPLIFY_SKILL_LOG.md): email and password sign-in, Postgres
 with row level security, and the Data API. There is no server code: the browser calls the
@@ -70,6 +71,24 @@ Removing someone ends their access at once and takes their memory off the story.
 deleted: it still belongs to the person who wrote it, who can delete it, and it returns if they are
 invited again. Deleting a story from the archive deletes its photo, invites and memories for
 everyone. Copies saved in a browser stay there.
+
+## Two copies, removed separately
+
+The card in My Keepsakes and the story in the archive are separate copies, so neither disappears with the other.
+Each page says so where something is removed:
+
+- Under a saved card, the page says that removing it leaves the archive copy, and who can still read it. It says
+  this also when nobody is signed in or the archive can't be reached, if this browser has put the card in an
+  archive or opened it from there.
+- The archive list says that removing a card from My Keepsakes doesn't remove it there.
+- Removing a story from the archive deletes its photo with it. A photo can't be removed from a story on its own.
+
+## Leaving a page
+
+The family pages lie over the rest of the app, so an unsaved card, an interview or a half-finished edit is still
+there on the way back, and a notice leads to it. Opening an archived story as a card asks first if that would
+replace unsaved work. A memory someone is still writing stays while the page is open. It is never stored; closing
+the page or signing out asks first, and signing out deletes it.
 
 ## Invite links
 

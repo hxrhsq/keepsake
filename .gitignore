@@ -11,6 +11,7 @@ node_modules
 dist
 dist-ssr
 .eval-build
+.local-ai
 *.local
 
 # Editor directories and files

@@ -525,6 +525,10 @@
   margin-top: 1.5rem;
 }
 
+#family-sign-out {
+  white-space: nowrap;
+}
+
 /* ---- who can see this ---- */
 
 .family-access {

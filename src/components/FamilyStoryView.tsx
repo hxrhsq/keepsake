@@ -8,6 +8,7 @@ import {
   countPeople,
   createInvite,
   deleteArchiveStory,
+  forgetArchiveVersion,
   joinNames,
   loadOwnStory,
   MAX_MEMORY_LENGTH,
@@ -20,6 +21,7 @@ import {
   type StoryStore,
 } from '../services/familyArchive';
 import { buildInviteUrl, openFamilyHome } from '../services/familyRoute';
+import { memoryDrafts } from '../services/memoryDraft';
 import { formatEditorialDate, loadSavedStories } from '../services/storage';
 import { splitIntoLines } from '../services/storyLines';
 import type { KeepsakeStory } from '../types/keepsake';
@@ -181,6 +183,7 @@ export function FamilyStoryView({
         onDelete={() =>
           void act(() => store.deleteMemory(c.id)).then((done) => {
             if (!done) return;
+            memoryDrafts.clear(viewerId, story.id);
             setIsWriting(false);
             setAnnouncement('Your memory is deleted.');
             focusSoon('memory-form-title');
@@ -380,10 +383,11 @@ export function FamilyStoryView({
         </section>
       )}
 
-      {me && (isWriting || !mine) && (
+      {me && (isWriting || !mine || memoryDrafts.get(viewerId, story.id)) && (
         <MemoryForm
           key={mine?.id ?? 'new'}
           story={story}
+          viewerId={viewerId}
           displayName={me.displayName}
           existing={mine}
           isExample={isExample}
@@ -392,6 +396,7 @@ export function FamilyStoryView({
           onCancel={
             mine
               ? () => {
+                  memoryDrafts.clear(viewerId, story.id);
                   setIsWriting(false);
                   setMemoryError(null);
                   focusSoon(`memory-${mine.id}`);
@@ -403,6 +408,7 @@ export function FamilyStoryView({
               focusSoon('memory-error');
               return;
             }
+            memoryDrafts.clear(viewerId, story.id);
             setIsWriting(false);
             setAnnouncement(isExample ? 'Your memory is saved in this browser.' : 'Your memory is saved.');
             // A new memory's id comes with the reloaded story; this marker finds it either way.
@@ -490,7 +496,12 @@ export function FamilyStoryView({
             }. A card saved in My Keepsakes stays there.`}
             confirmLabel="Remove for everyone"
             isBusy={isBusy}
-            onConfirm={() => void act(() => deleteArchiveStory(story.id), 'home')}
+            onConfirm={() =>
+              void act(async () => {
+                await deleteArchiveStory(story.id);
+                forgetArchiveVersion(story.localId);
+              }, 'home')
+            }
           />
         </div>
       )}
@@ -645,15 +656,20 @@ function MyMemoryActions({ isBusy, onEdit, onDelete }: { isBusy: boolean; onEdit
   );
 }
 
-function ConfirmButton({
+export function ConfirmButton({
+  id,
   label,
   question,
+  isNeeded = () => true,
   confirmLabel,
   isBusy,
   onConfirm,
 }: {
+  id?: string;
   label: string;
   question: string;
+  /** When this says no, there is nothing to ask about and the button acts at once. */
+  isNeeded?: () => boolean;
   confirmLabel: string;
   isBusy: boolean;
   onConfirm: () => void;
@@ -670,7 +686,13 @@ function ConfirmButton({
 
   if (!isAsking) {
     return (
-      <button ref={trigger} type="button" className="family-text-link" onClick={() => switchTo(true)}>
+      <button
+        ref={trigger}
+        id={id}
+        type="button"
+        className="family-text-link"
+        onClick={() => (isNeeded() ? switchTo(true) : onConfirm())}
+      >
         {label}
       </button>
     );
@@ -700,6 +722,7 @@ function ConfirmButton({
 
 function MemoryForm({
   story,
+  viewerId,
   displayName,
   existing,
   isExample,
@@ -709,6 +732,7 @@ function MemoryForm({
   onCancel,
 }: {
   story: ArchiveStory;
+  viewerId: string;
   displayName: string;
   existing: Contribution | null;
   isExample: boolean;
@@ -717,13 +741,23 @@ function MemoryForm({
   onSave: (body: string, quotedLine: string | null) => Promise<void>;
   onCancel?: () => void;
 }) {
-  const [body, setBody] = useState(existing?.body ?? '');
-  const [chosenLine, setQuotedLine] = useState<string | null>(existing?.quotedLine ?? null);
-  const [isPicking, setIsPicking] = useState(Boolean(existing?.quotedLine));
+  const savedBody = existing?.body ?? '';
+  const savedLine = existing?.quotedLine ?? null;
+  // What this person had typed before they went to look at something else.
+  const [draft] = useState(() => memoryDrafts.get(viewerId, story.id));
+  const [body, setBody] = useState(draft?.body ?? savedBody);
+  const [chosenLine, setQuotedLine] = useState<string | null>(draft ? draft.quotedLine : savedLine);
+  const [isPicking, setIsPicking] = useState(draft?.isPicking ?? savedLine !== null);
   // The database keeps at most 1,000 characters of a quoted line.
   const lines = [...splitIntoLines(story.introduction), ...splitIntoLines(story.body)].filter((l) => l.length <= 1000);
   // The owner may have changed the line since it was chosen.
   const quotedLine = chosenLine !== null && lines.includes(chosenLine) ? chosenLine : null;
+  const hasChanged = body !== savedBody || (isPicking ? quotedLine : null) !== savedLine;
+
+  useEffect(() => {
+    if (hasChanged) memoryDrafts.set(viewerId, story.id, { body, quotedLine, isPicking });
+    else memoryDrafts.clear(viewerId, story.id);
+  }, [hasChanged, viewerId, story.id, body, quotedLine, isPicking]);
 
   return (
     <form
@@ -742,6 +776,12 @@ function MemoryForm({
           ? 'Play a relative who knew this bear, or write about one of your own. It appears beside the others, exactly as you type it.'
           : `Who was holding it? Where was it kept? What did it sound like, or smell like? Write it the way you’d say it. It appears under your name, ${displayName}, exactly as you type it. It is never sent to an AI.`}
       </p>
+
+      {draft && (
+        <p className="family-hint" id="memory-draft-note">
+          This is what you had written. It isn’t saved yet.
+        </p>
+      )}
 
       <label htmlFor="memory-body" className="field-label">
         Your memory

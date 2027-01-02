@@ -164,6 +164,23 @@ describe('what the archive does keep', () => {
     }
   });
 
+  it('treats an answer like "Yes." as left out until the owner keeps it, here and on another device', () => {
+    const messages = [...MESSAGES, msg('o3', 'object', 'Was the zeppelin real?'), msg('u3', 'person', 'Yes.')];
+    const words = { messages, note: NOTE };
+    const settled = (choices: OwnerChoice[]) =>
+      storyWith(choices, { conversation: messages, ownerStatements: settleStatements(words, choices) });
+    const untouched = buildSnapshot(settled(LEFT_OUT));
+    expect(untouched.conversation?.map((m) => m.id)).toEqual(['u1', 'u2']);
+
+    const yes = listReviewSentences(words, []).find((s) => s.statement.text === 'Yes.')!;
+    const kept = buildSnapshot(settled(chooseForSentence(words, LEFT_OUT, yes.statement, 'keep')));
+    expect(kept.conversation?.map((m) => m.id)).toEqual(['u1', 'u2', 'u3']);
+    expect(textOf(kept)).not.toContain('zeppelin');
+    const back = restoreStory(kept, 'story-1', null);
+    const again = settleStatements({ messages: back.conversation, note: back.ownerNote }, back.ownerChoices ?? []);
+    expect(again.map((s) => s.text)).toContain('Yes.');
+  });
+
   it('gives the same copy when a card from another device is archived again', () => {
     const back = restoreStory(snapshot, 'story-1', null);
     expect(buildSnapshot(back)).toEqual(snapshot);

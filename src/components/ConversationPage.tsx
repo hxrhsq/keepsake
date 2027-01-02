@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, BookOpen, Eye, Feather, Send } from 'lucide-react';
+import { REPLACE_EDITS_NOTICE } from '../services/beforeWeWrite';
 import type {
   ConversationMessage,
   EngineExecutionMode,
   KeepsakeObject,
 } from '../types/keepsake';
 import { usablePhotoObservations } from '../services/photoObservations';
+import { DemoDisclosure } from './DemoDisclosure';
 
 interface ConversationPageProps {
   object: KeepsakeObject;
@@ -15,11 +17,13 @@ interface ConversationPageProps {
   isLookingAtPhoto: boolean;
   /** Describes who receives the user's answers, or null when nothing leaves the browser. */
   aiRecipient: string | null;
-  /** What the recipient does with the data, or empty when it did not say. */
+  /** What the recipient does with the data. */
   dataNotice: string;
-  /** True while the user must first be told who receives the photo. */
-  isPhotoNoticeOpen: boolean;
-  onAnswerPhotoNotice: (usePhoto: boolean) => void;
+  /** What the user must first be told about: the photo and their words, or only their words. */
+  openNotice: 'photo' | 'words' | null;
+  onAnswerNotice: (answer: 'with-photo' | 'without-photo' | 'without-ai') => void;
+  /** Set while the conversation belongs to a made-up example. */
+  demoDisclosure: string | null;
   onReviewPhotoDetail: (id: string, status: 'confirmed' | 'dismissed') => void;
   activeEngineMode: EngineExecutionMode;
   calmNotice: string | null;
@@ -39,7 +43,7 @@ function getUnobtrusiveModeLabel(mode: EngineExecutionMode): string {
     case 'fallback-simulation':
       return 'Not written by AI (fallback)';
     default:
-      return 'Local simulation';
+      return 'Built-in questions';
   }
 }
 
@@ -51,8 +55,9 @@ export function ConversationPage({
   isLookingAtPhoto,
   aiRecipient,
   dataNotice,
-  isPhotoNoticeOpen,
-  onAnswerPhotoNotice,
+  openNotice,
+  onAnswerNotice,
+  demoDisclosure,
   onReviewPhotoDetail,
   activeEngineMode,
   calmNotice,
@@ -64,28 +69,34 @@ export function ConversationPage({
   onViewExistingDraft,
   onChangeObject,
 }: ConversationPageProps) {
+  const isNoticeOpen = openNotice !== null;
   const [draftInput, setDraftInput] = useState('');
   const [showOverwritePrompt, setShowOverwritePrompt] = useState(false);
-  const endOfMessagesRef = useRef<HTMLDivElement | null>(null);
+  const composerRef = useRef<HTMLFormElement | null>(null);
+  const hasAnsweredHereRef = useRef(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const userTurnCount = messages.filter((m) => m.sender === 'person').length;
   const photoDetails = usablePhotoObservations(object.photoObservations);
   const isComposerDisabled =
-    isObjectThinking || isSynthesizing || isPhotoNoticeOpen;
+    isObjectThinking || isSynthesizing || isNoticeOpen;
   const canGenerateStory = userTurnCount >= 1 && !isObjectThinking && !isSynthesizing;
 
+  // After each turn the reply box is in view with the new question right above it, ready to type.
+  // Until the first answer the page stays at the top, where the interview is introduced.
   useEffect(() => {
-    endOfMessagesRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [messages.length, isObjectThinking]);
+    if (!hasAnsweredHereRef.current) return;
+    composerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    if (!isComposerDisabled) textareaRef.current?.focus({ preventScroll: true });
+  }, [messages.length, isComposerDisabled]);
 
   const handleSend = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     const trimmed = draftInput.trim();
     if (!trimmed || isComposerDisabled) return;
     setDraftInput('');
+    hasAnsweredHereRef.current = true;
     onSendMessage(trimmed);
-    setTimeout(() => textareaRef.current?.focus(), 20);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -142,17 +153,17 @@ export function ConversationPage({
             onClick={handleRequestGenerateStory}
             title={
               userTurnCount === 0
-                ? 'Share at least one answer before compiling your story card'
-                : 'Compile your answers into an archival story card'
+                ? 'Answer at least one question first'
+                : 'You look over your sentences first, then your story is written'
             }
           >
             <Feather size={15} />
             <span>
               {isSynthesizing
-                ? 'Compiling card...'
+                ? 'Writing your story…'
                 : hasExistingDraft
-                  ? 'Recompile Story Card'
-                  : 'Compile Story Card'}
+                  ? 'Write my story again'
+                  : 'Write my story'}
             </span>
           </button>
 
@@ -164,7 +175,7 @@ export function ConversationPage({
               onClick={onViewExistingDraft}
             >
               <BookOpen size={15} />
-              <span>Open Story Card</span>
+              <span>Open my card</span>
             </button>
           )}
         </div>
@@ -172,8 +183,7 @@ export function ConversationPage({
         {showOverwritePrompt && (
           <div className="overwrite-guard-box" role="alert">
             <p>
-              You have manual edits on this story card. Recompiling from the interview will
-              replace them.
+              {REPLACE_EDITS_NOTICE}
             </p>
             <div className="overwrite-guard-actions">
               <button
@@ -210,44 +220,56 @@ export function ConversationPage({
             : 'Your card is built from what you say here. You can check every line before you keep it.'}
         </p>
 
-        <div className="mode-indicator-row" aria-label="Story engine status">
-          <span
-            className={`mode-dot ${activeEngineMode === 'live-llm' ? 'live' : 'sim'}`}
-            aria-hidden="true"
-          />
-          <span>{getUnobtrusiveModeLabel(activeEngineMode)}</span>
-        </div>
+        {/* Before the first message it is not yet decided who asks. In an example nobody did. */}
+        {messages.length > 0 && !isNoticeOpen && !demoDisclosure && (
+          <div className="mode-indicator-row" aria-label="Story engine status">
+            <span
+              className={`mode-dot ${activeEngineMode === 'live-llm' ? 'live' : 'sim'}`}
+              aria-hidden="true"
+            />
+            <span>{getUnobtrusiveModeLabel(activeEngineMode)}</span>
+          </div>
+        )}
       </aside>
 
       <section className="dialogue-sheet" aria-label={`Conversation with ${object.name}`}>
         <div className="dialogue-scroll">
-          {isPhotoNoticeOpen && (
+          <DemoDisclosure text={demoDisclosure} />
+          {/* Waits for the first message: until then the app is still asking who would answer. */}
+          {!aiRecipient && !demoDisclosure && messages.length > 0 && (
+            <p className="ai-disclosure builtin-note" id="builtin-questions-note">
+              The object is asking built-in questions, without live AI. What you write is not sent to
+              an AI. It becomes your card, in your own words.
+            </p>
+          )}
+          {isNoticeOpen && (
             <section className="photo-panel" aria-labelledby="photo-notice-heading">
               <h2 id="photo-notice-heading" className="photo-panel-heading">
                 <Eye size={15} aria-hidden="true" />
                 <span>Before we start</span>
               </h2>
               <p className="photo-panel-text">
-                This photo will be sent to {aiRecipient}, so the object can ask about marks and
-                materials it sees. The AI is never asked to identify people. Your answers are sent
-                to it too. {dataNotice}
+                {openNotice === 'photo'
+                  ? `This photo will be sent to ${aiRecipient}, so the object can ask about marks and materials it sees. The AI is never asked to identify people. Your answers are sent to it too.`
+                  : `The object’s replies are written by ${aiRecipient}. The object’s name, your note and your answers are sent to it.`}{' '}
+                {dataNotice}
               </p>
               <div className="photo-panel-actions">
                 <button
                   id="use-photo-btn"
                   type="button"
                   className="btn-primary"
-                  onClick={() => onAnswerPhotoNotice(true)}
+                  onClick={() => onAnswerNotice(openNotice === 'photo' ? 'with-photo' : 'without-photo')}
                 >
-                  Send photo and start
+                  {openNotice === 'photo' ? 'Send photo and start' : 'Start'}
                 </button>
                 <button
                   id="skip-photo-btn"
                   type="button"
                   className="btn-secondary"
-                  onClick={() => onAnswerPhotoNotice(false)}
+                  onClick={() => onAnswerNotice(openNotice === 'photo' ? 'without-photo' : 'without-ai')}
                 >
-                  Start without the photo
+                  {openNotice === 'photo' ? 'Start without the photo' : 'Start without AI'}
                 </button>
               </div>
             </section>
@@ -314,10 +336,9 @@ export function ConversationPage({
             </div>
           )}
 
-          <div ref={endOfMessagesRef} />
         </div>
 
-        <form onSubmit={handleSend} className="dialogue-composer">
+        <form ref={composerRef} onSubmit={handleSend} className="dialogue-composer">
           {calmNotice && (
             <div className="calm-notice-banner" role="status">
               <span>{calmNotice}</span>
@@ -332,7 +353,7 @@ export function ConversationPage({
             </div>
           )}
 
-          {aiRecipient && !isPhotoNoticeOpen && (
+          {aiRecipient && !isNoticeOpen && (
             <p id="ai-recipient-note" className="ai-disclosure composer-disclosure">
               Your answers are sent to {aiRecipient}, which writes the replies. {dataNotice}
             </p>
@@ -348,13 +369,13 @@ export function ConversationPage({
             <textarea
               ref={textareaRef}
               id="conversation-reply-input"
-              aria-describedby={aiRecipient && !isPhotoNoticeOpen ? 'ai-recipient-note' : undefined}
+              aria-describedby={aiRecipient && !isNoticeOpen ? 'ai-recipient-note' : undefined}
               className="textarea-input"
               rows={2}
               placeholder={
                 userTurnCount === 0
-                  ? 'Type a sentence or a quick detail—or say "I don\'t remember"...'
-                  : 'Add a detail, or compile your card whenever you\'re ready...'
+                  ? 'Your answer, or “I don’t remember”'
+                  : 'Add a detail, or choose “Write my story”'
               }
               value={draftInput}
               onChange={(e) => setDraftInput(e.target.value)}

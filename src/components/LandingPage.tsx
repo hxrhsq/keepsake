@@ -1,16 +1,21 @@
 import { ArrowRight, BookOpen } from 'lucide-react';
 import { EXAMPLE_OBJECT, EXAMPLE_STORY, DEMO_STORY_DISCLOSURE } from '../data/exampleStory';
 import { SAMPLE_OBJECTS } from '../data/sampleObjects';
+import { describeAiService, isNamedService, type AiServiceStatus } from '../services/aiService';
+import { builtInOpening } from '../services/builtInInterview';
 import type { KeepsakeObject } from '../types/keepsake';
 import { ExampleFamilyLink } from './ExampleFamilyLink';
 
 interface LandingPageProps {
+  /** Undefined while asking. Null when the backend names nobody, and then nothing is sent to an AI. */
+  aiService: AiServiceStatus | undefined;
   onStartStory: () => void;
   onQuickSelectObject: (object: KeepsakeObject) => void;
   onOpenExampleStory: () => void;
 }
 
 export function LandingPage({
+  aiService,
   onStartStory,
   onQuickSelectObject,
   onOpenExampleStory,
@@ -54,6 +59,20 @@ export function LandingPage({
             <p className="landing-reassurance">
               For adults (18+) · No account needed · You have the last word on every card.
             </p>
+            {aiService !== undefined && !isNamedService(aiService) && (
+              <p className="landing-reassurance" id="landing-ai-status">
+                Live AI is not switched on here right now. The object asks built-in questions, and your
+                card holds your own sentences. With live AI, the object can also look at its photo and
+                ask about what it sees.
+              </p>
+            )}
+            {isNamedService(aiService) && (
+              <p className="landing-reassurance" id="landing-ai-status">
+                The object's questions and the card are written by {describeAiService(aiService)}.
+                {aiService.seesPhotos &&
+                  ' If you agree, the object also looks at its photo and asks about what it sees.'}
+              </p>
+            )}
           </div>
         </div>
 
@@ -149,9 +168,9 @@ export function LandingPage({
             {EXAMPLE_STORY.title}
           </h2>
           <p className="demo-card-desc">
-            The teddy bear Grandmother Rose bought with her first paycheck, already compiled
-            into a story card with three source-labelled lines. Open it to see the finished
-            format before answering a single question yourself.
+            The teddy bear Grandmother Rose bought with her first paycheck, as a finished story
+            card. Open it and select any sentence to compare it with the closest thing said in
+            the sample conversation.
           </p>
           <p className="demo-card-disclosure" id="landing-demo-disclosure">
             {DEMO_STORY_DISCLOSURE}
@@ -190,10 +209,10 @@ export function LandingPage({
           </article>
           <article className="journey-step-item">
             <span className="journey-step-num">03</span>
-            <h2 className="journey-step-title">Check it, then keep it</h2>
+            <h2 className="journey-step-title">Have the last word</h2>
             <p className="journey-step-desc">
-              Keepsake compares the words in your card with your answers and flags what it can’t
-              match. It can miss things, so read it through, fix any line, then save or print it.
+              Before the story is written, you keep, reword or leave out each of your sentences. On
+              the card, select any sentence to see the closest thing you said.
             </p>
           </article>
         </div>
@@ -208,8 +227,7 @@ export function LandingPage({
         />
         <div>
           <p className="whisper-quote">
-            “My sleeves are creased. Where did you pick me up—thrift rack, hand-me-down, or
-            bought new?”
+            “{builtInOpening('jacket').replace('Hello. ', '')}”
           </p>
           <p className="whisper-attribution">— Leather Jacket (sample object)</p>
         </div>

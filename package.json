@@ -10,7 +10,8 @@
     "test": "vitest run",
     "test:family": "node scripts/family-security-check.mjs",
     "demo:accounts": "node scripts/family-demo-accounts.mjs",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "local:ai": "npm --prefix backend run --silent build:local-ai && node backend/.eval-build/local-ai.mjs"
   },
   "dependencies": {
     "@aws-amplifygen3/backend-client-js": "^1.0.0",

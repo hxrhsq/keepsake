@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { DEMO_STORY_DISCLOSURE } from '../data/exampleStory';
 import { FamilyStoryPanel } from './FamilyStoryPanel';
+import { isOnlyObjectName } from '../services/retelling';
 import { formatEditorialDate } from '../services/storage';
 import { rememberTextBeforeEdits, traceStory } from '../services/storyTrace';
 import type { KeepsakeStory } from '../types/keepsake';
@@ -21,6 +22,8 @@ import { StoryProse } from './StoryProse';
 interface StoryCardPageProps {
   story: KeepsakeStory;
   isSavedInCollection: boolean;
+  /** The saved version is different from this card. */
+  hasUnsavedChanges?: boolean;
   storageError?: string | null;
   onUpdateStory: (updated: KeepsakeStory) => void;
   onSaveToCollection: (storyToSave: KeepsakeStory) => void;
@@ -32,6 +35,7 @@ interface StoryCardPageProps {
 export function StoryCardPage({
   story,
   isSavedInCollection,
+  hasUnsavedChanges = false,
   storageError,
   onUpdateStory,
   onSaveToCollection,
@@ -111,7 +115,9 @@ export function StoryCardPage({
         : story.body;
     const lines = [
       story.title,
-      `${story.objectName} · ${formatEditorialDate(story.createdAt)}`,
+      isOnlyObjectName(story.title, story.objectName)
+        ? formatEditorialDate(story.createdAt)
+        : `${story.objectName} · ${formatEditorialDate(story.createdAt)}`,
       '',
       story.introduction ? `${story.introduction}\n` : '',
       storyText,
@@ -167,7 +173,14 @@ export function StoryCardPage({
           <span>Return to Conversation</span>
         </button>
 
-        {isSavedInCollection && (
+        {isSavedInCollection && hasUnsavedChanges && (
+          <span className="saved-status-pill is-unsaved" id="unsaved-changes-pill">
+            <Info size={15} aria-hidden="true" />
+            <span>Changes not saved yet</span>
+          </span>
+        )}
+
+        {isSavedInCollection && !hasUnsavedChanges && (
           <span className="saved-status-pill">
             <BookmarkCheck size={15} />
             <span>{justSavedFeedback ? 'Saved to My Keepsakes' : 'In My Keepsakes'}</span>
@@ -193,8 +206,12 @@ export function StoryCardPage({
           {!isEditing ? (
             <>
               <div className="story-meta-kicker">
-                <span>{story.objectName}</span>
-                <span className="meta-dot">·</span>
+                {!isOnlyObjectName(story.title, story.objectName) && (
+                  <>
+                    <span>{story.objectName}</span>
+                    <span className="meta-dot">·</span>
+                  </>
+                )}
                 <span>{formatEditorialDate(story.createdAt)}</span>
                 <span className="archival-verify-stamp" id="story-archival-stamp">
                   <BookOpen size={13} />
@@ -231,7 +248,7 @@ export function StoryCardPage({
                     </div>
                   ) : (
                     <div className="index-cell-value" style={{ color: 'var(--ink-muted)' }}>
-                      None mentioned
+                      None listed
                     </div>
                   )}
                 </div>
@@ -248,7 +265,7 @@ export function StoryCardPage({
                     </div>
                   ) : (
                     <div className="index-cell-value" style={{ color: 'var(--ink-muted)' }}>
-                      None mentioned
+                      None listed
                     </div>
                   )}
                 </div>
@@ -480,7 +497,7 @@ export function StoryCardPage({
         )}
       </div>
 
-      <FamilyStoryPanel story={story} isSaved={isSavedInCollection} />
+      <FamilyStoryPanel story={story} isSaved={isSavedInCollection} hasUnsavedChanges={hasUnsavedChanges} />
 
       {storageError && (
         <div className="error-banner" role="alert">

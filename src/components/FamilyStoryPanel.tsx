@@ -9,6 +9,7 @@ import {
   isFictionalExample,
   isKnownArchiveVersion,
   joinNames,
+  mayHaveArchiveCopy,
   saveStoryToArchive,
   type Account,
   type ArchiveError,
@@ -25,10 +26,19 @@ import '../family.css';
  * the site has no backend, or when the backend can't be reached. Under the fictional example
  * it points to the example family story instead, which needs neither.
  */
-export function FamilyStoryPanel({ story, isSaved }: { story: KeepsakeStory; isSaved: boolean }) {
+export function FamilyStoryPanel({
+  story,
+  isSaved,
+  hasUnsavedChanges = false,
+}: {
+  story: KeepsakeStory;
+  isSaved: boolean;
+  hasUnsavedChanges?: boolean;
+}) {
   const [account, setAccount] = useState<Account | null>(null);
   const [copy, setCopy] = useState<ArchiveListItem | null>(null);
   const [isReady, setIsReady] = useState(false);
+  const [isUnreachable, setIsUnreachable] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
@@ -44,7 +54,7 @@ export function FamilyStoryPanel({ story, isSaved }: { story: KeepsakeStory; isS
       setAccount(found);
       setCopy(archived);
       setIsReady(true);
-    })().catch(() => undefined);
+    })().catch(() => !cancelled && setIsUnreachable(true));
     return () => {
       cancelled = true;
     };
@@ -73,8 +83,24 @@ export function FamilyStoryPanel({ story, isSaved }: { story: KeepsakeStory; isS
     </p>
   );
   if (isExample) return null;
+  // Said even when nobody is signed in or the archive is out of reach, so that nobody removes
+  // the card here and believes that the other copy is gone too.
+  const mayHaveCopy = isSaved && mayHaveArchiveCopy(story.id);
+  const otherCopyNote = mayHaveCopy && (
+    <p className="family-panel-note" id="other-copy-note">
+      This card was in your family archive when this browser last looked. Removing it from My Keepsakes doesn’t
+      remove that copy.
+    </p>
+  );
   if (!isReady || !isSaved) {
-    return keptNote && <aside className="family-panel-plain" aria-label="About this copy">{keptNote}</aside>;
+    const note = isUnreachable ? otherCopyNote : null;
+    if (!keptNote && !note) return null;
+    return (
+      <aside className="family-panel-plain" aria-label="About this copy">
+        {keptNote}
+        {note}
+      </aside>
+    );
   }
 
   const isBehind = copy !== null && Date.parse(copy.sourceUpdatedAt) < Date.parse(story.updatedAt);
@@ -107,11 +133,15 @@ export function FamilyStoryPanel({ story, isSaved }: { story: KeepsakeStory; isS
   };
 
   const describe = (): string => {
+    if (!account && mayHaveCopy) return 'Sign in to see the copy in your archive, update it or remove it.';
     if (!account) {
       return 'Keep this story in an archive that follows you to any device, and invite family to add their own memory of it.';
     }
     if (!copy) {
       return 'Add this story to your archive, then invite someone to remember it with you. Only you see it until you do.';
+    }
+    if (hasUnsavedChanges) {
+      return 'Save your changes first. Then you can bring the archive copy up to date.';
     }
     if (isReplacing) {
       return `The archive has a different version of this card, from ${formatEditorialDate(copy.sourceUpdatedAt)}. Look at it before you replace it: replacing removes that version for everyone.`;
@@ -144,6 +174,7 @@ export function FamilyStoryPanel({ story, isSaved }: { story: KeepsakeStory; isS
           </p>
         )}
         {keptNote}
+        {!account && otherCopyNote}
         {copy && (
           <p className="family-panel-note">
             Removing this card from My Keepsakes leaves the archive copy in place.{' '}
@@ -160,7 +191,7 @@ export function FamilyStoryPanel({ story, isSaved }: { story: KeepsakeStory; isS
             Sign in or create an account
           </button>
         )}
-        {account && (!copy || isBehind) && (
+        {account && (!copy || isBehind) && !(copy && hasUnsavedChanges) && (
           <button
             id="family-panel-save"
             type="button"

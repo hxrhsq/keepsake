@@ -583,6 +583,21 @@ export function rememberArchiveVersion(localId: string, version: string): void {
   }
 }
 
+export function forgetArchiveVersion(localId: string): void {
+  const versions = readKnownVersions();
+  delete versions[localId];
+  try {
+    window.localStorage.setItem(KNOWN_VERSIONS_KEY, JSON.stringify(versions));
+  } catch {
+    // The card then still says that a copy may be in the archive, which costs a look.
+  }
+}
+
+/** This browser has put the card in an archive, or opened it from there. It may be gone since. */
+export function mayHaveArchiveCopy(localId: string): boolean {
+  return localId in readKnownVersions();
+}
+
 export function isKnownArchiveVersion(localId: string, version: string): boolean {
   return Date.parse(readKnownVersions()[localId] ?? '') === Date.parse(version);
 }

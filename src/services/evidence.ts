@@ -38,7 +38,8 @@ const NARRATIVE_GLUE = new Set([
   'yet', 'detail', 'details', 'chapter', 'place', 'carried', 'quiet', 'quietly',
 ]);
 
-const IRREGULAR_FORMS: Record<string, string> = {
+/** A Map, because a plain object also answers to words such as "constructor". */
+const IRREGULAR_FORMS = new Map(Object.entries({
   felt: 'feel',
   feeling: 'feel',
   cried: 'cry',
@@ -68,7 +69,7 @@ const IRREGULAR_FORMS: Record<string, string> = {
   mum: 'mom',
   mother: 'mom',
   father: 'dad',
-};
+}));
 
 export function normalizeForEvidence(text: string): string {
   return text
@@ -84,7 +85,8 @@ export function normalizeForEvidence(text: string): string {
 
 export function stemWord(word: string): string {
   let w = word.toLowerCase().replace(/'s$/, '');
-  if (IRREGULAR_FORMS[w]) return IRREGULAR_FORMS[w];
+  const irregular = IRREGULAR_FORMS.get(w);
+  if (irregular) return irregular;
   if (/^\d+s?$/.test(w)) return w.replace(/s$/, '');
   if (w.length > 4) {
     if (/(?:ies|ied)$/.test(w)) {
@@ -104,7 +106,7 @@ export function stemWord(word: string): string {
     w = w.slice(0, -1);
   }
   if (w.length > 3 && w.endsWith('e')) w = w.slice(0, -1);
-  return IRREGULAR_FORMS[w] ?? w;
+  return IRREGULAR_FORMS.get(w) ?? w;
 }
 
 /** Stemmed, meaningful tokens (no stopwords, no narrative glue). */

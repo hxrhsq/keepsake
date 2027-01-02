@@ -1,4 +1,7 @@
 import type { KeepsakeStory } from '../types/keepsake';
+import { storyEngine } from './aiEngine';
+import { settledCopyOf } from './beforeWeWrite';
+import { labelKnownDemo } from './demoLabel';
 
 const CLIENT_ID_STORAGE_KEY = 'keepsake.client_id.v1';
 
@@ -52,6 +55,7 @@ export class CloudStorySync {
   private readonly fetchImpl: typeof fetch;
   private readonly clientId: string;
   private readonly timeoutMs: number;
+  private readonly keepsChoices: () => Promise<boolean>;
   private disabledForSession: boolean;
 
   constructor(options?: {
@@ -59,12 +63,20 @@ export class CloudStorySync {
     fetchImpl?: typeof fetch;
     clientId?: string;
     timeoutMs?: number;
+    /** Does the backend store the owner's choices? Until it says so, it gets settledCopyOf. */
+    keepsChoices?: () => Promise<boolean>;
   }) {
     this.apiBaseUrl = (options?.apiBaseUrl ?? '').trim().replace(/\/+$/, '');
     this.fetchImpl = options?.fetchImpl ?? ((...args) => fetch(...args));
     this.clientId = options?.clientId ?? getOrCreateClientId();
     this.timeoutMs = options?.timeoutMs ?? 12_000;
+    this.keepsChoices = options?.keepsChoices ?? (async () => false);
     this.disabledForSession = !this.apiBaseUrl;
+  }
+
+  /** False only without a backend. Stays true when the cloud could not be reached this visit. */
+  get isConfigured(): boolean {
+    return this.apiBaseUrl !== '';
   }
 
   get isEnabled(): boolean {
@@ -137,8 +149,12 @@ export class CloudStorySync {
     }
   }
 
-  async saveStory(story: KeepsakeStory): Promise<CloudSaveResult> {
+  async saveStory(complete: KeepsakeStory): Promise<CloudSaveResult> {
     if (this.disabledForSession) return { synced: false };
+
+    const settled = settledCopyOf(complete);
+    const mayHaveAll = settled === complete || (await this.keepsChoices().catch(() => false));
+    const story = mayHaveAll ? complete : settled;
 
     let cloudImageKey = story.cloudImageKey;
     let payloadImageUrl = story.imageUrl;
@@ -185,7 +201,7 @@ export class CloudStorySync {
     if (!response || !Array.isArray(response.stories)) {
       return null;
     }
-    return response.stories;
+    return response.stories.map(labelKnownDemo);
   }
 
   async deleteStory(storyId: string): Promise<boolean> {
@@ -212,6 +228,8 @@ export function createCloudStorySync(overrides?: {
     fetchImpl: overrides?.fetchImpl,
     clientId: overrides?.clientId,
     timeoutMs: overrides?.timeoutMs,
+    // A backend that answers /ai-service in the expected form is new enough to keep them.
+    keepsChoices: async () => (await storyEngine.getAiService()) !== null,
   });
 }
 

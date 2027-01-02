@@ -30,22 +30,23 @@ import {
   setPendingInvite,
   type FamilyRoute,
 } from '../services/familyRoute';
+import { memoryDrafts } from '../services/memoryDraft';
 import { formatEditorialDate } from '../services/storage';
 import type { AppView, KeepsakeStory } from '../types/keepsake';
 import { ExampleFamilyLink } from './ExampleFamilyLink';
 import { FamilyAuthForm, FamilyResetForm } from './FamilyAuthForm';
-import { FamilyStoryView } from './FamilyStoryView';
-import { SiteHeader } from './SiteHeader';
+import { ConfirmButton, FamilyStoryView } from './FamilyStoryView';
 import '../family.css';
 
 interface FamilyArchivePageProps {
   route: FamilyRoute;
   browserStories: KeepsakeStory[];
+  /** Opens a card in the rest of the app. Asks first if that would lose unsaved work. */
   onOpenStory: (story: KeepsakeStory) => void;
   onNavigate: (view: AppView) => void;
 }
 
-/** The family archive, drawn in place of the rest of the app while the URL points at it. */
+/** The family pages, shown under the site header while the URL points at them. */
 export function FamilyArchivePage({ route, browserStories, onOpenStory, onNavigate }: FamilyArchivePageProps) {
   // undefined while we find out whether someone is signed in
   const [account, setAccount] = useState<Account | null | undefined>(
@@ -86,9 +87,16 @@ export function FamilyArchivePage({ route, browserStories, onOpenStory, onNaviga
     };
   }, [attempt, isExample]);
 
+  const handleSignIn = (signedIn: Account) => {
+    setNotice(null);
+    setAccount(signedIn);
+  };
+
   const handleSignOut = async () => {
     try {
       await signOut();
+      if (accountId) memoryDrafts.clearAllOf(accountId);
+      setNotice('You’re signed out. Cards saved in this browser are still in My Keepsakes.');
       // The next person at this computer shouldn't be handed this one's invitation.
       setPendingInvite(null);
       setAccount(null);
@@ -96,11 +104,6 @@ export function FamilyArchivePage({ route, browserStories, onOpenStory, onNaviga
     } catch (err) {
       setNotice((err as Error).message);
     }
-  };
-
-  const openInBrowser = (story: KeepsakeStory) => {
-    leaveFamily();
-    onOpenStory(story);
   };
 
   const renderContent = () => {
@@ -112,7 +115,7 @@ export function FamilyArchivePage({ route, browserStories, onOpenStory, onNaviga
           store={exampleStore}
           viewerId={EXAMPLE_VISITOR_ID}
           browserStories={browserStories}
-          onOpenInBrowser={openInBrowser}
+          onOpenInBrowser={onOpenStory}
           onBack={leaveFamily}
         />
       );
@@ -175,7 +178,7 @@ export function FamilyArchivePage({ route, browserStories, onOpenStory, onNaviga
           key={inviteToken}
           token={inviteToken}
           account={account}
-          onSignedIn={setAccount}
+          onSignedIn={handleSignIn}
           onDone={(storyId) => {
             setPendingInvite(null);
             if (storyId) openFamilyStory(storyId);
@@ -199,7 +202,7 @@ export function FamilyArchivePage({ route, browserStories, onOpenStory, onNaviga
             </p>
             <ExampleFamilyLink />
           </div>
-          <FamilyAuthForm onSignedIn={setAccount} />
+          <FamilyAuthForm onSignedIn={handleSignIn} />
         </div>
       );
     }
@@ -210,7 +213,7 @@ export function FamilyArchivePage({ route, browserStories, onOpenStory, onNaviga
           store={store}
           viewerId={account.id}
           browserStories={browserStories}
-          onOpenInBrowser={openInBrowser}
+          onOpenInBrowser={onOpenStory}
           onBack={openFamilyHome}
         />
       );
@@ -219,22 +222,21 @@ export function FamilyArchivePage({ route, browserStories, onOpenStory, onNaviga
   };
 
   return (
-    <div className="app-shell">
-      <SiteHeader
-        currentView="collection"
-        isFamilyOpen
-        savedCount={browserStories.length}
-        onNavigate={onNavigate}
-      />
-      <main className="family-container page-transition" id="family-archive">
+    <main className="family-container page-transition" id="family-archive">
         {account && !isUnreachable && !isExample && (
           <div className="family-account">
             <span>
               Signed in as <strong>{account.name}</strong> ({account.email})
             </span>
-            <button id="family-sign-out" type="button" className="family-text-link" onClick={handleSignOut}>
-              Sign out
-            </button>
+            <ConfirmButton
+              id="family-sign-out"
+              label="Sign out"
+              question="Sign out now? The memory you were writing isn’t saved, and will be gone."
+              isNeeded={() => memoryDrafts.hasAnyOf(account.id)}
+              confirmLabel="Sign out"
+              isBusy={false}
+              onConfirm={() => void handleSignOut()}
+            />
           </div>
         )}
         {notice && !isExample && (
@@ -248,11 +250,7 @@ export function FamilyArchivePage({ route, browserStories, onOpenStory, onNaviga
           </p>
         )}
         {renderContent()}
-      </main>
-      <footer className="site-footer">
-        <span>Keepsake · Every object has a story. Every story deserves to be remembered.</span>
-      </footer>
-    </div>
+    </main>
   );
 }
 
@@ -479,6 +477,11 @@ function ArchiveHome({ account, browserStories }: { account: Account; browserSto
             Kept together
           </h1>
           <p className="page-subtitle">Each story here is seen only by you and the people you invite to it.</p>
+          {own.length > 0 && (
+            <p className="family-quiet">
+              These are copies. Removing a card from My Keepsakes doesn’t remove it here: open the story to do that.
+            </p>
+          )}
         </div>
       </header>
 
