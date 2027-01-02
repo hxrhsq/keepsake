@@ -211,7 +211,11 @@ describe('AI calls under the daily limit', () => {
   };
 
   /** The real engine, handler, client and limit, with a stubbed Google behind them. */
-  function appWith(store: SpendStore | undefined, respond = google, env: Record<string, string> = ENV) {
+  function appWith(
+    store: SpendStore | undefined,
+    respond: (url: string, init: RequestInit) => Response | Promise<Response> = google,
+    env: Record<string, string> = ENV
+  ) {
     const fetchGoogle = vi.fn(async (url: string, init: RequestInit) => respond(url, init));
     const handler = createLambdaHandler({
       enableRateLimit: false,
@@ -277,13 +281,23 @@ describe('AI calls under the daily limit', () => {
   });
 
   it.each([
-    ['a refused request', () => new Response('{}', { status: 400 })],
+    ['a network error', () => Promise.reject(new TypeError('Failed to fetch'))],
     ['an answer without token counts', () => answerWith({ reply: 'What happened next?' }, null)],
   ])('keep the full amount after %s', async (_name, respond) => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const store = createMemorySpendStore();
     await appWith(store, respond).engine.generateNextReply({ object: camera, messages });
     expect(totalOf(store, 'day#')).toBeGreaterThan(THINKING_HEADROOM_TOKENS * 7.5);
+  });
+
+  it.each([400, 403, 429, 500, 503])('cost nothing when Google answers %i', async (status) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const store = createMemorySpendStore();
+    const { engine, fetchGoogle } = appWith(store, () => new Response('{}', { status }));
+    await engine.generateNextReply({ object: camera, messages });
+    expect(fetchGoogle).toHaveBeenCalled();
+    expect(totalOf(store, 'day#')).toBe(0);
+    expect(totalOf(store, 'visitor#')).toBe(0);
   });
 
   it.each([

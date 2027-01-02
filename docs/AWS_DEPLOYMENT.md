@@ -158,7 +158,7 @@ A full interview here means one photo, the opening, five replies and the story. 
 
 Before each call, the backend adds the most that call can cost to the day's total in DynamoDB, in one atomic step that fails if the total would go over the limit. After the answer, it corrects that amount to the cost of the tokens Google counted.
 
-- **When something goes wrong, the total is too high rather than too low.** A call without a token count, such as a timeout or an error, keeps the full amount. So does a failed correction.
+- **When something goes wrong, the total is too high rather than too low.** A timeout, a network error or an answer without a token count keeps the full amount. So does a failed correction. An HTTP 4xx or 5xx answer gives the amount back, because Google lists it as ["Not billed"](https://ai.google.dev/gemini-api/docs/billing#am-i-charged-for-failed-requests).
 - **If the counter cannot be reached, no AI call is made.** The app says that AI is not available and continues in local simulation.
 - **The day changes at midnight Pacific time,** like Google's own quotas.
 - **One address may use a fifth of the daily limit,** so that one visitor cannot use up the AI for everyone. People who share an address, such as a household or an office, share that part. Someone with many addresses can still use up the whole day. The cost then stays within the limit, but the AI is off for everybody until midnight.

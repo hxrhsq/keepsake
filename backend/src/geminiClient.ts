@@ -182,6 +182,10 @@ export function createGeminiClient(options: GeminiClientOptions): ModelClient {
         redirect: 'error',
         signal: params.signal,
       });
+      // Google does not bill 4xx and 5xx answers. Without an answer nobody knows, so a
+      // timeout or a network error keeps the full reservation.
+      // https://ai.google.dev/gemini-api/docs/billing#am-i-charged-for-failed-requests
+      if (!response.ok) await booking?.correct({ input: 0, output: 0 });
       // An error body can quote the request. It is read only for the quota's name.
       if (response.status === 429) {
         const body: unknown = await response.json().catch(() => null);
