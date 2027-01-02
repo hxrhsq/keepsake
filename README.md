@@ -46,7 +46,8 @@ keepsake/
 │   ├── src/
 │   │   ├── storyModelAdapter.ts    # Model calls, one retry & honest fallback
 │   │   ├── geminiClient.ts      # Google Gemini client for text and photos
-│   │   ├── modelClient.ts       # Turns AI on only when a key is set
+│   │   ├── modelClient.ts       # Turns AI on only with a paid key and a daily limit
+│   │   ├── spendLimit.ts        # Daily limit in dollars, shared by all instances
 │   │   ├── handler.ts           # AWS Lambda HTTP API handler (AI + optional S3/DynamoDB routes)
 │   │   ├── storage.ts           # Optional DynamoDB story store & S3 presigned photo store
 │   │   └── validation.ts        # Strict request validation, MIME/size bounds & rate safety

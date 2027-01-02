@@ -21,9 +21,12 @@ export const STANDARD_QUESTION_NOTICE =
   'The AI gave no usable answer this time, so this is a standard question and not written by AI. Your conversation is safe, and your next answer goes to the AI again.';
 export const AI_BUSY_NOTICE =
   'The AI is busy right now, so this is a standard question and not written by AI. Your conversation is safe, and your next answer goes to the AI again.';
-/** These two end AI for the rest of the visit: asking again would fail the same way. */
+/** These three end AI for the rest of the visit: asking again would fail the same way. */
 export const AI_USED_UP_NOTICE =
   'Keepsake has used up its AI for today, so simple built-in questions take over. Your story is still yours to finish.';
+/** The limit is per address, which a household or an office shares. */
+export const VISITOR_LIMIT_NOTICE =
+  'Your connection has reached today’s AI limit, so simple built-in questions take over. Your story is still yours to finish.';
 export const AI_UNAVAILABLE_NOTICE =
   'Keepsake’s AI is not available right now, so simple built-in questions take over. Your story is still yours to finish.';
 export const OWN_SENTENCES_NOTICE =

@@ -26,6 +26,7 @@ import {
   STANDARD_OPENING,
   STANDARD_QUESTION_NOTICE,
   standardQuestion,
+  VISITOR_LIMIT_NOTICE,
 } from './ownerStory';
 import { getObjectPersonality } from './promptArchitecture';
 import {
@@ -78,9 +79,17 @@ class AiStoppedError extends Error {
   }
 }
 
+const STOP_NOTICES = new Map<unknown, string>([
+  ['quota_used_up', AI_USED_UP_NOTICE],
+  ['daily_limit_reached', AI_USED_UP_NOTICE],
+  ['visitor_limit_reached', VISITOR_LIMIT_NOTICE],
+  ['key_or_billing', AI_UNAVAILABLE_NOTICE],
+  ['limit_unavailable', AI_UNAVAILABLE_NOTICE],
+]);
+
 function throwIfStopped(reasons: unknown[]): void {
-  if (reasons.includes('quota_used_up')) throw new AiStoppedError(AI_USED_UP_NOTICE);
-  if (reasons.includes('key_or_billing')) throw new AiStoppedError(AI_UNAVAILABLE_NOTICE);
+  const notice = reasons.map((reason) => STOP_NOTICES.get(reason)).find(Boolean);
+  if (notice) throw new AiStoppedError(notice);
 }
 
 function throwIfFallback(raw: unknown): void {

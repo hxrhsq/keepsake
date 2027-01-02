@@ -5,6 +5,7 @@ import { callsFor, EVAL_INTERVIEWS, nextInterview } from '../backend/scripts/eva
 import { createGeminiClient } from '../backend/src/geminiClient';
 import { createLambdaHandler } from '../backend/src/handler';
 import { createModelClient } from '../backend/src/modelClient';
+import { createMemorySpendStore } from '../backend/src/spendLimit';
 import { SAMPLE_OBJECTS } from '../src/data/sampleObjects';
 import { ResilientStoryEngine } from '../src/services/aiEngine';
 import {
@@ -156,14 +157,15 @@ describe('A 429 from Google', () => {
 });
 
 describe('The paid tier', () => {
-  const key = { GEMINI_API_KEY: 'test-key' };
+  const key = { GEMINI_API_KEY: 'test-key', AI_DAILY_LIMIT_USD: '3' };
+  const store = createMemorySpendStore();
 
   it('has to be confirmed, or AI stays off', () => {
     for (const confirmed of [undefined, '', 'no', 'true', 'YES']) {
-      expect(createModelClient({ ...key, GEMINI_PAID_TIER_CONFIRMED: confirmed })).toBeNull();
+      expect(createModelClient({ ...key, GEMINI_PAID_TIER_CONFIRMED: confirmed }, { store })).toBeNull();
     }
-    expect(createModelClient({ GEMINI_PAID_TIER_CONFIRMED: 'yes' })).toBeNull();
-    expect(createModelClient({ ...key, GEMINI_PAID_TIER_CONFIRMED: 'yes' })).not.toBeNull();
+    expect(createModelClient({ AI_DAILY_LIMIT_USD: '3', GEMINI_PAID_TIER_CONFIRMED: 'yes' }, { store })).toBeNull();
+    expect(createModelClient({ ...key, GEMINI_PAID_TIER_CONFIRMED: 'yes' }, { store })).not.toBeNull();
   });
 
   it('is a deploy parameter without a default', () => {

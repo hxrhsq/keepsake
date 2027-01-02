@@ -23,9 +23,9 @@ Optional Cloud Persistence (EnableCloudPersistence=true):
   └── Amazon DynamoDB (On-demand table, PK: clientId, SK: storyId)
 ```
 
-The AI is Google Gemini. AWS provides everything around it: hosting, API Gateway, Lambda and, optionally, S3 and DynamoDB. Sign-in and a shared database are being built with the family feature and are **not part of this version yet**.
+The AI is Google Gemini. AWS provides everything around it: hosting, API Gateway, Lambda, a small DynamoDB table for the [daily limit](#daily-limit) and, optionally, cloud saving with S3 and DynamoDB. Sign-in and a shared database are being built with the family feature and are **not part of this version yet**.
 
-Without a Gemini key, or without confirming that it is on the paid tier, AI is off: the app runs in Local Simulation Mode and sends nothing to a model. When the AI is on but gives no usable answer, see [When the AI fails](#when-the-ai-fails).
+Without a Gemini key, the confirmation that it is on the paid tier, and a daily limit in dollars, AI is off: the app runs in Local Simulation Mode and sends nothing to a model. When the AI is on but gives no usable answer, see [When the AI fails](#when-the-ai-fails).
 
 ---
 
@@ -55,7 +55,7 @@ The backend checks each answer for clear inventions: a memory claimed by the obj
 1. A rejected, cut-off or empty answer, or a network or server error, gets **one retry**. After a rejection, the model is told the specific reasons. Rate limits, blocked content, key or billing errors and timeouts are not retried.
 2. Both tries together have **12 seconds**. The browser waits 15 and the Lambda function 25. A retry starts only if at least 3 seconds are left, and at least as long as the first try took.
 3. After that the route still answers `200`, with a standard question or the owner's own sentences, and lists why in `fallback_reasons`. The app says that AI did not write it, and the next turn goes to the AI again.
-4. After `quota_used_up` or `key_or_billing`, asking again would fail the same way. The app says so, continues in Local Simulation Mode, and makes no more AI calls until the page is reloaded.
+4. After `quota_used_up`, `key_or_billing` or any of the three limit reasons, asking again would fail the same way. The app says so, continues in Local Simulation Mode, and makes no more AI calls until the page is reloaded.
 
 | Reason | Meaning |
 | --- | --- |
@@ -64,6 +64,8 @@ The backend checks each answer for clear inventions: a memory claimed by the obj
 | `content_blocked` | Gemini refused the request or the answer |
 | `quota_used_up` | Gemini answered 429 and named a daily quota |
 | `rate_limited` | Any other 429, such as a limit per minute |
+| `daily_limit_reached`, `visitor_limit_reached` | Keepsake's own [daily limit](#daily-limit), for the site or for one address |
+| `limit_unavailable` | The daily limit could not be checked, so nothing was sent |
 | `key_or_billing`, `request_rejected`, `provider_unavailable` | Gemini answered 401–403, another 4xx, or 5xx. An empty prepaid balance is 402 |
 | `timeout`, `network` | No answer in time, or no connection |
 | `internal_error` | A bug in the backend. This one does return `502` |
@@ -75,11 +77,11 @@ Logs have one line for each try that failed (`keepsake_ai_attempt`): the task, t
 ## Security & Privacy Controls
 
 1. **Zero Frontend Secrets**: The React app only reads the public `VITE_KEEPSAKE_API_BASE_URL`. No AWS keys, Gemini keys, or bearer secrets exist anywhere in frontend code or bundles.
-2. **Least-Privilege IAM**: The Lambda role has no permissions beyond basic logging, and adds `dynamodb:PutItem/Query/DeleteItem` + `s3:PutObject/GetObject` under `photos/*` only when `EnableCloudPersistence=true`.
+2. **Least-Privilege IAM**: Beyond basic logging, the Lambda role may only call `dynamodb:UpdateItem` on the table of the [daily limit](#daily-limit). It adds `dynamodb:PutItem/Query/DeleteItem` + `s3:PutObject/GetObject` under `photos/*` only when `EnableCloudPersistence=true`.
 3. **Request Limits & Validation**:
    - API Gateway throttling for all visitors together: 10 requests per second with bursts of 20, and 1 per second with bursts of 3 on `/photos/observe`.
    - The per-address limits (30 requests and 6 photos a minute) are counted **separately in each Lambda instance**, so they slow down abuse but do not cap it.
-   - None of these limits spending. **Set a hard spending cap or budget in Google Cloud** before making the app public.
+   - Spending is capped by the [daily limit](#daily-limit), which counts for all instances together.
    - Lambda enforces a 64 KB body limit (about 700 KB on `/photos/observe` only), max 40 messages per conversation, max 2,000 characters per message, strict photo MIME/size bounds (2 MB), and soft per-IP rate limiting.
 4. **Privacy-Safe Logging**: Error logs emit only the route, the error class, a fixed reason code and the provider's HTTP status—never user memories, photos, conversation transcripts or provider messages.
 
@@ -90,7 +92,7 @@ Logs have one line for each try that failed (`keepsake_ai_attempt`): the task, t
 Both commands below send requests to Gemini, which cost money on a paid key. Set `GEMINI_API_KEY` in your shell first, and never type a key into a command that your shell history keeps.
 
 - **The evaluation** sends only invented conversations and the app's own sample photo, so it may also run on a free-tier key. It makes 14 calls in about four minutes, for about $0.03 on a paid key, and never more than `--max-calls`. An interview starts only if it could finish with every answer retried, so after several retries only two of the three run.
-- **The full app** sends whatever you type. It also needs `GEMINI_PAID_TIER_CONFIRMED=yes`; read [Set up Gemini](#2-set-up-gemini) before you set that.
+- **The full app** sends whatever you type. It also needs `GEMINI_PAID_TIER_CONFIRMED=yes`, so read [Set up Gemini](#2-set-up-gemini) first, and `AI_DAILY_LIMIT_USD`.
 
 ```bash
 # Three short interviews with the real model; writes docs/model-eval-report.md
@@ -150,6 +152,24 @@ This runs strict TypeScript type-checking (`tsc -p tsconfig.json --noEmit`) and 
 
 A full interview here means one photo, the opening, five replies and the story. The image figure is Google's [maximum at the default resolution](https://ai.google.dev/gemini-api/docs/media-resolution#token-counts). Text tokens are the measured prompt lengths divided by four characters per token. Answer lengths are assumed, with 100 thinking tokens per call. A retry costs as much as the call it repeats, so the worst case is about twice as much.
 
+#### Daily limit
+
+`AiDailyLimitUsd` is the most that AI may cost per day for all visitors together. It has no default, so you have to choose; **$3 is a good start**. That is about 150 interviews at the estimate above, and at most about $90 a month.
+
+Before each call, the backend adds the most that call can cost to the day's total in DynamoDB, in one atomic step that fails if the total would go over the limit. After the answer, it corrects that amount to the cost of the tokens Google counted.
+
+- **When something goes wrong, the total is too high rather than too low.** A call without a token count, such as a timeout or an error, keeps the full amount. So does a failed correction.
+- **If the counter cannot be reached, no AI call is made.** The app says that AI is not available and continues in local simulation.
+- **The day changes at midnight Pacific time,** like Google's own quotas.
+- **One address may use a fifth of the daily limit,** so that one visitor cannot use up the AI for everyone. People who share an address, such as a household or an office, share that part. Someone with many addresses can still use up the whole day. The cost then stays within the limit, but the AI is off for everybody until midnight.
+- **Prices:** the limit is only right while the prices are. They are built in for `gemini-3.6-flash`. For another model, set `GeminiInputPrice` and `GeminiOutputPrice`, or AI stays off. Check them when Google changes its [prices](https://ai.google.dev/gemini-api/docs/pricing).
+
+**What is stored:** one item per day with its total, and one per address and day. An address is never stored. Its item is named by a keyed hash (HMAC-SHA256) of the address and the date, with the Gemini key as the secret, so it is different every day and cannot be turned back without that key. Someone who has the key could test addresses one by one. DynamoDB deletes these items after they expire, two days later for addresses and 30 days later for totals; [typically within a few days](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/TTL.html).
+
+**What it costs:** up to four small writes per call. At [$0.625 per million](https://aws.amazon.com/dynamodb/pricing/on-demand/), 1,000 calls a day cost about $0.08 a month.
+
+**Set Google's limits too,** as a second net: [prepay](https://ai.google.dev/gemini-api/docs/billing#prepay) a small amount with auto-reload off, and set a [monthly spend cap](https://ai.google.dev/gemini-api/docs/billing#project-spend-caps). Google says both can overrun for about 10 minutes.
+
 ### 3. Deploy with AWS SAM
 
 In Bash, read the key into a variable without showing it, then deploy:
@@ -166,6 +186,7 @@ sam deploy \
     AllowedOrigin=https://your-keepsake-domain.com \
     GeminiApiKey="$GEMINI_API_KEY" \
     GeminiPaidTierConfirmed=yes \
+    AiDailyLimitUsd=3 \
     EnableCloudPersistence=true
 
 unset GEMINI_API_KEY
@@ -173,7 +194,7 @@ unset GEMINI_API_KEY
 
 > **Protect the key.** Never commit it, and do not type it directly into the `sam deploy` command, because your shell history would keep it. If you use `sam deploy --guided`, do not save the key to `samconfig.toml`: that file is not in `.gitignore`.
 
-To deploy without AI, leave `GeminiApiKey` out and set `GeminiPaidTierConfirmed=no`. The app then runs in Local Simulation Mode.
+To deploy without AI, leave `GeminiApiKey` out and set `GeminiPaidTierConfirmed=no` and `AiDailyLimitUsd=0`. The app then runs in Local Simulation Mode.
 
 **Upgrading an older stack:** the parameters for earlier AI providers and `ModelProvider` no longer exist. Remove them from your command.
 

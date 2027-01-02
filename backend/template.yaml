@@ -2,7 +2,7 @@ AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
 Description: >
   Keepsake Phase 2 AWS Serverless Backend
-  (Amazon API Gateway HTTP API + AWS Lambda + optional S3 & DynamoDB; AI by Google Gemini)
+  (Amazon API Gateway HTTP API + AWS Lambda + DynamoDB, optional S3; AI by Google Gemini)
 
 Parameters:
   AllowedOrigin:
@@ -24,12 +24,31 @@ Parameters:
       Answer 'yes' only after checking in Google AI Studio that the key's project is on a
       paid tier. With 'no', AI stays off. On the free tier, Google may use what visitors
       write to improve its products, and people may read it.
+  # No default on purpose: whoever deploys has to choose what a day may cost.
+  AiDailyLimitUsd:
+    Type: Number
+    MinValue: 0
+    MaxValue: 100
+    Description: >-
+      The most that AI may cost per day in US dollars, for all visitors together. 3 is a
+      good start; below 1 is too little for normal use. With 0, AI stays off.
   GeminiModelId:
     Type: String
     Default: gemini-3.6-flash
     AllowedPattern: '^gemini-[a-z0-9.-]+$'
     Description: >-
       Gemini model for text and photos. It must support the 'minimal' thinking level.
+      With another model, also set both prices below, or AI stays off.
+  GeminiInputPrice:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^\d+(\.\d+)?$'
+    Description: US dollars per million input tokens. Empty uses the price of the default model.
+  GeminiOutputPrice:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^\d+(\.\d+)?$'
+    Description: US dollars per million output tokens, thinking included. Empty as above.
   EnableCloudPersistence:
     Type: String
     AllowedValues: ['true', 'false']
@@ -82,9 +101,20 @@ Resources:
           GEMINI_API_KEY: !Ref GeminiApiKey
           GEMINI_PAID_TIER_CONFIRMED: !Ref GeminiPaidTierConfirmed
           GEMINI_MODEL_ID: !Ref GeminiModelId
+          GEMINI_INPUT_PRICE: !Ref GeminiInputPrice
+          GEMINI_OUTPUT_PRICE: !Ref GeminiOutputPrice
+          AI_DAILY_LIMIT_USD: !Ref AiDailyLimitUsd
+          AI_BUDGET_TABLE_NAME: !Ref KeepsakeAiBudgetTable
           STORIES_TABLE_NAME: !If [CreateCloudStorage, !Ref KeepsakeStoriesTable, !Ref 'AWS::NoValue']
           PHOTOS_BUCKET_NAME: !If [CreateCloudStorage, !Ref KeepsakePhotosBucket, !Ref 'AWS::NoValue']
       Policies:
+        - Statement:
+            - Sid: AllowAiBudgetCounter
+              Effect: Allow
+              Action:
+                - dynamodb:UpdateItem
+              Resource:
+                - !GetAtt KeepsakeAiBudgetTable.Arn
         - !If
           - CreateCloudStorage
           - Statement:
@@ -165,6 +195,21 @@ Resources:
             ApiId: !Ref KeepsakeHttpApi
             Path: /stories/delete
             Method: POST
+
+  # Always created: without it there is no daily limit, and without the limit no AI.
+  KeepsakeAiBudgetTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
 
   KeepsakePhotosBucket:
     Type: AWS::S3::Bucket

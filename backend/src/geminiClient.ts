@@ -5,6 +5,7 @@ import type {
 } from './storyModelAdapter';
 import { ModelProviderError, type ModelFailureReason } from './modelProviderError';
 import { PHOTO_DETAILS_SCHEMA, type JsonSchema } from './responseSchemas';
+import type { CallBudget, TokenCount, TokenPrices } from './spendLimit';
 
 /**
  * Google Gemini client.
@@ -18,6 +19,8 @@ import { PHOTO_DETAILS_SCHEMA, type JsonSchema } from './responseSchemas';
  * docs/AWS_DEPLOYMENT.md for why the unpaid tier is not supported.
  */
 export const DEFAULT_GEMINI_MODEL_ID = 'gemini-3.6-flash';
+/** From 1 January 2027: https://ai.google.dev/gemini-api/docs/pricing */
+export const DEFAULT_GEMINI_PRICES: TokenPrices = { input: 1.5, output: 7.5 };
 const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
 
 /**
@@ -26,6 +29,11 @@ const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models
  * https://ai.google.dev/gemini-api/docs/thinking#token-limits
  */
 export const THINKING_HEADROOM_TOKENS = 2_048;
+
+/** The most one image counts at the default resolution: https://ai.google.dev/gemini-api/docs/media-resolution#token-counts */
+const MAX_IMAGE_TOKENS = 1_120;
+/** For what Google adds around the parts of a request. */
+const EXTRA_INPUT_TOKENS = 100;
 
 const CONTENT_STOPS = new Set([
   'SAFETY',
@@ -51,11 +59,18 @@ interface GeminiContent {
 interface GeminiResponse {
   candidates?: Array<{ content?: { parts?: GeminiPart[] }; finishReason?: string }>;
   promptFeedback?: { blockReason?: string };
+  usageMetadata?: {
+    promptTokenCount?: number;
+    candidatesTokenCount?: number;
+    thoughtsTokenCount?: number;
+  };
 }
 
 export interface GeminiClientOptions {
   apiKey: string;
   modelId?: string;
+  /** Asked before every call. The app always sets it; see modelClient.ts. */
+  budget?: CallBudget;
   fetchImpl?: typeof fetch;
 }
 
@@ -76,6 +91,15 @@ function isDailyQuota(body: unknown): boolean {
 function reasonForStatus(status: number): ModelFailureReason {
   if (status === 401 || status === 402 || status === 403) return 'key_or_billing';
   return status >= 500 ? 'provider_unavailable' : 'request_rejected';
+}
+
+/** What Google counted, or null. Without it, the full reservation stays. */
+function readUsage({ usageMetadata: usage }: GeminiResponse): TokenCount | null {
+  if (typeof usage?.promptTokenCount !== 'number') return null;
+  return {
+    input: usage.promptTokenCount,
+    output: (usage.candidatesTokenCount ?? 0) + (usage.thoughtsTokenCount ?? 0),
+  };
 }
 
 /** Returns the complete answer text, or throws: a partial answer is never passed on. */
@@ -104,7 +128,7 @@ function readAnswer(data: GeminiResponse): string {
 }
 
 export function createGeminiClient(options: GeminiClientOptions): ModelClient {
-  const { apiKey } = options;
+  const { apiKey, budget } = options;
   const modelId = options.modelId || DEFAULT_GEMINI_MODEL_ID;
   const fetchImpl = options.fetchImpl ?? fetch;
 
@@ -119,6 +143,18 @@ export function createGeminiClient(options: GeminiClientOptions): ModelClient {
     if (params.contents.at(-1)?.role !== 'user') {
       throw new ModelProviderError('request_rejected');
     }
+    const maxOutputTokens = params.maxAnswerTokens + THINKING_HEADROOM_TOKENS;
+    const parts = params.contents.flatMap((c) => c.parts);
+    const text = [params.system, JSON.stringify(params.schema ?? {}), ...parts.map((p) => p.text ?? '')];
+    const booking = await budget?.reserve({
+      // A token is at least one byte, so this cannot be too low.
+      input:
+        Buffer.byteLength(text.join('\n')) +
+        parts.filter((p) => p.inlineData).length * MAX_IMAGE_TOKENS +
+        EXTRA_INPUT_TOKENS,
+      output: maxOutputTokens,
+    });
+
     let response: Response;
     let data: GeminiResponse;
     try {
@@ -132,7 +168,7 @@ export function createGeminiClient(options: GeminiClientOptions): ModelClient {
           store: false,
           // No temperature or top_p: this model ignores them, and later ones may reject them.
           generationConfig: {
-            maxOutputTokens: params.maxAnswerTokens + THINKING_HEADROOM_TOKENS,
+            maxOutputTokens,
             thinkingConfig: { thinkingLevel: 'MINIMAL' },
             responseFormat: {
               text: {
@@ -160,6 +196,8 @@ export function createGeminiClient(options: GeminiClientOptions): ModelClient {
       if (params.signal.aborted) throw new ModelProviderError('timeout');
       throw new ModelProviderError(err instanceof SyntaxError ? 'empty_answer' : 'network');
     }
+    const usage = readUsage(data);
+    if (usage) await booking?.correct(usage);
     return readAnswer(data);
   };
 

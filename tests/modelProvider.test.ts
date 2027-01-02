@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ModelTextInput } from '../backend/src/storyModelAdapter';
 import { createLambdaHandler } from '../backend/src/handler';
 import { createModelClient } from '../backend/src/modelClient';
+import { createMemorySpendStore } from '../backend/src/spendLimit';
 import { createGeminiClient, THINKING_HEADROOM_TOKENS } from '../backend/src/geminiClient';
 import { SAMPLE_OBJECTS } from '../src/data/sampleObjects';
 import { ResilientStoryEngine } from '../src/services/aiEngine';
@@ -11,7 +12,8 @@ import { dataNoticeOf, describeAiService, parseAiServiceStatus } from '../src/se
 
 const GEMINI_URL =
   'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent';
-const PAID = { GEMINI_PAID_TIER_CONFIRMED: 'yes' };
+const PAID = { GEMINI_PAID_TIER_CONFIRMED: 'yes', AI_DAILY_LIMIT_USD: '3' };
+const store = createMemorySpendStore();
 const PRIVATE_TEXT = 'My sister gave it to me in Dublin.';
 
 const textInput: ModelTextInput = {
@@ -59,7 +61,7 @@ describe('When AI runs', () => {
   it('runs Gemini with a key and is off without one, whatever an older setup left behind', () => {
     const fetchImpl = vi.fn();
     const make = (env: Record<string, string | undefined>) =>
-      createModelClient(env, fetchImpl as unknown as typeof fetch);
+      createModelClient(env, { store, fetchImpl: fetchImpl as unknown as typeof fetch });
     expect(make({ ...PAID, GEMINI_API_KEY: 'test-key' })?.service?.name).toBe('Google Gemini');
     for (const env of [
       {},
@@ -159,8 +161,8 @@ describe('Gemini request format', () => {
   it('uses a configured model ID', async () => {
     const fetchImpl = vi.fn(async (_url: string) => answer('{}'));
     const client = createModelClient(
-      { ...PAID, GEMINI_API_KEY: 'test-key', GEMINI_MODEL_ID: 'gemini-9-flash' },
-      fetchImpl as unknown as typeof fetch
+      { ...PAID, GEMINI_API_KEY: 'test-key', GEMINI_MODEL_ID: 'gemini-9-flash', GEMINI_INPUT_PRICE: '2', GEMINI_OUTPUT_PRICE: '9' },
+      { store, fetchImpl: fetchImpl as unknown as typeof fetch }
     );
     await client?.converse(textInput);
     expect(fetchImpl.mock.calls[0][0]).toContain('/models/gemini-9-flash:generateContent');
@@ -293,7 +295,7 @@ describe('Telling the user who receives their words and photo', () => {
   };
 
   it('names Gemini, quotes Google on data use, and says it is for adults', async () => {
-    const service = await status(createModelClient({ ...PAID, GEMINI_API_KEY: 'test-key' }));
+    const service = await status(createModelClient({ ...PAID, GEMINI_API_KEY: 'test-key' }, { store }));
     expect(describeAiService(service)).toBe('Google Gemini, an external AI service');
     expect(dataNoticeOf(service)).toBe(
       'Google says it keeps this for 55 days to check for misuse, and does not use what is sent on its paid tier to improve its products. For adults (18+) only.'
@@ -301,7 +303,7 @@ describe('Telling the user who receives their words and photo', () => {
   });
 
   it('gives no processing location', async () => {
-    const service = await status(createModelClient({ ...PAID, GEMINI_API_KEY: 'test-key' }));
+    const service = await status(createModelClient({ ...PAID, GEMINI_API_KEY: 'test-key' }, { store }));
     expect(`${describeAiService(service)} ${dataNoticeOf(service)}`).not.toMatch(
       /\b(?:united states|us|eu|europe|region|country|servers?|located|processed in)\b/i
     );

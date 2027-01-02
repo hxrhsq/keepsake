@@ -1,6 +1,7 @@
 import { StoryModelAdapter, type AiAttempt, type ModelClient } from './storyModelAdapter';
 import { createModelClient } from './modelClient';
 import { ModelProviderError } from './modelProviderError';
+import { createSpendStoreFromEnv } from './spendLimit';
 import { createCloudStorageFromEnv, type CloudStorage } from './storage';
 import {
   MAX_PHOTO_BODY_BYTES,
@@ -92,20 +93,19 @@ function logAttempt(attempt: AiAttempt): void {
  * for automated testing, while defaulting to Gemini and IAM-authenticated AWS storage.
  */
 export function createLambdaHandler(deps?: {
-  getClient?: () => Promise<ModelClient | null>;
+  getClient?: (visitorAddress: string) => Promise<ModelClient | null>;
   getStorage?: () => Promise<CloudStorage | null>;
   enableRateLimit?: boolean;
 }) {
-  let cachedAdapter: StoryModelAdapter | null = null;
+  const spendStore = createSpendStoreFromEnv(process.env);
   let cachedStorage: CloudStorage | null | undefined;
 
-  /** Null when no model provider is configured, which means AI is off. */
-  const getAdapter = async (): Promise<StoryModelAdapter | null> => {
-    if (cachedAdapter) return cachedAdapter;
-    const client = deps?.getClient ? await deps.getClient() : createModelClient(process.env);
-    if (!client) return null;
-    cachedAdapter = new StoryModelAdapter({ client, onAttempt: logAttempt });
-    return cachedAdapter;
+  /** One per request, because the daily limit also counts by visitor. Null means AI is off. */
+  const adapterFor = async (visitorAddress: string): Promise<StoryModelAdapter | null> => {
+    const client = deps?.getClient
+      ? await deps.getClient(visitorAddress)
+      : createModelClient(process.env, { store: spendStore, visitorAddress });
+    return client && new StoryModelAdapter({ client, onAttempt: logAttempt });
   };
 
   const getStorage = async (): Promise<CloudStorage | null> => {
@@ -123,6 +123,9 @@ export function createLambdaHandler(deps?: {
     const rawPath = event.rawPath || event.requestContext?.http?.path || '/';
     // Strip optional stage prefix (e.g., /prod/reply -> /reply)
     const normalizedPath = rawPath.replace(/^\/(?:prod|dev|stage|api)(?=\/)/, '');
+
+    const sourceIp = event.requestContext?.http?.sourceIp || 'unknown';
+    const getAdapter = () => adapterFor(sourceIp);
 
     if (method === 'OPTIONS') {
       return { statusCode: 204, headers: corsHeaders(), body: '' };
@@ -147,7 +150,6 @@ export function createLambdaHandler(deps?: {
     }
 
     if (deps?.enableRateLimit !== false) {
-      const sourceIp = event.requestContext?.http?.sourceIp || 'unknown';
       if (
         isRateLimited(sourceIp) ||
         (normalizedPath === '/photos/observe' &&
