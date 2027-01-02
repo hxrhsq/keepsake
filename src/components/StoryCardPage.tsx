@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { DEMO_STORY_DISCLOSURE } from '../data/exampleStory';
+import { FamilyStoryPanel } from './FamilyStoryPanel';
 import { formatEditorialDate } from '../services/storage';
 import type { KeepsakeStory } from '../types/keepsake';
 
@@ -486,6 +487,8 @@ export function StoryCardPage({
           </div>
         )}
       </div>
+
+      {isSavedInCollection && <FamilyStoryPanel story={story} />}
 
       {storageError && (
         <div className="error-banner" role="alert">

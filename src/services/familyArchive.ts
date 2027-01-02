@@ -1,0 +1,591 @@
+import type { createClient } from '@aws-amplifygen3/backend-client-js';
+import type { Database, Json } from '../types/database';
+import type { KeepsakeStory } from '../types/keepsake';
+
+/**
+ * The family archive: Amplify Gen 3 sign-in and Postgres through the Data API.
+ *
+ * Row level security in migrations/ decides who can read and write each row; nothing
+ * here is a security check. A relative's words live only in story_contributions. They
+ * are never copied into a KeepsakeStory, whose conversation is the owner's own words.
+ */
+
+const BACKEND_URL = ((import.meta.env.AMPLIFY_BACKEND_URL as string | undefined) ?? '').trim();
+const PUBLISHABLE_KEY = (
+  (import.meta.env.AMPLIFY_BACKEND_PUBLISHABLE_KEY as string | undefined) ?? ''
+).trim();
+
+/** False on a site deployed without a backend: the archive then stays out of sight. */
+export const isFamilyArchiveConfigured = Boolean(BACKEND_URL && PUBLISHABLE_KEY);
+
+export const MIN_PASSWORD_LENGTH = 10;
+export const MAX_MEMORY_LENGTH = 8000;
+/** Matches the check on archive_story_photos.data_url, with a little room. */
+const MAX_PHOTO_CHARS = 280_000;
+const FALLBACK_IMAGE = '/images/objects/custom-keepsake.jpg';
+
+export interface Account {
+  id: string;
+  name: string;
+  email: string;
+}
+
+export interface ArchiveListItem {
+  id: string;
+  ownerId: string;
+  ownerName: string;
+  localId: string;
+  objectName: string;
+  title: string;
+  body: string;
+  imageUrl: string | null;
+  memberNames: string[];
+  memoryCount: number;
+  toldAt: string;
+  sourceUpdatedAt: string;
+}
+
+export interface Member {
+  userId: string;
+  displayName: string;
+  relation: string;
+  joinedAt: string;
+}
+
+export interface Contribution {
+  id: string;
+  storyId: string;
+  authorId: string;
+  body: string;
+  quotedLine: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PendingInvite {
+  id: string;
+  label: string;
+  expiresAt: string;
+}
+
+export interface ArchiveStory extends ArchiveListItem {
+  introduction: string;
+  people: string[];
+  places: string[];
+  editedByOwner: boolean;
+  members: Member[];
+  contributions: Contribution[];
+  invites: PendingInvite[];
+}
+
+export interface InvitePreview {
+  ownerName: string;
+  objectName: string;
+  label: string;
+  expiresAt: string;
+}
+
+/** An error whose message is written for the person using the app. */
+export class ArchiveError extends Error {
+  readonly code: string;
+
+  constructor(code: string, message: string) {
+    super(message);
+    this.name = 'ArchiveError';
+    this.code = code;
+  }
+}
+
+const FRIENDLY: Record<string, string> = {
+  INVALID_EMAIL_OR_PASSWORD: 'That email and password don’t match. Check both and try again.',
+  USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL: 'There is already an account with this email. Sign in instead.',
+  PASSWORD_TOO_SHORT: `Use a password with at least ${MIN_PASSWORD_LENGTH} characters.`,
+  PASSWORD_TOO_LONG: 'That password is too long. Use 128 characters or fewer.',
+  INVALID_EMAIL: 'That doesn’t look like an email address.',
+  INVALID_TOKEN: 'This reset link has expired or was already used. Ask for a new one.',
+  over_request_rate_limit: 'Too many tries in a short time. Wait a minute, then try again.',
+  archive_full: 'Your archive holds 50 stories, which is the limit for now. Remove one to add another.',
+  too_many_invites: 'This story already has 30 people and open invites. Revoke an invite or remove someone first.',
+  story_not_found: 'This story isn’t in your archive any more.',
+  quote_not_in_story: 'The story changed while you were writing. Choose the line again, then save.',
+  '23514': 'Something here is too long to keep in the archive. Shorten it and try again.',
+  '42501': 'You don’t have access to do that. Sign in again, or ask the story’s owner.',
+  WRITE_CONFLICT: 'That couldn’t be saved. You may no longer have access to this story.',
+};
+
+export const UNREACHABLE_MESSAGE =
+  'We can’t reach the family archive right now. The stories in this browser are safe and still work.';
+
+interface BackendFailure {
+  code?: string | null;
+  message?: string | null;
+  status?: number | null;
+}
+
+/** Turns a backend answer into a sentence. `status` is the HTTP status, 0 when nothing answered. */
+export function toArchiveError(error: BackendFailure, status?: number): ArchiveError {
+  const code = error.code ?? '';
+  // A function's own `raise exception 'archive_full'` arrives as P0001 with that message.
+  const key = code === 'P0001' ? (error.message ?? '') : code;
+  if (FRIENDLY[key]) return new ArchiveError(key, FRIENDLY[key]);
+  const httpStatus = status ?? error.status ?? undefined;
+  if (httpStatus === 0 || httpStatus === 502 || httpStatus === 503 || httpStatus === 504) {
+    return new ArchiveError('unreachable', UNREACHABLE_MESSAGE);
+  }
+  if (httpStatus === 401) {
+    return new ArchiveError('signed_out', 'You’ve been signed out. Sign in again to continue.');
+  }
+  return new ArchiveError(key || 'unknown', 'That didn’t work. Try again in a moment.');
+}
+
+type Backend = ReturnType<typeof createClient<Database>>;
+let backendPromise: Promise<Backend> | null = null;
+
+/** Loads the SDK on first use, so visitors who never open the archive don't download it. */
+async function backend(): Promise<Backend> {
+  if (!isFamilyArchiveConfigured) throw new ArchiveError('unreachable', UNREACHABLE_MESSAGE);
+  backendPromise ??= import('@aws-amplifygen3/backend-client-js').then((sdk) =>
+    sdk.createClient<Database>(BACKEND_URL, PUBLISHABLE_KEY)
+  );
+  try {
+    return await backendPromise;
+  } catch {
+    backendPromise = null;
+    throw new ArchiveError('unreachable', UNREACHABLE_MESSAGE);
+  }
+}
+
+interface Answer<T> {
+  data: T | null;
+  error: BackendFailure | null;
+  status: number;
+}
+
+async function ask<T>(run: (b: Backend) => PromiseLike<Answer<T>>): Promise<T> {
+  const client = await backend();
+  let answer: Answer<T>;
+  try {
+    answer = await run(client);
+  } catch {
+    throw new ArchiveError('unreachable', UNREACHABLE_MESSAGE);
+  }
+  if (answer.error) throw toArchiveError(answer.error, answer.status);
+  return answer.data as T;
+}
+
+/** An update or delete that row level security filters out changes nothing and isn't an error. */
+function requireRow(rows: unknown[] | null): void {
+  if (!rows || rows.length === 0) throw toArchiveError({ code: 'WRITE_CONFLICT' });
+}
+
+// ---------------------------------------------------------------- account
+
+interface SdkUser {
+  id: string;
+  email?: string;
+  name?: string;
+}
+
+function toAccount(user: SdkUser): Account {
+  const email = user.email ?? '';
+  return { id: user.id, email, name: user.name?.trim() || email.split('@')[0] || 'You' };
+}
+
+export async function getAccount(): Promise<Account | null> {
+  const client = await backend();
+  const { data, error } = await client.auth.getSession();
+  if (error) throw toArchiveError(error);
+  return data.session ? toAccount(data.session.user) : null;
+}
+
+export async function signUp(name: string, email: string, password: string): Promise<Account> {
+  const client = await backend();
+  const { data, error } = await client.auth.signUp.email({ name: name.trim(), email: email.trim(), password });
+  if (error) throw toArchiveError(error);
+  if (!data.session) {
+    throw new ArchiveError('verify_email', 'Check your email for a link to confirm your address, then sign in.');
+  }
+  return toAccount(data.session.user);
+}
+
+export async function signIn(email: string, password: string): Promise<Account> {
+  const client = await backend();
+  const { data, error } = await client.auth.signIn.email({ email: email.trim(), password });
+  if (error) throw toArchiveError(error);
+  if (!data.session) throw toArchiveError({ code: 'unknown' });
+  return toAccount(data.session.user);
+}
+
+export async function signOut(): Promise<void> {
+  const client = await backend();
+  const { error } = await client.auth.signOut();
+  if (error) throw toArchiveError(error);
+}
+
+export async function requestPasswordReset(email: string): Promise<void> {
+  const client = await backend();
+  const { error } = await client.auth.requestPasswordReset({
+    email: email.trim(),
+    redirectTo: `${window.location.origin}${window.location.pathname}?family=reset`,
+  });
+  if (error) throw toArchiveError(error);
+}
+
+export async function resetPassword(token: string, newPassword: string): Promise<void> {
+  const client = await backend();
+  const { error } = await client.auth.resetPassword({ token, newPassword });
+  if (error) throw toArchiveError(error);
+}
+
+// ---------------------------------------------------------------- reading
+
+const LIST_COLUMNS =
+  'id, owner_id, owner_name, local_id, object_name, title, body, stock_image_path, told_at, source_updated_at, story_members(display_name, joined_at), story_contributions(id)' as const;
+
+interface ListRow {
+  id: string;
+  owner_id: string;
+  owner_name: string;
+  local_id: string;
+  object_name: string;
+  title: string;
+  body: string;
+  stock_image_path: string | null;
+  told_at: string;
+  source_updated_at: string;
+  story_members: Array<{ display_name: string; joined_at: string }>;
+  story_contributions: Array<{ id: string }>;
+}
+
+function toListItem(row: ListRow): ArchiveListItem {
+  return {
+    id: row.id,
+    ownerId: row.owner_id,
+    ownerName: row.owner_name,
+    localId: row.local_id,
+    objectName: row.object_name,
+    title: row.title,
+    body: row.body,
+    imageUrl: row.stock_image_path,
+    memberNames: [...row.story_members]
+      .sort((a, b) => a.joined_at.localeCompare(b.joined_at))
+      .map((m) => m.display_name),
+    memoryCount: row.story_contributions.length,
+    toldAt: row.told_at,
+    sourceUpdatedAt: row.source_updated_at,
+  };
+}
+
+/** Every story this account can see: its own, and the ones it was invited to. */
+export async function listArchive(): Promise<ArchiveListItem[]> {
+  const rows = await ask((b) =>
+    b.from('archive_stories').select(LIST_COLUMNS).order('updated_at', { ascending: false }).limit(200)
+  );
+  return (rows as unknown as ListRow[]).map(toListItem);
+}
+
+/** The archive copy of a browser story, if this account has one. */
+export async function findArchivedCopy(ownerId: string, localId: string): Promise<ArchiveListItem | null> {
+  const rows = await ask((b) =>
+    b.from('archive_stories').select(LIST_COLUMNS).eq('owner_id', ownerId).eq('local_id', localId).limit(1)
+  );
+  const row = (rows as unknown as ListRow[])[0];
+  return row ? toListItem(row) : null;
+}
+
+export async function loadPhoto(storyId: string): Promise<string | null> {
+  const rows = await ask((b) => b.from('archive_story_photos').select('data_url').eq('story_id', storyId));
+  return rows[0]?.data_url ?? null;
+}
+
+interface ContributionRow {
+  id: string;
+  story_id: string;
+  author_id: string;
+  body: string;
+  quoted_line: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+function toContribution(row: ContributionRow): Contribution {
+  return {
+    id: row.id,
+    storyId: row.story_id,
+    authorId: row.author_id,
+    body: row.body,
+    quotedLine: row.quoted_line,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+export async function getArchiveStory(storyId: string, accountId: string): Promise<ArchiveStory> {
+  const [stories, photo, members, contributions] = await Promise.all([
+    ask((b) => b.from('archive_stories').select('*').eq('id', storyId)),
+    loadPhoto(storyId),
+    ask((b) => b.from('story_members').select('*').eq('story_id', storyId).order('joined_at')),
+    ask((b) => b.from('story_contributions').select('*').eq('story_id', storyId).order('created_at')),
+  ]);
+  const row = stories[0];
+  if (!row) {
+    throw new ArchiveError(
+      'story_not_found',
+      'This story isn’t in your archive. It may have been removed, or its owner may have ended your access.'
+    );
+  }
+  const invites =
+    row.owner_id === accountId
+      ? await ask((b) =>
+          b
+            .from('story_invites')
+            .select('id, label, expires_at')
+            .eq('story_id', storyId)
+            .is('used_at', null)
+            .gt('expires_at', new Date().toISOString())
+            .order('created_at')
+        )
+      : [];
+  return {
+    id: row.id,
+    ownerId: row.owner_id,
+    ownerName: row.owner_name,
+    localId: row.local_id,
+    objectName: row.object_name,
+    title: row.title,
+    introduction: row.introduction,
+    body: row.body,
+    people: row.people,
+    places: row.places,
+    editedByOwner: row.edited_by_owner,
+    imageUrl: photo ?? row.stock_image_path,
+    memberNames: members.map((m) => m.display_name),
+    memoryCount: contributions.length,
+    toldAt: row.told_at,
+    sourceUpdatedAt: row.source_updated_at,
+    members: members.map((m) => ({
+      userId: m.user_id,
+      displayName: m.display_name,
+      relation: m.relation,
+      joinedAt: m.joined_at,
+    })),
+    contributions: contributions.map(toContribution),
+    invites: invites.map((i) => ({ id: i.id, label: i.label, expiresAt: i.expires_at })),
+  };
+}
+
+/** Memories this person wrote on stories they can no longer open. They can still delete them. */
+export async function listOwnStrandedMemories(accountId: string): Promise<Contribution[]> {
+  const [mine, memberships] = await Promise.all([
+    ask((b) => b.from('story_contributions').select('*').eq('author_id', accountId)),
+    ask((b) => b.from('story_members').select('story_id').eq('user_id', accountId)),
+  ]);
+  const open = new Set(memberships.map((m) => m.story_id));
+  return mine.filter((c) => !open.has(c.story_id)).map(toContribution);
+}
+
+// ---------------------------------------------------------------- moving stories between browser and archive
+
+export type ArchivePicture =
+  | { kind: 'stock'; path: string }
+  | { kind: 'photo'; dataUrl: string }
+  | { kind: 'missing' };
+
+/** Site pictures are stored as a path. Anything else has to be copied. */
+export function classifyImageUrl(imageUrl: string): 'stock' | 'copy' | 'none' {
+  if (/^\/images\/[A-Za-z0-9/_-]+\.(jpg|jpeg|png|webp|avif|svg)$/.test(imageUrl)) return 'stock';
+  if (/^(data:image\/|https?:\/\/|blob:)/i.test(imageUrl)) return 'copy';
+  return 'none';
+}
+
+function loadImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    if (/^https?:/i.test(src)) img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('image failed to load'));
+    img.src = src;
+  });
+}
+
+/**
+ * Re-encodes a photo small enough for the archive. Drawing it on a canvas also drops
+ * the file's metadata, such as where it was taken.
+ */
+async function preparePicture(imageUrl: string): Promise<ArchivePicture> {
+  const kind = classifyImageUrl(imageUrl);
+  if (kind === 'stock') return { kind: 'stock', path: imageUrl };
+  if (kind === 'none') return { kind: 'missing' };
+  try {
+    const img = await loadImage(imageUrl);
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return { kind: 'missing' };
+    for (const [maxSide, quality] of [[1000, 0.8], [900, 0.7], [800, 0.6], [640, 0.5], [480, 0.45]]) {
+      const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
+      canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+      ctx.fillStyle = '#fcfaf6';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      const dataUrl = canvas.toDataURL('image/jpeg', quality);
+      if (dataUrl.length <= MAX_PHOTO_CHARS) return { kind: 'photo', dataUrl };
+    }
+  } catch {
+    // An expired link, or a host that doesn't allow copying.
+  }
+  return { kind: 'missing' };
+}
+
+/** The owner-only copy, without the picture (stored apart) or this browser's sync details. */
+export function buildSnapshot(story: KeepsakeStory): Json {
+  const copy: Partial<KeepsakeStory> = { ...story };
+  delete copy.imageUrl;
+  delete copy.cloudImageKey;
+  delete copy.cloudSyncedAt;
+  return JSON.parse(JSON.stringify(copy)) as Json;
+}
+
+export function restoreStory(snapshot: unknown, localId: string, imageUrl: string | null): KeepsakeStory {
+  return {
+    ...(snapshot as KeepsakeStory),
+    id: localId,
+    imageUrl: imageUrl ?? FALLBACK_IMAGE,
+  };
+}
+
+/** Copies a story from this browser into the archive, or updates the copy already there. */
+export async function saveStoryToArchive(
+  story: KeepsakeStory,
+  account: Account
+): Promise<{ id: string; photoMissing: boolean }> {
+  const picture = await preparePicture(story.imageUrl);
+  const id = await ask((b) =>
+    b.rpc('save_archive_story', {
+      p_local_id: story.id,
+      p_owner_name: account.name.slice(0, 60),
+      p_object_name: story.objectName,
+      p_title: story.title,
+      p_introduction: story.introduction,
+      p_body: story.body,
+      p_people: story.people,
+      p_places: story.places,
+      p_edited_by_owner: story.hasManualEdits ?? false,
+      p_told_at: story.createdAt,
+      p_source_updated_at: story.updatedAt,
+      // The generated types can't say that a function argument may be null.
+      p_stock_image_path: (picture.kind === 'stock' ? picture.path : null) as string,
+      p_photo: (picture.kind === 'photo' ? picture.dataUrl : null) as string,
+      p_snapshot: buildSnapshot(story),
+    })
+  );
+  return { id, photoMissing: picture.kind === 'missing' };
+}
+
+/** The owner's full story, to open in this browser. */
+export async function loadOwnStory(story: ArchiveStory): Promise<KeepsakeStory> {
+  const rows = await ask((b) => b.from('archive_story_snapshots').select('snapshot').eq('story_id', story.id));
+  if (!rows[0]) throw toArchiveError({ code: 'P0001', message: 'story_not_found' });
+  return restoreStory(rows[0].snapshot, story.localId, story.imageUrl);
+}
+
+export async function deleteArchiveStory(storyId: string): Promise<void> {
+  requireRow(await ask((b) => b.from('archive_stories').delete().eq('id', storyId).select('id')));
+}
+
+// ---------------------------------------------------------------- invites and members
+
+export async function createInvite(storyId: string, label: string): Promise<string> {
+  const rows = await ask((b) => b.rpc('create_story_invite', { p_story_id: storyId, p_label: label }));
+  return rows[0].token;
+}
+
+export async function revokeInvite(inviteId: string): Promise<void> {
+  requireRow(await ask((b) => b.from('story_invites').delete().eq('id', inviteId).select('id')));
+}
+
+/** Null when the link is wrong, used, revoked or expired: the backend doesn't say which. */
+export async function peekInvite(token: string): Promise<InvitePreview | null> {
+  const rows = await ask((b) => b.rpc('peek_story_invite', { p_token: token }));
+  const row = rows[0];
+  return row
+    ? { ownerName: row.owner_name, objectName: row.object_name, label: row.label, expiresAt: row.expires_at }
+    : null;
+}
+
+export async function acceptInvite(token: string, displayName: string, relation: string): Promise<string> {
+  const rows = await ask((b) =>
+    b.rpc('accept_story_invite', { p_token: token, p_display_name: displayName, p_relation: relation })
+  );
+  const { outcome, joined_story_id: storyId } = rows[0];
+  if (outcome === 'joined' || outcome === 'already_in') return storyId;
+  if (outcome === 'name_taken') {
+    throw new ArchiveError('name_taken', 'Someone on this story already uses that name. Add a last name or a nickname.');
+  }
+  if (outcome === 'name_required') {
+    throw new ArchiveError('name_required', 'Add the name your family knows you by.');
+  }
+  throw new ArchiveError('invalid', INVITE_CLOSED_MESSAGE);
+}
+
+export const INVITE_CLOSED_MESSAGE =
+  'This invite link no longer works. It may have expired, been used, or been withdrawn. Ask for a new one.';
+
+/** Removes a person from a story: the owner removing someone, or a member leaving. */
+export async function removeMember(storyId: string, userId: string): Promise<void> {
+  requireRow(
+    await ask((b) =>
+      b.from('story_members').delete().eq('story_id', storyId).eq('user_id', userId).select('user_id')
+    )
+  );
+}
+
+// ---------------------------------------------------------------- memories
+
+export async function saveMemory(
+  storyId: string,
+  existing: Contribution | null,
+  body: string,
+  quotedLine: string | null
+): Promise<void> {
+  // `body` goes exactly as typed: no trimming, no tidying.
+  if (existing) {
+    requireRow(
+      await ask((b) =>
+        b.from('story_contributions').update({ body, quoted_line: quotedLine }).eq('id', existing.id).select('id')
+      )
+    );
+    return;
+  }
+  await ask((b) =>
+    b.from('story_contributions').insert({ story_id: storyId, body, quoted_line: quotedLine }).select('id')
+  );
+}
+
+export async function deleteMemory(contributionId: string): Promise<void> {
+  requireRow(await ask((b) => b.from('story_contributions').delete().eq('id', contributionId).select('id')));
+}
+
+// ---------------------------------------------------------------- text helpers
+
+/** Lines of a story a relative can point at. Each is an exact piece of the text. */
+export function splitIntoLines(text: string): string[] {
+  const segmenter = new Intl.Segmenter('en', { granularity: 'sentence' });
+  return text
+    .split(/\n+/)
+    .flatMap((paragraph) => Array.from(segmenter.segment(paragraph), (s) => s.segment.trim()))
+    .filter(Boolean);
+}
+
+/** "Dad", "Dad and Mei", "Dad, Mei and Jun". */
+export function joinNames(names: string[]): string {
+  if (names.length <= 1) return names[0] ?? '';
+  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
+
+const SMALL_NUMBERS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'];
+
+export function countPeople(count: number): string {
+  const word = SMALL_NUMBERS[count] ?? String(count);
+  return `${word} ${count === 1 ? 'person remembers' : 'people remember'} it.`;
+}

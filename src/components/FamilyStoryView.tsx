@@ -1,0 +1,642 @@
+import { useCallback, useEffect, useState } from 'react';
+import { ArrowLeft, Check, Copy, Link2, Lock, Pencil } from 'lucide-react';
+import {
+  countPeople,
+  createInvite,
+  deleteArchiveStory,
+  deleteMemory,
+  getArchiveStory,
+  joinNames,
+  loadOwnStory,
+  MAX_MEMORY_LENGTH,
+  removeMember,
+  revokeInvite,
+  saveMemory,
+  splitIntoLines,
+  type Account,
+  type ArchiveStory,
+  type Contribution,
+} from '../services/familyArchive';
+import { buildInviteUrl, openFamilyHome } from '../services/familyRoute';
+import { formatEditorialDate } from '../services/storage';
+import type { KeepsakeStory } from '../types/keepsake';
+
+interface FamilyStoryViewProps {
+  storyId: string;
+  account: Account;
+  onOpenInBrowser: (story: KeepsakeStory) => void;
+}
+
+export function FamilyStoryView({ storyId, account, onOpenInBrowser }: FamilyStoryViewProps) {
+  const [story, setStory] = useState<ArchiveStory | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [isBusy, setIsBusy] = useState(false);
+  const [isWriting, setIsWriting] = useState(false);
+
+  const reload = useCallback(
+    () => getArchiveStory(storyId, account.id).then(setStory),
+    [storyId, account.id]
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    getArchiveStory(storyId, account.id).then(
+      (loaded) => !cancelled && setStory(loaded),
+      (err: Error) => !cancelled && setError(err.message)
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [storyId, account.id]);
+
+  /** Runs one change, then shows the story as the backend now has it. */
+  const act = async (change: () => Promise<unknown>, then: 'reload' | 'home' = 'reload'): Promise<boolean> => {
+    if (isBusy) return false;
+    setIsBusy(true);
+    setError(null);
+    try {
+      await change();
+      if (then === 'home') openFamilyHome();
+      else await reload();
+      return true;
+    } catch (err) {
+      setError((err as Error).message);
+      return false;
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const backButton = (
+    <button type="button" className="btn-ghost" id="family-back-btn" onClick={openFamilyHome}>
+      <ArrowLeft size={15} />
+      <span>Family Archive</span>
+    </button>
+  );
+
+  if (!story) {
+    return (
+      <>
+        {backButton}
+        {error ? (
+          <div className="error-banner" role="alert">
+            {error}
+          </div>
+        ) : (
+          <p className="family-quiet" role="status">
+            Opening the story…
+          </p>
+        )}
+      </>
+    );
+  }
+
+  const isOwner = story.ownerId === account.id;
+  const me = story.members.find((m) => m.userId === account.id) ?? null;
+  const mine = story.contributions.find((c) => c.authorId === account.id) ?? null;
+  const nameOf = (c: Contribution) => story.members.find((m) => m.userId === c.authorId)?.displayName ?? 'A relative';
+  const relationOf = (c: Contribution) => story.members.find((m) => m.userId === c.authorId)?.relation ?? '';
+  const differing = story.contributions.filter((c) => c.quotedLine);
+  const alongside = story.contributions.filter((c) => !c.quotedLine);
+  const rememberers = [story.ownerName, ...story.contributions.map(nameOf)];
+
+  const myActions = (c: Contribution) =>
+    c.authorId === account.id && (
+      <MyMemoryActions
+        isBusy={isBusy}
+        onEdit={() => setIsWriting(true)}
+        onDelete={() => void act(() => deleteMemory(c.id))}
+      />
+    );
+
+  return (
+    <>
+      <div className="family-top-bar">
+        {backButton}
+        {isOwner && (
+          <button
+            id="family-open-in-browser"
+            type="button"
+            className="btn-ghost"
+            disabled={isBusy}
+            onClick={() =>
+              void loadOwnStory(story).then(onOpenInBrowser, (err: Error) => setError(err.message))
+            }
+          >
+            <Pencil size={14} />
+            <span>Open to edit</span>
+          </button>
+        )}
+      </div>
+
+      <header className="family-hero">
+        {story.imageUrl && (
+          <div className="family-photo-mat">
+            <img src={story.imageUrl} alt={story.objectName} />
+          </div>
+        )}
+        <div>
+          <p className="eyebrow">{story.objectName}</p>
+          <h1 className="family-hero-title">{countPeople(rememberers.length)}</h1>
+          <p className="family-rememberers" id="family-rememberers">
+            {joinNames(rememberers)}
+          </p>
+          <p className="family-verbatim-note">
+            Relatives’ memories appear exactly as they typed them. Nothing is merged or rewritten, and
+            when memories differ, both stay.
+          </p>
+        </div>
+      </header>
+
+      {error && (
+        <div className="error-banner" role="alert">
+          {error}
+        </div>
+      )}
+
+      <article className="voice-card voice-original" aria-label={`${story.ownerName}’s story`}>
+        <VoiceHeader
+          name={story.ownerName}
+          detail={`Keeps this object · ${formatEditorialDate(story.toldAt)}`}
+        />
+        <h2 className="voice-story-title">{story.title}</h2>
+        {story.introduction && <p className="story-card-intro">{story.introduction}</p>}
+        <div className="story-prose">
+          {story.body
+            .split(/\n{2,}/)
+            .filter((p) => p.trim())
+            .map((paragraph, idx) => (
+              <p key={idx}>
+                <MarkedText text={paragraph} marks={differing.map((c) => ({ line: c.quotedLine!, name: nameOf(c), id: c.id }))} />
+              </p>
+            ))}
+        </div>
+        <p className="voice-source">
+          Written from {story.ownerName}’s interview with the object
+          {story.editedByOwner ? `, then edited by ${story.ownerName}` : ''}.
+        </p>
+      </article>
+
+      {differing.length > 0 && (
+        <section aria-labelledby="family-differ-title" className="family-section">
+          <h2 id="family-differ-title" className="family-section-title">
+            Remembered differently
+          </h2>
+          {differing.map((c) => {
+            const stillThere = story.body.includes(c.quotedLine!) || story.introduction.includes(c.quotedLine!);
+            return (
+              <article key={c.id} id={`memory-${c.id}`} className="memory-pair">
+                <div className="memory-pair-side">
+                  <VoiceHeader
+                    name={story.ownerName}
+                    detail={
+                      stillThere
+                        ? 'From the story'
+                        : `From the story as it read on ${formatEditorialDate(c.updatedAt)}`
+                    }
+                  />
+                  <blockquote className="memory-words">{c.quotedLine}</blockquote>
+                </div>
+                <div className="memory-pair-side">
+                  <VoiceHeader name={nameOf(c)} detail={describe(c, relationOf(c))} />
+                  <blockquote className="memory-words memory-verbatim">{c.body}</blockquote>
+                  {myActions(c)}
+                </div>
+              </article>
+            );
+          })}
+        </section>
+      )}
+
+      {alongside.length > 0 && (
+        <section aria-labelledby="family-also-title" className="family-section">
+          <h2 id="family-also-title" className="family-section-title">
+            Also remembered
+          </h2>
+          <div className="memory-grid">
+            {alongside.map((c) => (
+              <article key={c.id} id={`memory-${c.id}`} className="voice-card">
+                <VoiceHeader name={nameOf(c)} detail={describe(c, relationOf(c))} />
+                <blockquote className="memory-words memory-verbatim">{c.body}</blockquote>
+                {myActions(c)}
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {me && (isWriting || !mine) && (
+        <MemoryForm
+          key={mine?.id ?? 'new'}
+          story={story}
+          displayName={me.displayName}
+          existing={mine}
+          isBusy={isBusy}
+          onCancel={mine ? () => setIsWriting(false) : undefined}
+          onSave={async (body, quotedLine) => {
+            if (await act(() => saveMemory(story.id, mine, body, quotedLine))) setIsWriting(false);
+          }}
+        />
+      )}
+
+      {isOwner && story.contributions.length === 0 && (
+        <p className="family-quiet" id="family-no-memories">
+          No one else has added a memory yet. Invite someone who knew this object too.
+        </p>
+      )}
+
+      <section aria-labelledby="family-access-title" className="family-access">
+        <h2 id="family-access-title" className="family-section-title">
+          <Lock size={17} aria-hidden="true" />
+          Who can see this
+        </h2>
+        <p>
+          Only the people named here. They see the photo, the story and everyone’s memories. The interview
+          itself stays with {isOwner ? 'you' : story.ownerName}. There is no public page.
+        </p>
+
+        <ul className="family-people">
+          <li>
+            <span>
+              <strong>{story.ownerName}</strong>
+              {isOwner ? ' (you)' : ''}
+            </span>
+            <span className="family-person-detail">Keeps the story, invites and removes people</span>
+          </li>
+          {story.members.map((member) => (
+            <li key={member.userId}>
+              <span>
+                <strong>{member.displayName}</strong>
+                {member.userId === account.id ? ' (you)' : ''}
+                {member.relation && <span className="family-person-detail"> · {member.relation}</span>}
+              </span>
+              {isOwner && (
+                <ConfirmButton
+                  label="Remove"
+                  question={`Remove ${member.displayName}? Their access ends now and their memory comes off this story. It stays theirs to delete, and returns if you invite them again.`}
+                  confirmLabel={`Remove ${member.displayName}`}
+                  isBusy={isBusy}
+                  onConfirm={() => void act(() => removeMember(story.id, member.userId))}
+                />
+              )}
+              {member.userId === account.id && (
+                <ConfirmButton
+                  label="Leave"
+                  question="Leave this story? You won’t be able to open it, and your memory comes off it. You can still delete your memory from the Family Archive page."
+                  confirmLabel="Leave story"
+                  isBusy={isBusy}
+                  onConfirm={() => void act(() => removeMember(story.id, member.userId), 'home')}
+                />
+              )}
+            </li>
+          ))}
+        </ul>
+
+        {isOwner && <InviteManager story={story} isBusy={isBusy} act={act} />}
+      </section>
+
+      {isOwner && (
+        <div className="family-danger">
+          <ConfirmButton
+            label="Remove this story from the archive"
+            question={`Remove it for everyone? This deletes the archive copy, its photo and invites${
+              story.memoryCount > 0
+                ? `, and ${story.memoryCount === 1 ? 'the memory' : `the ${story.memoryCount} memories`} relatives added`
+                : ''
+            }. A copy saved in a browser stays there.`}
+            confirmLabel="Remove for everyone"
+            isBusy={isBusy}
+            onConfirm={() => void act(() => deleteArchiveStory(story.id), 'home')}
+          />
+        </div>
+      )}
+    </>
+  );
+}
+
+function describe(c: Contribution, relation: string): string {
+  const edited = c.updatedAt !== c.createdAt ? `, edited ${formatEditorialDate(c.updatedAt)}` : '';
+  return `${relation ? `${relation} · ` : ''}${formatEditorialDate(c.createdAt)}${edited}`;
+}
+
+function VoiceHeader({ name, detail }: { name: string; detail: string }) {
+  return (
+    <div className="voice-header">
+      <span className="voice-initial" aria-hidden="true">
+        {Array.from(name)[0]?.toUpperCase()}
+      </span>
+      <div>
+        <div className="voice-name">{name}</div>
+        <div className="voice-detail">{detail}</div>
+      </div>
+    </div>
+  );
+}
+
+/** The owner's text, with the lines someone remembers differently linked to that memory. */
+function MarkedText({ text, marks }: { text: string; marks: Array<{ line: string; name: string; id: string }> }) {
+  const byLine = new Map<string, Array<{ name: string; id: string }>>();
+  for (const { line, name, id } of marks) byLine.set(line, [...(byLine.get(line) ?? []), { name, id }]);
+
+  const pieces: React.ReactNode[] = [];
+  let rest = text;
+  while (rest) {
+    let next: { at: number; line: string } | null = null;
+    for (const line of byLine.keys()) {
+      const at = rest.indexOf(line);
+      if (at >= 0 && (!next || at < next.at)) next = { at, line };
+    }
+    if (!next) break;
+    const people = byLine.get(next.line)!;
+    pieces.push(rest.slice(0, next.at));
+    pieces.push(
+      <button
+        key={pieces.length}
+        type="button"
+        className="marked-line"
+        title={`${joinNames(people.map((p) => p.name))} ${people.length === 1 ? 'remembers' : 'remember'} this differently`}
+        onClick={() =>
+          document.getElementById(`memory-${people[0].id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        }
+      >
+        {next.line}
+      </button>
+    );
+    rest = rest.slice(next.at + next.line.length);
+  }
+  pieces.push(rest);
+  return <>{pieces}</>;
+}
+
+function MyMemoryActions({ isBusy, onEdit, onDelete }: { isBusy: boolean; onEdit: () => void; onDelete: () => void }) {
+  return (
+    <div className="my-memory-actions">
+      <button
+        type="button"
+        className="family-text-link"
+        disabled={isBusy}
+        onClick={() => {
+          onEdit();
+          // The form appears below the memories; bring the person to it.
+          setTimeout(() => document.getElementById('memory-body')?.focus(), 0);
+        }}
+      >
+        Edit my memory
+      </button>
+      <ConfirmButton
+        label="Delete"
+        question="Delete your memory from this story? This can’t be undone."
+        confirmLabel="Delete my memory"
+        isBusy={isBusy}
+        onConfirm={onDelete}
+      />
+    </div>
+  );
+}
+
+function ConfirmButton({
+  label,
+  question,
+  confirmLabel,
+  isBusy,
+  onConfirm,
+}: {
+  label: string;
+  question: string;
+  confirmLabel: string;
+  isBusy: boolean;
+  onConfirm: () => void;
+}) {
+  const [isAsking, setIsAsking] = useState(false);
+  if (!isAsking) {
+    return (
+      <button type="button" className="family-text-link" onClick={() => setIsAsking(true)}>
+        {label}
+      </button>
+    );
+  }
+  return (
+    <div className="family-confirm" role="group" aria-label={confirmLabel}>
+      <p>{question}</p>
+      <div>
+        <button
+          type="button"
+          className="btn-terracotta family-small-btn"
+          disabled={isBusy}
+          onClick={() => {
+            setIsAsking(false);
+            onConfirm();
+          }}
+        >
+          {confirmLabel}
+        </button>
+        <button type="button" className="btn-ghost" onClick={() => setIsAsking(false)}>
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function MemoryForm({
+  story,
+  displayName,
+  existing,
+  isBusy,
+  onSave,
+  onCancel,
+}: {
+  story: ArchiveStory;
+  displayName: string;
+  existing: Contribution | null;
+  isBusy: boolean;
+  onSave: (body: string, quotedLine: string | null) => Promise<void>;
+  onCancel?: () => void;
+}) {
+  const [body, setBody] = useState(existing?.body ?? '');
+  const [quotedLine, setQuotedLine] = useState<string | null>(existing?.quotedLine ?? null);
+  const [isPicking, setIsPicking] = useState(Boolean(existing?.quotedLine));
+  const lines = [...splitIntoLines(story.introduction), ...splitIntoLines(story.body)];
+  // A line pinned before the owner edited the story can stay pinned.
+  if (existing?.quotedLine && !lines.includes(existing.quotedLine)) lines.unshift(existing.quotedLine);
+
+  return (
+    <form
+      id="memory-form"
+      className="memory-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void onSave(body, isPicking ? quotedLine : null);
+      }}
+    >
+      <h2 className="family-section-title">{existing ? 'Edit your memory' : 'What do you remember?'}</h2>
+      <p className="family-quiet">
+        Who was holding it? Where was it kept? What did it sound like, or smell like? Write it the way you’d
+        say it. It appears under your name, {displayName}, exactly as you type it.
+      </p>
+
+      <label htmlFor="memory-body" className="field-label">
+        Your memory
+      </label>
+      <textarea
+        id="memory-body"
+        className="textarea-input story-body-textarea"
+        value={body}
+        maxLength={MAX_MEMORY_LENGTH}
+        onChange={(e) => setBody(e.target.value)}
+        required
+      />
+
+      <label className="memory-differs-toggle">
+        <input
+          id="memory-differs"
+          type="checkbox"
+          checked={isPicking}
+          onChange={(e) => setIsPicking(e.target.checked)}
+        />
+        <span>I remember part of {story.ownerName}’s story differently</span>
+      </label>
+
+      {isPicking && (
+        <fieldset className="memory-lines">
+          <legend>Which line? It will sit next to your words, unchanged.</legend>
+          {lines.map((line, idx) => (
+            <label key={`${idx}-${line}`} className={quotedLine === line ? 'is-picked' : ''}>
+              <input
+                type="radio"
+                name="quoted-line"
+                checked={quotedLine === line}
+                onChange={() => setQuotedLine(line)}
+                required
+              />
+              <span>{line}</span>
+            </label>
+          ))}
+        </fieldset>
+      )}
+
+      <div className="family-form-actions">
+        <button id="memory-save" type="submit" className="btn-primary" disabled={isBusy || !body.trim()}>
+          {isBusy ? 'Saving…' : existing ? 'Save changes' : 'Add my memory'}
+        </button>
+        {onCancel && (
+          <button type="button" className="btn-secondary" onClick={onCancel}>
+            Cancel
+          </button>
+        )}
+      </div>
+    </form>
+  );
+}
+
+function InviteManager({
+  story,
+  isBusy,
+  act,
+}: {
+  story: ArchiveStory;
+  isBusy: boolean;
+  act: (change: () => Promise<unknown>) => Promise<boolean>;
+}) {
+  const [label, setLabel] = useState('');
+  const [newLink, setNewLink] = useState<{ url: string; label: string } | null>(null);
+  const [isCopied, setIsCopied] = useState(false);
+
+  const handleCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const forWhom = label.trim();
+    const created = await act(async () => {
+      const token = await createInvite(story.id, forWhom);
+      setNewLink({ url: buildInviteUrl(token, window.location), label: forWhom });
+    });
+    if (created) {
+      setLabel('');
+      setIsCopied(false);
+    }
+  };
+
+  return (
+    <div className="invite-manager">
+      <form id="invite-form" onSubmit={handleCreate}>
+        <label htmlFor="invite-label" className="field-label">
+          Who else remembers it?
+        </label>
+        <div className="invite-row">
+          <input
+            id="invite-label"
+            className="text-input"
+            placeholder="Aunt Mei"
+            maxLength={60}
+            value={label}
+            onChange={(e) => setLabel(e.target.value)}
+            required
+          />
+          <button id="invite-create" type="submit" className="btn-primary" disabled={isBusy}>
+            <Link2 size={16} />
+            <span>Create invite link</span>
+          </button>
+        </div>
+      </form>
+
+      {newLink && (
+        <div className="invite-new" role="status">
+          <p>
+            <strong>Send this to {newLink.label} yourself.</strong> Whoever opens it first and signs in joins this
+            one story. It works once, for 7 days, and we can’t show it again.
+          </p>
+          <div className="invite-row">
+            <input
+              id="invite-url"
+              className="text-input"
+              aria-label="Invite link"
+              readOnly
+              value={newLink.url}
+              onFocus={(e) => e.target.select()}
+            />
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() =>
+                void navigator.clipboard.writeText(newLink.url).then(
+                  () => setIsCopied(true),
+                  () => document.getElementById('invite-url')?.focus()
+                )
+              }
+            >
+              {isCopied ? <Check size={15} /> : <Copy size={15} />}
+              <span>{isCopied ? 'Copied' : 'Copy'}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {story.invites.length > 0 && (
+        <ul className="family-people" id="open-invites">
+          {story.invites.map((invite) => (
+            <li key={invite.id}>
+              <span>
+                <strong>{invite.label || 'Invite link'}</strong>
+                <span className="family-person-detail">
+                  {' '}
+                  · not used yet, ends {formatEditorialDate(invite.expiresAt)}
+                </span>
+              </span>
+              <button
+                type="button"
+                className="family-text-link"
+                disabled={isBusy}
+                onClick={() =>
+                  void act(() => revokeInvite(invite.id)).then((done) => {
+                    if (done) setNewLink(null);
+                  })
+                }
+              >
+                Revoke
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}

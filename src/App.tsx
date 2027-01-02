@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ChooseObjectPage } from './components/ChooseObjectPage';
 import { CollectionPage } from './components/CollectionPage';
 import { ConversationPage } from './components/ConversationPage';
+import { FamilyArchivePage } from './components/FamilyArchivePage';
 import { LandingPage } from './components/LandingPage';
 import { SiteHeader } from './components/SiteHeader';
 import { StoryCardPage } from './components/StoryCardPage';
@@ -9,6 +10,7 @@ import { EXAMPLE_OBJECT, EXAMPLE_STORY } from './data/exampleStory';
 import { inferArchetypeFromName, SAMPLE_OBJECTS } from './data/sampleObjects';
 import { CALM_FALLBACK_NOTICE, storyEngine } from './services/aiEngine';
 import { cloudStorySync } from './services/cloudSync';
+import { leaveFamily, useFamilyRoute } from './services/familyRoute';
 import { buildConversationMemoryState } from './services/memoryExtractor';
 import {
   deleteStoryFromCollection,
@@ -29,6 +31,7 @@ function makeId(prefix: string): string {
 }
 
 export function App() {
+  const familyRoute = useFamilyRoute();
   const [view, setView] = useState<AppView>('landing');
   const [savedStories, setSavedStories] = useState<KeepsakeStory[]>(() =>
     loadSavedStories()
@@ -338,6 +341,20 @@ export function App() {
   const isCurrentStorySaved = Boolean(
     activeStory && savedStories.some((s) => s.id === activeStory.id)
   );
+
+  if (familyRoute) {
+    return (
+      <FamilyArchivePage
+        route={familyRoute}
+        browserStories={savedStories}
+        onOpenStory={handleOpenSavedStory}
+        onNavigate={(target) => {
+          leaveFamily();
+          handleNavigate(target);
+        }}
+      />
+    );
+  }
 
   return (
     <div className="app-shell">
