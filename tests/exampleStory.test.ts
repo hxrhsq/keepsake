@@ -9,8 +9,7 @@ import {
 } from '../src/data/exampleStory';
 import { simulateStory } from '../src/services/contextualSimulator';
 import { allContentWordsPresent } from '../src/services/evidence';
-import { extractConfirmedMemoryRecord } from '../src/services/memoryExtractor';
-import { verifyStoryAgainstRecord } from '../src/services/storyVerifier';
+import { checkStory } from '../src/services/modelValidation';
 import { CONVERSATION_SCENARIOS } from './fixtures/conversationScenarios';
 
 const personMessages = EXAMPLE_STORY.conversation.filter((m) => m.sender === 'person');
@@ -43,13 +42,14 @@ describe('Preloaded example card', () => {
     }
   });
 
-  it('passes story verification with the title, introduction, and body the app stores', () => {
-    const result = verifyStoryAgainstRecord(
-      EXAMPLE_STORY,
-      extractConfirmedMemoryRecord(EXAMPLE_STORY.conversation),
-      EXAMPLE_OBJECT.name
-    );
-    expect(result.issues).toEqual([]);
+  it('passes the check for AI stories with the introduction and body the app stores', () => {
+    for (const body of [EXAMPLE_STORY.introduction, EXAMPLE_STORY.body]) {
+      const checked = checkStory(
+        { title: EXAMPLE_OBJECT.name, body },
+        { messages: personMessages, objectName: EXAMPLE_OBJECT.name }
+      );
+      expect(checked).toHaveProperty('value.body', body);
+    }
   });
 
   it('has an adult narrator, who says so in the conversation', () => {

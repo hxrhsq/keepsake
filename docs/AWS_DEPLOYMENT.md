@@ -33,7 +33,7 @@ With `{"available":false}`, a setting is missing and AI is off. With an error su
 
 ---
 
-> **Current Status:** The backend is **deployed but not yet reliable**. On 2027-01-02, `GET /health` returned `200`, but in a 7-call test of the production backend 3 calls returned `200` and 4 returned `502`, on `/reply` and `/story/synthesize`. Reliability work is under way. Which model provider answered those calls has not been verified. The automated tests use mocks, not live services. When `VITE_KEEPSAKE_API_BASE_URL` is not set, the frontend runs in **Local Simulation Mode** and indicates that mode.
+> **Current Status:** On 2027-01-02, the backend that was running then answered `GET /health` with `200`, but 4 of 7 test calls failed with `502`, on `/reply` and `/story/synthesize`. That AI code has since been replaced. The new backend described here **has not been deployed yet, and has not been tried against the real Gemini**. The automated tests use made-up model answers. The first release of the site runs without live AI. When `VITE_KEEPSAKE_API_BASE_URL` is not set, the frontend runs in **Local Simulation Mode** and indicates that mode.
 
 ---
 
