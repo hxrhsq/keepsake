@@ -1473,6 +1473,42 @@ textarea {
   border-radius: var(--radius-sm);
 }
 
+.saved-status-pill.is-unsaved {
+  color: var(--accent-terracotta);
+  background-color: var(--accent-terracotta-soft);
+}
+
+.unsaved-dialog {
+  width: min(28rem, calc(100vw - 2rem));
+  padding: 1.5rem;
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-card);
+  color: var(--ink-primary);
+}
+
+.unsaved-dialog::backdrop {
+  background-color: rgba(35, 31, 28, 0.45);
+}
+
+.unsaved-dialog h2 {
+  margin: 0 0 0.5rem;
+  font-family: var(--font-serif);
+  font-size: 1.4rem;
+  font-weight: 500;
+}
+
+.unsaved-dialog p {
+  margin: 0 0 1.2rem;
+  color: var(--ink-secondary);
+}
+
+.unsaved-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
 /* Story Edit Form */
 .story-edit-stack {
   display: flex;

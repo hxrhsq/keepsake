@@ -20,6 +20,8 @@ import { StoryProse } from './StoryProse';
 interface StoryCardPageProps {
   story: KeepsakeStory;
   isSavedInCollection: boolean;
+  /** The saved version is different from this card. */
+  hasUnsavedChanges?: boolean;
   storageError?: string | null;
   onUpdateStory: (updated: KeepsakeStory) => void;
   onSaveToCollection: (storyToSave: KeepsakeStory) => void;
@@ -31,6 +33,7 @@ interface StoryCardPageProps {
 export function StoryCardPage({
   story,
   isSavedInCollection,
+  hasUnsavedChanges = false,
   storageError,
   onUpdateStory,
   onSaveToCollection,
@@ -166,7 +169,14 @@ export function StoryCardPage({
           <span>Return to Conversation</span>
         </button>
 
-        {isSavedInCollection && (
+        {isSavedInCollection && hasUnsavedChanges && (
+          <span className="saved-status-pill is-unsaved" id="unsaved-changes-pill">
+            <Info size={15} aria-hidden="true" />
+            <span>Changes not saved yet</span>
+          </span>
+        )}
+
+        {isSavedInCollection && !hasUnsavedChanges && (
           <span className="saved-status-pill">
             <BookmarkCheck size={15} />
             <span>{justSavedFeedback ? 'Saved to My Keepsakes' : 'In My Keepsakes'}</span>

@@ -36,7 +36,7 @@ function quotedCharacters(text: string): boolean[] {
  * Splits prose into sentences, keeping offsets so the text can be rendered unchanged.
  * Abbreviations, initials and everything inside one quotation stay together.
  */
-export function splitStorySentences(text: string, options?: { casualPunctuation?: boolean }): TextSpan[] {
+export function splitStorySentences(text: string): TextSpan[] {
   const spans: TextSpan[] = [];
   const inside = quotedCharacters(text);
   let start = 0;
@@ -62,7 +62,9 @@ export function splitStorySentences(text: string, options?: { casualPunctuation?
 
     const rest = text.slice(end).trimStart();
     const nextWord = rest.match(/^["'\u201c\u2018([]*([\p{L}\p{N}']+)/u)?.[1] ?? '';
-    if (/^\p{Ll}/u.test(nextWord) && !(options?.casualPunctuation && !closesQuote)) continue;
+    // People often type without capitals, so a small letter can start a sentence. Not after a pause or a quote.
+    const isSmallLetter = /^\p{Ll}/u.test(nextWord);
+    if (isSmallLetter && (closesQuote || /^(?:\.{2,}|\u2026)$/.test(match[1]))) continue;
 
     if (closesQuote && SPEAKER_AFTER_QUOTE.test(rest)) continue;
 
@@ -74,7 +76,7 @@ export function splitStorySentences(text: string, options?: { casualPunctuation?
       if (
         (isInitial || TRAILING_ABBREVIATIONS.has(lastWord)) &&
         rest &&
-        !SENTENCE_OPENERS.has(nextWord.toLowerCase())
+        (isSmallLetter || !SENTENCE_OPENERS.has(nextWord.toLowerCase()))
       ) {
         continue;
       }

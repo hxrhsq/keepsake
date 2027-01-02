@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, BookOpen, Eye, Feather, Send } from 'lucide-react';
+import { REPLACE_EDITS_NOTICE } from '../services/beforeWeWrite';
 import type {
   ConversationMessage,
   EngineExecutionMode,
@@ -172,8 +173,7 @@ export function ConversationPage({
         {showOverwritePrompt && (
           <div className="overwrite-guard-box" role="alert">
             <p>
-              You have manual edits on this story card. Recompiling from the interview will
-              replace them.
+              {REPLACE_EDITS_NOTICE}
             </p>
             <div className="overwrite-guard-actions">
               <button

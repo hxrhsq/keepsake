@@ -6,6 +6,7 @@ import { ConversationPage } from './components/ConversationPage';
 import { LandingPage } from './components/LandingPage';
 import { SiteHeader } from './components/SiteHeader';
 import { StoryCardPage } from './components/StoryCardPage';
+import { UnsavedChangesDialog } from './components/UnsavedChangesDialog';
 import { EXAMPLE_OBJECT, EXAMPLE_STORY } from './data/exampleStory';
 import { inferArchetypeFromName, SAMPLE_OBJECTS } from './data/sampleObjects';
 import { CALM_FALLBACK_NOTICE, hasAnalyzablePhoto, storyEngine } from './services/aiEngine';
@@ -24,9 +25,10 @@ import {
   withdrawDismissedDetail,
 } from './services/photoObservations';
 import { createSessionGuard } from './services/interviewSession';
-import { createStorySyncQueue, mergeSyncFields } from './services/storySyncQueue';
+import { createStorySyncQueue, mergeCloudList, mergeSyncFields } from './services/storySyncQueue';
 import {
   deleteStoryFromCollection,
+  hasUnsavedChanges,
   loadSavedStories,
   persistSavedStories,
   upsertStoryInCollection,
@@ -101,6 +103,9 @@ export function App() {
   const choicesKey = interviewKey(messages);
   const ownerChoices = choicesByInterview[choicesKey] ?? activeStory?.ownerChoices ?? [];
 
+  // Where the owner wants to go while the card has changes that are not saved yet.
+  const [leavingFor, setLeavingFor] = useState<AppView | null>(null);
+
   // Prevents accidental duplicate message submissions or overlapping async requests
   const requestInFlightRef = useRef(false);
 
@@ -114,22 +119,8 @@ export function App() {
       if (remoteStories.length === 0) return;
 
       setSavedStories((local) => {
-        const byId = new Map<string, KeepsakeStory>(local.map((s) => [s.id, s]));
-        let changed = false;
-        for (const remote of remoteStories) {
-          const existing = byId.get(remote.id);
-          if (!existing) {
-            byId.set(remote.id, remote);
-            changed = true;
-          } else if (remote.cloudImageKey && remote.imageUrl && existing.imageUrl !== remote.imageUrl && !/^data:/.test(existing.imageUrl)) {
-            byId.set(remote.id, { ...existing, imageUrl: remote.imageUrl, cloudImageKey: remote.cloudImageKey });
-            changed = true;
-          }
-        }
-        if (!changed) return local;
-        const merged = Array.from(byId.values()).sort((a, b) =>
-          b.updatedAt.localeCompare(a.updatedAt)
-        );
+        const merged = mergeCloudList(local, remoteStories, syncQueue.isRemoved);
+        if (!merged) return local;
         persistSavedStories(merged);
         return merged;
       });
@@ -138,7 +129,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [syncQueue]);
 
   useEffect(() => {
     aiServiceRef.current = storyEngine.getAiService();
@@ -197,6 +188,12 @@ export function App() {
 
   /** Opens the static example card: one click, no login, no AI call. */
   const handleOpenExampleStory = () => {
+    // The owner's saved copy has the same ID, so saving the original would replace it.
+    const savedCopy = savedStories.find((s) => s.id === EXAMPLE_STORY.id);
+    if (savedCopy) {
+      handleOpenSavedStory(savedCopy);
+      return;
+    }
     beginSession();
     setActiveObject(EXAMPLE_OBJECT);
     setActiveStory(EXAMPLE_STORY);
@@ -435,18 +432,19 @@ export function App() {
     }
   };
 
-  const handleSaveStoryToCollection = (storyToSave: KeepsakeStory) => {
-    const mutation = upsertStoryInCollection(storyToSave);
+  const handleSaveStoryToCollection = (storyToSave: KeepsakeStory): boolean => {
+    const mutation = upsertStoryInCollection(savedStories, storyToSave);
     setSavedStories(mutation.stories);
-    setActiveStory(storyToSave);
+    setActiveStory(mutation.stories.find((s) => s.id === storyToSave.id) ?? storyToSave);
     setStorageError(mutation.persisted ? null : mutation.error ?? null);
 
     if (cloudStorySync.isEnabled) void syncQueue.save(storyToSave);
+    return mutation.persisted;
   };
 
   const handleDeleteStoryFromCollection = (storyId: string) => {
     beginSession();
-    const mutation = deleteStoryFromCollection(storyId);
+    const mutation = deleteStoryFromCollection(savedStories, storyId);
     setSavedStories(mutation.stories);
     setStorageError(mutation.persisted ? null : mutation.error ?? null);
     setActiveStory(null);
@@ -500,7 +498,22 @@ export function App() {
     setView('story-card');
   };
 
+  const hasUnsavedCard = hasUnsavedChanges(activeStory, savedStories);
+
+  // Closing the tab, reloading, and the browser's back button all leave the page.
+  useEffect(() => {
+    if (!hasUnsavedCard) return;
+    const askFirst = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener('beforeunload', askFirst);
+    return () => window.removeEventListener('beforeunload', askFirst);
+  }, [hasUnsavedCard]);
+
   const handleNavigate = (target: AppView) => {
+    // These pages lead to another card, and then the changes on this one would be gone.
+    if (hasUnsavedCard && (target === 'landing' || target === 'choose-object' || target === 'collection')) {
+      setLeavingFor(target);
+      return;
+    }
     if (target === 'conversation' && !activeObject) {
       setView('choose-object');
       return;
@@ -509,6 +522,24 @@ export function App() {
       setView('choose-object');
       return;
     }
+    setView(target);
+  };
+
+  const handleSaveAndLeave = () => {
+    const target = leavingFor;
+    setLeavingFor(null);
+    if (!activeStory || !target) return;
+    // When the browser storage is full, the card page says so.
+    setView(handleSaveStoryToCollection(activeStory) ? target : 'story-card');
+  };
+
+  const handleLeaveWithoutSaving = () => {
+    const target = leavingFor;
+    setLeavingFor(null);
+    const savedVersion = savedStories.find((s) => s.id === activeStory?.id);
+    if (!savedVersion || !target) return;
+    setActiveStory(savedVersion);
+    setChoicesByInterview((prev) => takeStoryChoices(prev, savedVersion));
     setView(target);
   };
 
@@ -568,7 +599,7 @@ export function App() {
             onViewExistingDraft={() => {
               if (activeStory) setView('story-card');
             }}
-            onChangeObject={() => setView('choose-object')}
+            onChangeObject={() => handleNavigate('choose-object')}
           />
         )}
 
@@ -601,24 +632,33 @@ export function App() {
             key={activeStory.id}
             story={activeStory}
             isSavedInCollection={isCurrentStorySaved}
+            hasUnsavedChanges={hasUnsavedCard}
             storageError={storageError}
             onUpdateStory={handleUpdateActiveStory}
             onSaveToCollection={handleSaveStoryToCollection}
             onDeleteFromCollection={handleDeleteStoryFromCollection}
             onReturnToConversation={() => setView('conversation')}
-            onGoToCollection={() => setView('collection')}
+            onGoToCollection={() => handleNavigate('collection')}
           />
         )}
 
         {view === 'collection' && (
           <CollectionPage
             stories={savedStories}
-            cloudSynced={cloudSyncActive}
+            cloudSynced={cloudSyncActive && savedStories.every((s) => s.cloudSyncedAt)}
             onOpenStory={handleOpenSavedStory}
             onStartNewStory={() => setView('choose-object')}
           />
         )}
       </div>
+
+      {leavingFor && (
+        <UnsavedChangesDialog
+          onSave={handleSaveAndLeave}
+          onLeave={handleLeaveWithoutSaving}
+          onStay={() => setLeavingFor(null)}
+        />
+      )}
 
       <footer className="site-footer">
         <span>Keepsake · Every object has a story. Every story deserves to be remembered.</span>

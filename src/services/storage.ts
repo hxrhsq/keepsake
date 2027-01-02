@@ -36,33 +36,54 @@ export function persistSavedStories(stories: KeepsakeStory[]): {
   }
 }
 
-export function upsertStoryInCollection(story: KeepsakeStory): StorageMutationResult {
-  const current = loadSavedStories();
-  const existingIdx = current.findIndex((s) => s.id === story.id);
-  let next: KeepsakeStory[];
-  if (existingIdx >= 0) {
-    next = [...current];
-    next[existingIdx] = story;
-  } else {
-    next = [story, ...current];
-  }
-  const result = persistSavedStories(next);
-  return {
-    stories: next,
-    persisted: result.persisted,
-    error: result.error,
-  };
+/**
+ * The collection as shown, plus what another tab stored meanwhile. The shown one can hold stories
+ * that did not fit in browser storage, so storage alone is not enough.
+ */
+function withStoredStories(shown: KeepsakeStory[]): KeepsakeStory[] {
+  const stored = new Map(loadSavedStories().map((s) => [s.id, s]));
+  const shownIds = new Set(shown.map((s) => s.id));
+  return [
+    ...shown.map((s) => {
+      const other = stored.get(s.id);
+      return other && other.updatedAt > s.updatedAt ? other : s;
+    }),
+    ...[...stored.values()].filter((s) => !shownIds.has(s.id)),
+  ];
 }
 
-export function deleteStoryFromCollection(storyId: string): StorageMutationResult {
-  const current = loadSavedStories();
-  const next = current.filter((s) => s.id !== storyId);
-  const result = persistSavedStories(next);
-  return {
-    stories: next,
-    persisted: result.persisted,
-    error: result.error,
-  };
+/** Saves a story. It counts as not synced until the cloud has this version. */
+export function upsertStoryInCollection(
+  shown: KeepsakeStory[],
+  story: KeepsakeStory
+): StorageMutationResult {
+  const current = withStoredStories(shown);
+  const saved: KeepsakeStory = { ...story, cloudSyncedAt: undefined };
+  const stories = current.some((s) => s.id === story.id)
+    ? current.map((s) => (s.id === story.id ? saved : s))
+    : [saved, ...current];
+  return { stories, ...persistSavedStories(stories) };
+}
+
+export function deleteStoryFromCollection(
+  shown: KeepsakeStory[],
+  storyId: string
+): StorageMutationResult {
+  const without = (list: KeepsakeStory[]) => list.filter((s) => s.id !== storyId);
+  const stories = without(withStoredStories(shown));
+  const result = persistSavedStories(stories);
+  // When the rest does not fit, the deleted story must still leave the storage.
+  if (!result.persisted) persistSavedStories(without(loadSavedStories()));
+  return { stories, ...result };
+}
+
+/** Does the card show something else than the saved story? Sync data and photo links do not count. */
+export function hasUnsavedChanges(card: KeepsakeStory | null, stories: KeepsakeStory[]): boolean {
+  const saved = card && stories.find((s) => s.id === card.id);
+  if (!saved) return false;
+  const content = (s: KeepsakeStory) =>
+    JSON.stringify({ ...s, imageUrl: undefined, cloudImageKey: undefined, cloudSyncedAt: undefined });
+  return content(card) !== content(saved);
 }
 
 export function formatEditorialDate(isoDate: string): string {
