@@ -4,6 +4,7 @@ import { ChooseObjectPage } from './components/ChooseObjectPage';
 import { CollectionPage } from './components/CollectionPage';
 import { ConversationPage } from './components/ConversationPage';
 import { LandingPage } from './components/LandingPage';
+import { LocalAiBar } from './components/LocalAiBar';
 import { SiteHeader } from './components/SiteHeader';
 import { StoryCardPage } from './components/StoryCardPage';
 import { UnsavedChangesDialog } from './components/UnsavedChangesDialog';
@@ -667,6 +668,13 @@ export function App() {
 
   return (
     <div className="app-shell">
+      {/* DEV is false in every build, so this never reaches the public site. */}
+      {import.meta.env.DEV && import.meta.env.VITE_KEEPSAKE_LOCAL_AI && (
+        <LocalAiBar
+          apiBaseUrl={import.meta.env.VITE_KEEPSAKE_API_BASE_URL}
+          isRecording={import.meta.env.VITE_KEEPSAKE_LOCAL_AI === 'recording'}
+        />
+      )}
       <SiteHeader
         currentView={view}
         savedCount={savedStories.length}

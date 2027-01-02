@@ -4,6 +4,8 @@ export interface AiServiceInfo {
   /** What the provider does with the data: how long it keeps it, and for what. */
   dataNotice: string;
   seesPhotos: boolean;
+  /** Only on the operator's own computer; see docs/LOCAL_AI.md. */
+  freeTier?: true;
 }
 
 /**
@@ -17,12 +19,26 @@ export type AiServiceStatus = AiServiceInfo | 'off' | null;
 /** The one service the app's notices, docs and terms are about. */
 const EXPECTED_NAME = 'Google Gemini';
 
-export function parseAiServiceStatus(raw: unknown): AiServiceStatus {
+/**
+ * A service on Gemini's free tier is refused, unless this is the local AI mode: there Google may
+ * read what is sent, and the public site promises the opposite.
+ */
+export function parseAiServiceStatus(
+  raw: unknown,
+  { allowFreeTier = false } = {}
+): AiServiceStatus {
   const rec = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
   if (rec.available === false) return 'off';
   const dataNotice = typeof rec.dataNotice === 'string' ? rec.dataNotice.trim().slice(0, 300) : '';
   if (rec.available !== true || rec.name !== EXPECTED_NAME || !dataNotice) return null;
-  return { name: EXPECTED_NAME, dataNotice, seesPhotos: rec.seesPhotos === true };
+  const isFreeTier = rec.freeTier !== undefined && rec.freeTier !== false;
+  if (isFreeTier && !allowFreeTier) return null;
+  return {
+    name: EXPECTED_NAME,
+    dataNotice,
+    seesPhotos: rec.seesPhotos === true,
+    ...(isFreeTier ? { freeTier: true as const } : {}),
+  };
 }
 
 export function isNamedService(status: AiServiceStatus | undefined): status is AiServiceInfo {
