@@ -10,6 +10,7 @@ import { STOPWORDS, normalizeForEvidence } from './evidence';
 import {
   closestStatement,
   listOwnerStatements,
+  namesSeveralPeople,
   type CheckReason,
   type ClosestStatement,
   type OwnerStatement,
@@ -44,8 +45,8 @@ export interface TracedStory {
 interface TraceOptions {
   /** Compare with this message only. Used by the example card, whose lines name their message. */
   messageId?: string;
-  /** The sentence before this one was changed, so "she" may now be someone else. */
-  followsEdit?: boolean;
+  /** What the sentence before this one was compared with; null if it was edited or had no quote. */
+  previous?: ClosestStatement | null;
 }
 
 const PRONOUN = /\b(?:he|him|his|she|her|hers|they|them|their)\b/i;
@@ -53,12 +54,21 @@ const PRONOUN = /\b(?:he|him|his|she|her|hers|they|them|their)\b/i;
 /** Returns a function that compares one sentence at a time. */
 export function createSentenceTracer(story: KeepsakeStory): (sentence: string, options?: TraceOptions) => TracedSentence {
   const objectName = story.textBeforeEdits?.objectName || story.objectName || '';
-  const statements = story.ownerStatements ?? listOwnerStatements(story.conversation ?? []);
+  const everySentence = listOwnerStatements(story.conversation ?? []);
+  const isSettled = story.ownerStatements !== undefined;
+  const statements = story.ownerStatements ?? everySentence;
+  const hasSeveralPeople = namesSeveralPeople([...everySentence, ...statements]);
+  const position = new Map(everySentence.map((s, i) => [s.id, i]));
+  /** The story goes from one quote to the next as the owner did, so "she" is still the same person. */
+  const follows = (current: ClosestStatement, previous: ClosestStatement | null) => {
+    const [now, before] = [position.get(current.statement.id), position.get(previous?.statement.id ?? '')];
+    return now !== undefined && before !== undefined && (now === before || now === before + 1);
+  };
   const photos = (story.photoObservations ?? []).filter((p) => p.status !== 'dismissed' && p.detail?.trim());
   const photoStatements = photos.map((p): OwnerStatement => ({ id: p.id, source: 'note', text: p.detail, reasons: [] }));
   const nameOnly = (text: string) => normalizeForEvidence(text).replace(/^(?:a|an|the|my|this)\s+/, '');
 
-  return (sentence, { messageId, followsEdit = false } = {}) => {
+  return (sentence, { messageId, previous = null } = {}) => {
     const make = (
       kind: StorySentenceTrace['kind'],
       closest: ClosestStatement | null,
@@ -82,7 +92,8 @@ export function createSentenceTracer(story: KeepsakeStory): (sentence: string, o
     const own = closestStatement(
       sentence,
       messageId ? statements.filter((s) => s.messageId === messageId) : statements,
-      objectName
+      objectName,
+      { isSettled }
     );
     if (!own || own.newWords.length > 0) {
       const seen = closestStatement(sentence, photoStatements, objectName);
@@ -91,7 +102,7 @@ export function createSentenceTracer(story: KeepsakeStory): (sentence: string, o
         return make('photo', seen, { photo: photos.find((p) => p.id === seen.statement.id) });
       }
     }
-    if (own && followsEdit && PRONOUN.test(sentence) && !own.reasons.includes('several')) {
+    if (own && hasSeveralPeople && PRONOUN.test(sentence) && !own.reasons.includes('several') && !follows(own, previous)) {
       return make('said', { ...own, reasons: [...own.reasons, 'several' satisfies CheckReason] });
     }
     return make(own ? 'said' : 'unsupported', own);
@@ -143,12 +154,18 @@ export function traceStory(story: KeepsakeStory): TracedStory {
     : new Set<number>();
 
   let index = -1;
+  let previous: ClosestStatement | null = null;
   const blocks = texts
     .map(({ kind, text, messageId }): TracedBlock => ({
       kind,
       sentences: allSentences(text).map((sentence) => {
         index++;
-        if (!edited.has(index)) return trace(sentence, { messageId, followsEdit: edited.has(index - 1) });
+        if (!edited.has(index)) {
+          const traced = trace(sentence, { messageId, previous });
+          previous = traced.closest;
+          return traced;
+        }
+        previous = null;
         return {
           trace: { sentence, sourceMessageIds: [], photoObservationIds: [], kind: 'edited' },
           closest: null,

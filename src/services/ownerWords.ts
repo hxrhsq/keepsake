@@ -5,6 +5,9 @@
  * lists crude reasons to look twice. The checks are kept simple on purpose: a needless reason
  * costs the owner a glance, a missing one hides a mistake. An empty list of reasons means
  * "nothing was noticed", never "this is right", so don't build a claim on it.
+ *
+ * Known limits: an answer that contradicts an earlier one without any sign of it ("My mom bought
+ * it." … "My aunt did.") is not noticed, and the warning signs are English only.
  */
 
 import type { ConversationMessage } from '../types/keepsake';
@@ -177,8 +180,11 @@ function readFacts(text: string): Facts {
 // Statements
 // ---------------------------------------------------------------------------
 
-/** Adds the warning signs. A sign also marks the earlier statements it may be about. */
-function readSigns(list: OwnerStatement[]): OwnerStatement[] {
+/**
+ * Adds the warning signs. A sign also marks the earlier statements it may be about. With
+ * `isSettled`, a "not" in the next statement only counts if both share a word.
+ */
+function readSigns(list: OwnerStatement[], isSettled = false): OwnerStatement[] {
   const statements = list.map((statement) => ({
     statement,
     facts: readFacts(statement.text),
@@ -204,7 +210,7 @@ function readSigns(list: OwnerStatement[]): OwnerStatement[] {
       statements.slice(0, i).forEach((earlier, j) => {
         // "I'm not sure, though" may be about the whole answer before it.
         const isJustBefore =
-          j === i - 1 || (reason !== 'negation' && earlier.statement.messageId === statements[i - 1].statement.messageId);
+          (j === i - 1 && !(isSettled && reason === 'negation')) || (reason !== 'negation' && earlier.statement.messageId === statements[i - 1].statement.messageId);
         const sharesWord = [...words].some((w) => earlier.words.has(w));
         // "Actually, it was Boston" may replace any earlier place.
         const sharesKind =
@@ -264,10 +270,21 @@ function highlight(quote: Word[], used: (word: Word, index: number) => boolean):
   return ranges;
 }
 
+/** Then "he" or "she" could mean more than one person. */
+export function namesSeveralPeople(statements: OwnerStatement[]): boolean {
+  return new Set(statements.flatMap((s) => [...readFacts(s.text).people])).size > 1;
+}
+
 interface Prepared {
   objectName: string;
-  quotes: Array<{ statement: OwnerStatement; quote: Word[]; keys: Set<string> }>;
-  everyone: Set<string>;
+  quotes: Array<{
+    statement: OwnerStatement;
+    quote: Word[];
+    keys: Set<string>;
+    /** Signs that come from another statement in the list, such as a later "I'm not sure, though". */
+    fromOthers: CheckReason[];
+  }>;
+  hasSeveralPeople: boolean;
 }
 
 /** A card compares many sentences with the same list, so its words are read once. */
@@ -276,42 +293,65 @@ const preparedLists = new WeakMap<OwnerStatement[], Prepared>();
 function prepare(statements: OwnerStatement[], objectName: string): Prepared {
   const known = preparedLists.get(statements);
   if (known?.objectName === objectName) return known;
+  const inContext = readSigns(statements.map((s) => ({ ...s, reasons: [] })), true);
   const prepared: Prepared = {
     objectName,
-    quotes: statements.map((statement) => {
+    quotes: statements.map((statement, i) => {
       const quote = readWords(statement.text, objectName);
-      return { statement, quote, keys: new Set(quote.map((w) => w.key)) };
+      const own = rewordStatement(statement, statement.text).reasons;
+      const fromOthers = inContext[i].reasons.filter((r) => !own.includes(r));
+      return { statement, quote, keys: new Set(quote.map((w) => w.key)), fromOthers };
     }),
-    everyone: new Set(statements.flatMap((s) => [...readFacts(s.text).people])),
+    hasSeveralPeople: namesSeveralPeople(statements),
   };
   preparedLists.set(statements, prepared);
   return prepared;
 }
 
 /**
+ * Same words in the same order, with nothing added or left out. Only the object and "to" may
+ * move: "gave you to me" is "gave me this camera".
+ */
+function restates(story: Word[], quote: Word[]): boolean {
+  const order = (words: Word[]) => words.filter((w) => w.key !== OBJECT && w.key !== 'to').map((w) => w.key).join(' ');
+  const count = (words: Word[]) => words.filter((w) => w.key === OBJECT).length;
+  return order(story) === order(quote) && count(story) === count(quote);
+}
+
+/**
  * Finds the one statement that shares most with a story sentence, or null when none shares
  * enough to be worth showing.
+ *
+ * With `isSettled`, the owner has read these statements and kept them. Then a sentence that
+ * repeats a whole statement needs no check for doubt or denial in it, because the words of
+ * doubt and denial are repeated too. Anything less than the whole statement still does.
  */
 export function closestStatement(
   storySentence: string,
   statements: OwnerStatement[],
-  objectName: string
+  objectName: string,
+  { isSettled = false }: { isSettled?: boolean } = {}
 ): ClosestStatement | null {
   const story = readWords(storySentence, objectName);
   const meaningful = new Set(story.filter((w) => !isSmall(w)).map((w) => w.key));
   if (story.length === 0) return null;
 
-  const { quotes, everyone } = prepare(statements, objectName);
-  const candidates = quotes.map(({ statement, quote, keys }) => ({
+  const { quotes, hasSeveralPeople } = prepare(statements, objectName);
+  const isQuestion = (text: string) => text.includes('?');
+  const candidates = quotes.map(({ statement, quote, keys, fromOthers }) => ({
     statement,
     quote,
     keys,
+    fromOthers,
+    isRestated:
+      isSettled && restates(story, quote) && isQuestion(storySentence) === isQuestion(statement.text),
     run: findRun(quote, story),
     shared: [...meaningful].filter((key) => keys.has(key)).length,
     missing: story.filter((w) => !keys.has(w.key)),
   }));
   type Candidate = (typeof candidates)[number];
   const isCloser = (a: Candidate, b: Candidate) =>
+    Number(a.isRestated) - Number(b.isRestated) ||
     Number(a.run >= 0) - Number(b.run >= 0) ||
     a.shared - b.shared ||
     b.missing.length - a.missing.length ||
@@ -319,6 +359,10 @@ export function closestStatement(
     a.statement.reasons.length - b.statement.reasons.length;
   const best = candidates.reduce<Candidate | null>((top, c) => (!top || isCloser(c, top) > 0 ? c : top), null);
   if (!best || (best.run < 0 && (best.shared === 0 || (best.shared < 2 && best.shared * 2 < meaningful.size)))) return null;
+
+  const inRun = (i: number) => i >= best.run && i < best.run + story.length;
+  const highlights = highlight(best.quote, (word, i) => (best.run >= 0 ? inRun(i) : meaningful.has(word.key)));
+  if (best.isRestated) return { statement: best.statement, highlights, newWords: [], reasons: best.fromOthers };
 
   let reasons = [...best.statement.reasons];
   const add = (reason: CheckReason) => {
@@ -328,7 +372,7 @@ export function closestStatement(
   // With nothing left out there is nothing to mix up. Any part left out can change the meaning:
   // "I'm pretty sure Mom bought it", "Mom was happy until…".
   if (isWhole) reasons = reasons.filter((r) => r !== 'several');
-  if (everyone.size > 1 && story.some((w) => PRONOUNS.has(w.key))) add('several');
+  if (hasSeveralPeople && story.some((w) => PRONOUNS.has(w.key))) add('several');
 
   if (best.missing.length > 0) {
     add('new-words');
@@ -339,10 +383,9 @@ export function closestStatement(
     add('reordered');
   }
 
-  const inRun = (i: number) => i >= best.run && i < best.run + story.length;
   return {
     statement: best.statement,
-    highlights: highlight(best.quote, (word, i) => (best.run >= 0 ? inRun(i) : meaningful.has(word.key))),
+    highlights,
     newWords: [...new Set(best.missing.map((w) => w.raw))],
     reasons,
   };
