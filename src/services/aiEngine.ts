@@ -17,6 +17,9 @@ import {
 import { extractConfirmedMemoryRecord } from './memoryExtractor';
 import { checkInterviewReply, checkStory } from './modelValidation';
 import {
+  AI_BUSY_NOTICE,
+  AI_UNAVAILABLE_NOTICE,
+  AI_USED_UP_NOTICE,
   ownerTextOf,
   ownSentencesStory,
   OWN_SENTENCES_NOTICE,
@@ -56,12 +59,35 @@ function withDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
 class AiOffError extends Error {}
 
 /** The backend answered, but the AI gave it nothing usable, even on a second try. */
-class NoUsableAnswerError extends Error {}
+class NoUsableAnswerError extends Error {
+  readonly notice: string;
+
+  constructor(reasons: unknown[] = []) {
+    super();
+    this.notice = reasons.includes('rate_limited') ? AI_BUSY_NOTICE : STANDARD_QUESTION_NOTICE;
+  }
+}
+
+/** The AI cannot answer for the rest of this visit, so it is not asked again. */
+class AiStoppedError extends Error {
+  readonly notice: string;
+
+  constructor(notice: string) {
+    super();
+    this.notice = notice;
+  }
+}
+
+function throwIfStopped(reasons: unknown[]): void {
+  if (reasons.includes('quota_used_up')) throw new AiStoppedError(AI_USED_UP_NOTICE);
+  if (reasons.includes('key_or_billing')) throw new AiStoppedError(AI_UNAVAILABLE_NOTICE);
+}
 
 function throwIfFallback(raw: unknown): void {
-  if (Array.isArray((raw as { fallback_reasons?: unknown } | null)?.fallback_reasons)) {
-    throw new NoUsableAnswerError();
-  }
+  const reasons = (raw as { fallback_reasons?: unknown } | null)?.fallback_reasons;
+  if (!Array.isArray(reasons)) return;
+  throwIfStopped(reasons);
+  throw new NoUsableAnswerError(reasons);
 }
 
 export interface BackendAdapterOptions {
@@ -106,6 +132,7 @@ export class BackendStoryAdapter {
       if (!response.ok) {
         const body = (await response.json().catch(() => null)) as { code?: unknown } | null;
         if (body?.code === 'ai_off') throw new AiOffError();
+        throwIfStopped([body?.code]);
         throw new Error(`Backend request failed (${response.status})`);
       }
 
@@ -245,8 +272,10 @@ export class BackendStoryAdapter {
  */
 export class ResilientStoryEngine implements StoryEngineProvider {
   readonly providerLabel: string;
-  /** Cleared for the session once the backend says it has no AI. */
+  /** Cleared for the rest of the visit once the backend has no AI, or none left. */
   private backendAdapter: BackendStoryAdapter | null;
+  /** Why AI stopped during photo analysis. Told with the next answer. */
+  private untoldNotice: string | undefined;
   private readonly fallbackSimulator: ContextualSimulatedEngine;
   private readonly preparePhoto: (imageUrl: string) => Promise<AnalysisPhoto | null>;
   private readonly photoTimeoutMs: number;
@@ -301,6 +330,10 @@ export class ResilientStoryEngine implements StoryEngineProvider {
       this.backendAdapter = null;
       return { activeMode: 'contextual-simulation' };
     }
+    if (err instanceof AiStoppedError) {
+      this.backendAdapter = null;
+      return { activeMode: 'contextual-simulation', fallbackNotice: err.notice };
+    }
     return { activeMode: 'fallback-simulation', fallbackNotice: CALM_FALLBACK_NOTICE };
   }
 
@@ -320,31 +353,40 @@ export class ResilientStoryEngine implements StoryEngineProvider {
       if (!image || remaining <= 0) return undefined;
       return backend.requestPhotoObservations(object, image, remaining);
     };
-    return withDeadline(look(), this.photoTimeoutMs).catch(() => undefined);
+    return withDeadline(look(), this.photoTimeoutMs).catch((err) => {
+      if (err instanceof AiStoppedError) this.untoldNotice = this.labelSimulated(err).fallbackNotice;
+      return undefined;
+    });
   }
 
   async getOpeningGreeting(
     object: KeepsakeObject
   ): Promise<EngineActionResult<StructuredConversationResponse>> {
     if (!this.backendAdapter) {
-      return this.fallbackSimulator.getOpeningGreeting(object);
+      const greeting = await this.fallbackSimulator.getOpeningGreeting(object);
+      const fallbackNotice = this.untoldNotice;
+      this.untoldNotice = undefined;
+      return fallbackNotice ? { ...greeting, fallbackNotice } : greeting;
     }
 
     try {
       const data = await this.backendAdapter.requestOpening(object);
       return { data, activeMode: 'live-llm' };
     } catch (err) {
-      if (err instanceof NoUsableAnswerError) return this.standardReply(STANDARD_OPENING);
+      if (err instanceof NoUsableAnswerError) return this.standardReply(STANDARD_OPENING, err);
       const fallback = await this.fallbackSimulator.getOpeningGreeting(object);
       return { data: fallback.data, ...this.labelSimulated(err) };
     }
   }
 
-  private standardReply(reply: string): EngineActionResult<StructuredConversationResponse> {
+  private standardReply(
+    reply: string,
+    { notice }: NoUsableAnswerError
+  ): EngineActionResult<StructuredConversationResponse> {
     return {
       data: { reply },
       activeMode: 'fallback-simulation',
-      fallbackNotice: STANDARD_QUESTION_NOTICE,
+      fallbackNotice: notice,
     };
   }
 
@@ -365,7 +407,7 @@ export class ResilientStoryEngine implements StoryEngineProvider {
       return { data, activeMode: 'live-llm' };
     } catch (err) {
       if (err instanceof NoUsableAnswerError) {
-        return this.standardReply(standardQuestion(params.messages));
+        return this.standardReply(standardQuestion(params.messages), err);
       }
       const fallback = await this.fallbackSimulator.generateNextReply(params);
       return { data: fallback.data, ...this.labelSimulated(err) };
@@ -432,12 +474,12 @@ export class ResilientStoryEngine implements StoryEngineProvider {
       return { data: { ...base, ...story, engineMode: 'live-llm' }, activeMode: 'live-llm' };
     } catch (err) {
       const label = this.labelSimulated(err);
-      if (label.activeMode === 'contextual-simulation') {
+      if (err instanceof AiOffError) {
         const data = synthesizeGroundedStoryFromRecord(
           object,
           params.messages,
           memoryRecord,
-          label.activeMode
+          'contextual-simulation'
         );
         return { data, ...label };
       }
@@ -447,8 +489,8 @@ export class ResilientStoryEngine implements StoryEngineProvider {
           ...ownSentencesStory(object.name, params.messages),
           engineMode: 'fallback-simulation',
         },
-        activeMode: 'fallback-simulation',
-        fallbackNotice: OWN_SENTENCES_NOTICE,
+        activeMode: label.activeMode,
+        fallbackNotice: err instanceof AiStoppedError ? err.notice : OWN_SENTENCES_NOTICE,
       };
     }
   }

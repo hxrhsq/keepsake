@@ -59,8 +59,21 @@ export interface GeminiClientOptions {
   fetchImpl?: typeof fetch;
 }
 
+/**
+ * True when a 429 is about a daily quota. Google names the quota it hit, for example
+ * "GenerateRequestsPerDayPerProjectPerModel-FreeTier". Its docs do not list these names,
+ * so anything else counts as a short limit. retryDelay is no help: a daily limit has
+ * been seen with "34s".
+ */
+function isDailyQuota(body: unknown): boolean {
+  const details = (body as { error?: { details?: unknown } } | null)?.error?.details;
+  if (!Array.isArray(details)) return false;
+  return details
+    .flatMap((detail) => (Array.isArray(detail?.violations) ? detail.violations : []))
+    .some((violation) => /per_?day/i.test(String(violation?.quotaId ?? '')));
+}
+
 function reasonForStatus(status: number): ModelFailureReason {
-  if (status === 429) return 'rate_limited';
   if (status === 401 || status === 402 || status === 403) return 'key_or_billing';
   return status >= 500 ? 'provider_unavailable' : 'request_rejected';
 }
@@ -133,7 +146,11 @@ export function createGeminiClient(options: GeminiClientOptions): ModelClient {
         redirect: 'error',
         signal: params.signal,
       });
-      // An error body can quote the request, so it is never read.
+      // An error body can quote the request. It is read only for the quota's name.
+      if (response.status === 429) {
+        const body: unknown = await response.json().catch(() => null);
+        throw new ModelProviderError(isDailyQuota(body) ? 'quota_used_up' : 'rate_limited', 429);
+      }
       if (!response.ok) {
         throw new ModelProviderError(reasonForStatus(response.status), response.status);
       }

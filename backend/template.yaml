@@ -15,8 +15,15 @@ Parameters:
     NoEcho: true
     Description: >-
       Gemini API key from a Google Cloud project with billing enabled. Without it, AI is
-      off and the app uses local simulation. Do not use an
-      unpaid key: Google may use its content to improve products. Never commit it.
+      off and the app uses local simulation. Never commit it.
+  # No default on purpose: whoever deploys has to answer.
+  GeminiPaidTierConfirmed:
+    Type: String
+    AllowedValues: ['yes', 'no']
+    Description: >-
+      Answer 'yes' only after checking in Google AI Studio that the key's project is on a
+      paid tier. With 'no', AI stays off. On the free tier, Google may use what visitors
+      write to improve its products, and people may read it.
   GeminiModelId:
     Type: String
     Default: gemini-3.6-flash
@@ -73,6 +80,7 @@ Resources:
         Variables:
           ALLOWED_ORIGIN: !Ref AllowedOrigin
           GEMINI_API_KEY: !Ref GeminiApiKey
+          GEMINI_PAID_TIER_CONFIRMED: !Ref GeminiPaidTierConfirmed
           GEMINI_MODEL_ID: !Ref GeminiModelId
           STORIES_TABLE_NAME: !If [CreateCloudStorage, !Ref KeepsakeStoriesTable, !Ref 'AWS::NoValue']
           PHOTOS_BUCKET_NAME: !If [CreateCloudStorage, !Ref KeepsakePhotosBucket, !Ref 'AWS::NoValue']

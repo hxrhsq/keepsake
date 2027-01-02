@@ -223,6 +223,14 @@ export function App() {
     return photoReviewsRef.current.get(key) ?? observations;
   };
 
+  /** Once AI stops for the visit, the app must not say that answers still go to it. */
+  const noteEngineMode = (mode: EngineExecutionMode) => {
+    setActiveEngineMode(mode);
+    if (storyEngine.configuredMode === 'live-llm') return;
+    setAiService('off');
+    aiServiceRef.current = Promise.resolve('off');
+  };
+
   /** `usePhoto` is the user's choice after seeing the photo notice; undefined means not shown yet. */
   const handleStartWithObject = async (object: KeepsakeObject, usePhoto?: boolean) => {
     // A second click on the same card while it opens is ignored.
@@ -252,7 +260,7 @@ export function App() {
       const result = await storyEngine.getOpeningGreeting(selected);
       if (!isCurrent()) return;
       setActiveObject(selected);
-      setActiveEngineMode(result.activeMode);
+      noteEngineMode(result.activeMode);
       if (result.fallbackNotice) {
         setCalmNotice(result.fallbackNotice);
       }
@@ -341,7 +349,7 @@ export function App() {
       });
       if (!isCurrent()) return;
 
-      setActiveEngineMode(result.activeMode);
+      noteEngineMode(result.activeMode);
       if (result.fallbackNotice) {
         setCalmNotice(result.fallbackNotice);
       }
@@ -380,7 +388,7 @@ export function App() {
       });
       if (!isCurrent()) return;
 
-      setActiveEngineMode(result.activeMode);
+      noteEngineMode(result.activeMode);
       if (result.fallbackNotice) {
         setCalmNotice(result.fallbackNotice);
       }

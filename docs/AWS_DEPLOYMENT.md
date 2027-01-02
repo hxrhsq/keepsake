@@ -25,7 +25,7 @@ Optional Cloud Persistence (EnableCloudPersistence=true):
 
 The AI is Google Gemini. AWS provides everything around it: hosting, API Gateway, Lambda and, optionally, S3 and DynamoDB. Sign-in and a shared database are being built with the family feature and are **not part of this version yet**.
 
-Without a Gemini key, AI is off: the app runs in Local Simulation Mode and sends nothing to a model. When the AI is on but gives no usable answer, see [When the AI fails](#when-the-ai-fails).
+Without a Gemini key, or without confirming that it is on the paid tier, AI is off: the app runs in Local Simulation Mode and sends nothing to a model. When the AI is on but gives no usable answer, see [When the AI fails](#when-the-ai-fails).
 
 ---
 
@@ -55,13 +55,16 @@ The backend checks each answer for clear inventions: a memory claimed by the obj
 1. A rejected, cut-off or empty answer, or a network or server error, gets **one retry**. After a rejection, the model is told the specific reasons. Rate limits, blocked content, key or billing errors and timeouts are not retried.
 2. Both tries together have **12 seconds**. The browser waits 15 and the Lambda function 25. A retry starts only if at least 3 seconds are left, and at least as long as the first try took.
 3. After that the route still answers `200`, with a standard question or the owner's own sentences, and lists why in `fallback_reasons`. The app says that AI did not write it, and the next turn goes to the AI again.
+4. After `quota_used_up` or `key_or_billing`, asking again would fail the same way. The app says so, continues in Local Simulation Mode, and makes no more AI calls until the page is reloaded.
 
 | Reason | Meaning |
 | --- | --- |
 | `memory_claim`, `invented_name`, `invented_number`, `invented_relative`, `photo_claim` | The answer was rejected. An invented place counts as a name |
 | `malformed`, `truncated`, `empty_answer`, `stopped_early` | The answer was not complete or not in the required format |
 | `content_blocked` | Gemini refused the request or the answer |
-| `rate_limited`, `key_or_billing`, `request_rejected`, `provider_unavailable` | Gemini answered 429, 401–403, another 4xx, or 5xx |
+| `quota_used_up` | Gemini answered 429 and named a daily quota |
+| `rate_limited` | Any other 429, such as a limit per minute |
+| `key_or_billing`, `request_rejected`, `provider_unavailable` | Gemini answered 401–403, another 4xx, or 5xx. An empty prepaid balance is 402 |
 | `timeout`, `network` | No answer in time, or no connection |
 | `internal_error` | A bug in the backend. This one does return `502` |
 
@@ -84,13 +87,16 @@ Logs have one line for each try that failed (`keepsake_ai_attempt`): the task, t
 
 ## Local Evaluation & Live UI Testing (Before Deploying)
 
-Both commands below make **paid calls** to Gemini. Set `GEMINI_API_KEY` in your shell first, read [Set up Gemini](#2-set-up-gemini) before you do, and never type a key into a command that your shell history keeps.
+Both commands below send requests to Gemini, which cost money on a paid key. Set `GEMINI_API_KEY` in your shell first, and never type a key into a command that your shell history keeps.
+
+- **The evaluation** sends only invented conversations and the app's own sample photo, so it may also run on a free-tier key. It makes 14 calls in about four minutes, for about $0.03 on a paid key, and never more than `--max-calls`. An interview starts only if it could finish with every answer retried, so after several retries only two of the three run.
+- **The full app** sends whatever you type. It also needs `GEMINI_PAID_TIER_CONFIRMED=yes`; read [Set up Gemini](#2-set-up-gemini) before you set that.
 
 ```bash
-# Four short interviews; stops at the given number of paid calls; writes docs/model-eval-report.md
+# Three short interviews with the real model; writes docs/model-eval-report.md
 cd backend
 npm install
-npm run eval:model -- --max-calls=44
+npm run eval:model -- --max-calls=18
 
 # The full app against the real model
 npm run dev:api                                             # Terminal 1, in backend/
@@ -118,7 +124,9 @@ This runs strict TypeScript type-checking (`tsc -p tsconfig.json --noEmit`) and 
 
 ### 2. Set Up Gemini
 
-**Use a paid key only.** The key must belong to a Google Cloud project with an active billing account. On the unpaid tier, Google ["uses the content you submit to the Services and any generated responses to provide, improve, and develop Google products", and "human reviewers may read, annotate, and process your API input and output"](https://ai.google.dev/gemini-api/terms#data-use-unpaid). Keepsake visitors share family memories and photos, and the app tells them that Google does not use these to improve its products. That is true only on the [paid tier](https://ai.google.dev/gemini-api/terms#data-use-paid). The backend cannot tell which tier a key belongs to, so check it before you deploy.
+**Use a paid key only.** The key must belong to a Google Cloud project with an active billing account. On the unpaid tier, Google ["uses the content you submit to the Services and any generated responses to provide, improve, and develop Google products", and "human reviewers may read, annotate, and process your API input and output"](https://ai.google.dev/gemini-api/terms#data-use-unpaid). Keepsake visitors share family memories and photos, and the app tells them that Google does not use these to improve its products. That is true only on the [paid tier](https://ai.google.dev/gemini-api/terms#data-use-paid). The backend cannot tell which tier a key belongs to, so the deployment asks you: `GeminiPaidTierConfirmed` has no default, and AI stays off unless it is `yes`. Check the tier on the [AI Studio billing page](https://aistudio.google.com/billing) first.
+
+**A free-tier key must not serve the public**, even for a demo. Visitors' memories and photos could be used and read as described above, which the app's notice says does not happen. Google's [terms](https://ai.google.dev/gemini-api/terms) also say: "You may use only Paid Services when making API Clients available to users in the European Economic Area, Switzerland, or the United Kingdom." The daily quota is also small, so the AI would stop after a few interviews.
 
 **Before you make the app public**, read these points in [Google's terms](https://ai.google.dev/gemini-api/terms):
 
@@ -140,7 +148,7 @@ This runs strict TypeScript type-checking (`tsc -p tsconfig.json --noEmit`) and 
 | One photo | about 1,500 (up to 1,120 for the image, the rest prompt) | about 250 | about $0.004 |
 | One full interview | about 8,400 | about 1,400 | about $0.02 |
 
-A full interview here means one photo, the opening, five replies and the story. The image figure is Google's [maximum at the default resolution](https://ai.google.dev/gemini-api/docs/media-resolution#token-counts). Text tokens are the measured prompt lengths divided by four characters per token. Answer lengths are assumed, with 100 thinking tokens per call. A retry costs as much as the call it repeats, so the worst case is about twice as much. The evaluation above makes 22 calls for about $0.05, or up to 44 calls for about $0.10 if every answer is retried.
+A full interview here means one photo, the opening, five replies and the story. The image figure is Google's [maximum at the default resolution](https://ai.google.dev/gemini-api/docs/media-resolution#token-counts). Text tokens are the measured prompt lengths divided by four characters per token. Answer lengths are assumed, with 100 thinking tokens per call. A retry costs as much as the call it repeats, so the worst case is about twice as much.
 
 ### 3. Deploy with AWS SAM
 
@@ -157,6 +165,7 @@ sam deploy \
   --parameter-overrides \
     AllowedOrigin=https://your-keepsake-domain.com \
     GeminiApiKey="$GEMINI_API_KEY" \
+    GeminiPaidTierConfirmed=yes \
     EnableCloudPersistence=true
 
 unset GEMINI_API_KEY
@@ -164,7 +173,7 @@ unset GEMINI_API_KEY
 
 > **Protect the key.** Never commit it, and do not type it directly into the `sam deploy` command, because your shell history would keep it. If you use `sam deploy --guided`, do not save the key to `samconfig.toml`: that file is not in `.gitignore`.
 
-`GeminiApiKey` is empty by default. Without it the stack still deploys, AI is off, and the app runs in Local Simulation Mode.
+To deploy without AI, leave `GeminiApiKey` out and set `GeminiPaidTierConfirmed=no`. The app then runs in Local Simulation Mode.
 
 **Upgrading an older stack:** the parameters for earlier AI providers and `ModelProvider` no longer exist. Remove them from your command.
 

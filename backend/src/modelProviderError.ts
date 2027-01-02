@@ -5,6 +5,7 @@ export type ModelFailureReason =
   | 'stopped_early'
   | 'malformed'
   | 'rate_limited'
+  | 'quota_used_up'
   | 'provider_unavailable'
   | 'key_or_billing'
   | 'request_rejected'

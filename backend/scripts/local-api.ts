@@ -2,7 +2,8 @@
  * Local HTTP wrapper around the Lambda handler, for end-to-end testing of the
  * real AI path without deploying:
  *
- *   (backend/)  npm run dev:api   with GEMINI_API_KEY in the environment; paid calls
+ *   (backend/)  npm run dev:api   with GEMINI_API_KEY and
+ *               GEMINI_PAID_TIER_CONFIRMED=yes in the environment; paid calls
  *   (root)      VITE_KEEPSAKE_API_BASE_URL=http://localhost:8787 npm run dev
  *
  * Uses the same validation, rate limiting and model adapter as production. The key
