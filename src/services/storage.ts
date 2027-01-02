@@ -3,6 +3,8 @@ import { labelKnownDemo } from './demoLabel';
 
 const STORAGE_KEY = 'keepsake.saved_stories.v1';
 const PENDING_DELETES_KEY = 'keepsake.pending_deletes.v1';
+/** Without cloud storage no delete ever succeeds, so the list must not grow forever. */
+const MAX_PENDING_DELETES = 200;
 
 export interface StorageMutationResult {
   stories: KeepsakeStory[];
@@ -110,7 +112,7 @@ export const pendingDeletes = {
 
 function storePendingDeletes(ids: string[]): void {
   try {
-    window.localStorage.setItem(PENDING_DELETES_KEY, JSON.stringify(ids));
+    window.localStorage.setItem(PENDING_DELETES_KEY, JSON.stringify(ids.slice(-MAX_PENDING_DELETES)));
   } catch {
     // Without storage the story stays hidden for this visit only.
   }

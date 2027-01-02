@@ -333,6 +333,12 @@ describe('My Keepsakes', () => {
       expect(queue.isRemoved('a')).toBe(false);
     });
 
+    it('remembers only the last 200 deletes', () => {
+      for (let i = 0; i < 205; i++) pendingDeletes.add(`s${i}`);
+      expect(pendingDeletes.load()).toHaveLength(200);
+      expect(pendingDeletes.load().at(-1)).toBe('s204');
+    });
+
     it('survives damaged or full storage', () => {
       store.set('keepsake.pending_deletes.v1', '{"a":1}');
       expect(pendingDeletes.load()).toEqual([]);
