@@ -156,8 +156,9 @@ export function createGeminiClient(options: GeminiClientOptions): BedrockClientL
       name: 'Google Gemini',
       // Names no place: the paid terms allow caching "in any country in which Google or its
       // agents maintain facilities". https://ai.google.dev/gemini-api/terms#data-use-paid
+      // The 55 days are from https://ai.google.dev/gemini-api/docs/usage-policies
       dataNotice:
-        'Google says it does not use what is sent on its paid tier to improve its products. For adults (18+) only.',
+        'Google says it keeps this for 55 days to check for misuse, and does not use what is sent on its paid tier to improve its products. For adults (18+) only.',
     },
     converse: (input: BedrockConverseInput) =>
       generate({

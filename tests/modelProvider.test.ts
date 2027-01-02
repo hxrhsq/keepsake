@@ -287,7 +287,7 @@ describe('Telling the user who receives their words and photo', () => {
     const service = await status(await createModelClient({ GEMINI_API_KEY: 'test-key' }));
     expect(describeAiService(service)).toBe('Google Gemini, an external AI service');
     expect(dataNoticeOf(service)).toBe(
-      'Google says it does not use what is sent on its paid tier to improve its products. For adults (18+) only.'
+      'Google says it keeps this for 55 days to check for misuse, and does not use what is sent on its paid tier to improve its products. For adults (18+) only.'
     );
   });
 
