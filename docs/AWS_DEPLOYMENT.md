@@ -1,5 +1,36 @@
 # Keepsake AWS Deployment Guide
 
+## Updating the Live App: Keep This Order
+
+**1. Before you deploy the backend, read the current cloud storage setting, and keep it.**
+
+```bash
+# Read only. Use the name of your stack.
+aws cloudformation describe-stacks --stack-name keepsake-backend \
+  --query "Stacks[0].Parameters[?ParameterKey=='EnableCloudPersistence'].ParameterValue" --output text
+```
+
+Pass exactly this value as `EnableCloudPersistence` in the deploy command.
+
+> **Changing `true` to `false` can delete every saved story.** It takes the stories table and the photo bucket out of the stack. The template now says that both must be kept (`DeletionPolicy: Retain`), but a stack that was deployed before this version does not have that rule yet. The CloudFormation documentation does not say whether a rule that arrives in the same update as the removal still counts, so assume that it does not. Deploy this version once with `true`. Only change the value in a later deployment, if at all.
+
+**2. Deploy the backend** with the steps below.
+
+**3. Check that it names Google Gemini:**
+
+```bash
+curl https://<api-id>.execute-api.<region>.amazonaws.com/prod/ai-service
+# {"available":true,"name":"Google Gemini","dataNotice":"Google says …","seesPhotos":true}
+```
+
+With `{"available":false}`, a setting is missing and AI is off. With an error such as 404 or 405, the old backend is still running.
+
+**4. Only then publish the site,** by merging to `main`.
+
+**Why this order:** the site is published as soon as `main` changes, but the backend is deployed by hand. An older backend may send visitors' words to another AI provider, and cannot say to which. The site checks this too: it sends nothing to an AI until the backend has named Google Gemini, and runs in Local Simulation Mode instead. So in the wrong order, visitors would get a site without AI.
+
+---
+
 > **Current Status:** The backend is **deployed but not yet reliable**. On 2027-01-02, `GET /health` returned `200`, but in a 7-call test of the production backend 3 calls returned `200` and 4 returned `502`, on `/reply` and `/story/synthesize`. Reliability work is under way. Which model provider answered those calls has not been verified. The automated tests use mocks, not live services. When `VITE_KEEPSAKE_API_BASE_URL` is not set, the frontend runs in **Local Simulation Mode** and indicates that mode.
 
 ---
@@ -50,7 +81,7 @@ All routes live under your API Gateway stage URL (e.g. `https://<api-id>.execute
 
 ### When the AI fails
 
-The backend checks each answer for clear inventions: a memory claimed by the object, or a name, place, number or relative the owner never mentioned. It does not judge whether anything else is true.
+The backend checks each answer for clear inventions: a memory claimed by the object, or a name, place, number or relative the owner never mentioned. In a story, at least half of each sentence's meaningful words must also be the owner's, and it must not turn what they said into its opposite. These rules are crude: they do not judge whether anything is true.
 
 1. A rejected, cut-off or empty answer, or a network or server error, gets **one retry**. After a rejection, the model is told the specific reasons. Rate limits, blocked content, key or billing errors and timeouts are not retried.
 2. Both tries together have **12 seconds**. The browser waits 15 and the Lambda function 25. A retry starts only if at least 3 seconds are left, and at least as long as the first try took.
@@ -59,7 +90,7 @@ The backend checks each answer for clear inventions: a memory claimed by the obj
 
 | Reason | Meaning |
 | --- | --- |
-| `memory_claim`, `invented_name`, `invented_number`, `invented_relative`, `photo_claim` | The answer was rejected. An invented place counts as a name |
+| `memory_claim`, `invented_name`, `invented_number`, `invented_relative`, `photo_claim`, `unsupported_sentence`, `changed_denial` | The answer was rejected. An invented place counts as a name |
 | `malformed`, `truncated`, `empty_answer`, `stopped_early` | The answer was not complete or not in the required format |
 | `content_blocked` | Gemini refused the request or the answer |
 | `quota_used_up` | Gemini answered 429 and named a daily quota |
@@ -82,7 +113,7 @@ Logs have one line for each try that failed (`keepsake_ai_attempt`): the task, t
    - API Gateway throttling for all visitors together: 10 requests per second with bursts of 20, and 1 per second with bursts of 3 on `/photos/observe`.
    - The per-address limits (30 requests and 6 photos a minute) are counted **separately in each Lambda instance**, so they slow down abuse but do not cap it.
    - Spending is capped by the [daily limit](#daily-limit), which counts for all instances together.
-   - Lambda enforces a 64 KB body limit (about 700 KB on `/photos/observe` only), max 40 messages per conversation, max 2,000 characters per message, strict photo MIME/size bounds (2 MB), and soft per-IP rate limiting.
+   - Lambda enforces a 64 KB body limit (about 700 KB on `/photos/observe`, 350 KB on `/stories/save`), max 40 messages per AI request (400 in a saved story), max 2,000 characters per message, strict photo MIME/size bounds (2 MB), and soft per-IP rate limiting.
 4. **Privacy-Safe Logging**: Error logs emit only the route, the error class, a fixed reason code and the provider's HTTP status—never user memories, photos, conversation transcripts or provider messages.
 
 ---
@@ -91,7 +122,7 @@ Logs have one line for each try that failed (`keepsake_ai_attempt`): the task, t
 
 Both commands below send requests to Gemini, which cost money on a paid key. Set `GEMINI_API_KEY` in your shell first, and never type a key into a command that your shell history keeps.
 
-- **The evaluation** sends only invented conversations and the app's own sample photo, so it may also run on a free-tier key. It makes 14 calls in about four minutes, for about $0.03 on a paid key, and never more than `--max-calls`. An interview starts only if it could finish with every answer retried, so after several retries only two of the three run.
+- **The evaluation** sends only invented conversations and the app's own sample photo, so it may also run on a free-tier key. It makes 14 calls in about four minutes, for about $0.01 on a paid key, and never more than `--max-calls`. An interview starts only if it could finish with every answer retried, so after several retries only two of the three run.
 - **The full app** sends whatever you type. It also needs `GEMINI_PAID_TIER_CONFIRMED=yes`, so read [Set up Gemini](#2-set-up-gemini) first, and `AI_DAILY_LIMIT_USD`.
 
 ```bash
@@ -141,28 +172,28 @@ This runs strict TypeScript type-checking (`tsc -p tsconfig.json --noEmit`) and 
 - It does not use paid-tier prompts or responses to improve its products. It [logs them "for a limited period of time, solely for detecting and preventing violations" of its use policy, and "this data may be stored transiently or cached in any country in which Google or its agents maintain facilities"](https://ai.google.dev/gemini-api/terms#data-use-paid). The app therefore names no processing location. Google's [usage policy page](https://ai.google.dev/gemini-api/docs/usage-policies) gives 55 days for these logs.
 - Separately, Google AI Studio can [log requests for the project owner](https://ai.google.dev/gemini-api/docs/logs-datasets), and does so by default for projects created since 26 October 2026. The backend turns this off on every request (`store: false`). Turn it off in the project's AI Studio settings as well.
 
-**Model.** `GeminiModelId` defaults to [`gemini-3.6-flash`](https://ai.google.dev/gemini-api/docs/models/gemini-3.6-flash), for text and photos. Another model must support the [`minimal` thinking level](https://ai.google.dev/gemini-api/docs/thinking#thinking-levels), or every request fails; `gemini-3.8-flash` does not support it.
+**Model.** `GeminiModelId` defaults to [`gemini-3.5-flash-lite`](https://ai.google.dev/gemini-api/docs/models/gemini-3.5-flash-lite), for text and photos. [`gemini-3.6-flash`](https://ai.google.dev/gemini-api/docs/models/gemini-3.6-flash) is larger and costs about four times as much. Any other model must support the [`minimal` thinking level](https://ai.google.dev/gemini-api/docs/thinking#thinking-levels), or every request fails; `gemini-3.8-flash` does not support it.
 
-**Cost.** [From 1 January 2027](https://ai.google.dev/gemini-api/docs/pricing) this model costs $1.50 per million input tokens and $7.50 per million output tokens, thinking included. From that price, as an **estimate and not a measurement**:
+**Cost.** As of 2 January 2027, [Google's prices](https://ai.google.dev/gemini-api/docs/pricing) per million tokens, thinking included, are $0.30 in and $2.50 out for `gemini-3.5-flash-lite`, and $1.50 and $7.50 for `gemini-3.6-flash`. From these, as an **estimate and not a measurement**:
 
-| | Input tokens | Output tokens | Cost |
-| --- | --- | --- | --- |
-| One photo | about 1,500 (up to 1,120 for the image, the rest prompt) | about 250 | about $0.004 |
-| One full interview | about 8,400 | about 1,400 | about $0.02 |
+| | Input tokens | Output tokens | `gemini-3.5-flash-lite` | `gemini-3.6-flash` |
+| --- | --- | --- | --- | --- |
+| One photo | about 1,500 (up to 1,120 for the image, the rest prompt) | about 250 | about $0.001 | about $0.004 |
+| One full interview | about 8,400 | about 1,400 | about $0.006 | about $0.02 |
 
 A full interview here means one photo, the opening, five replies and the story. The image figure is Google's [maximum at the default resolution](https://ai.google.dev/gemini-api/docs/media-resolution#token-counts). Text tokens are the measured prompt lengths divided by four characters per token. Answer lengths are assumed, with 100 thinking tokens per call. A retry costs as much as the call it repeats, so the worst case is about twice as much.
 
 #### Daily limit
 
-`AiDailyLimitUsd` is the most that AI may cost per day for all visitors together. It has no default, so you have to choose; **$3 is a good start**. That is about 150 interviews at the estimate above, and at most about $90 a month.
+`AiDailyLimitUsd` is the most that AI may cost per day for all visitors together. It has no default, so you have to choose; **$3 is a good start**. That is about 500 interviews at the estimate above, or 150 with `gemini-3.6-flash`, and at most about $90 a month.
 
 Before each call, the backend adds the most that call can cost to the day's total in DynamoDB, in one atomic step that fails if the total would go over the limit. After the answer, it corrects that amount to the cost of the tokens Google counted.
 
-- **When something goes wrong, the total is too high rather than too low.** A call without a token count, such as a timeout or an error, keeps the full amount. So does a failed correction.
+- **When something goes wrong, the total is too high rather than too low.** A timeout, a network error or an answer without a token count keeps the full amount. So does a failed correction. An HTTP 4xx or 5xx answer gives the amount back, because Google lists it as ["Not billed"](https://ai.google.dev/gemini-api/docs/billing#am-i-charged-for-failed-requests).
 - **If the counter cannot be reached, no AI call is made.** The app says that AI is not available and continues in local simulation.
 - **The day changes at midnight Pacific time,** like Google's own quotas.
 - **One address may use a fifth of the daily limit,** so that one visitor cannot use up the AI for everyone. People who share an address, such as a household or an office, share that part. Someone with many addresses can still use up the whole day. The cost then stays within the limit, but the AI is off for everybody until midnight.
-- **Prices:** the limit is only right while the prices are. They are built in for `gemini-3.6-flash`. For another model, set `GeminiInputPrice` and `GeminiOutputPrice`, or AI stays off. Check them when Google changes its [prices](https://ai.google.dev/gemini-api/docs/pricing).
+- **Prices:** the limit is only right while the prices are. They are built in for `gemini-3.5-flash-lite` and `gemini-3.6-flash`, and follow the model you choose. For any other model, set `GeminiInputPrice` and `GeminiOutputPrice`, or AI stays off. Check them when Google changes its [prices](https://ai.google.dev/gemini-api/docs/pricing).
 
 **What is stored:** one item per day with its total, and one per address and day. An address is never stored. Its item is named by a keyed hash (HMAC-SHA256) of the address and the date, with the Gemini key as the secret, so it is different every day and cannot be turned back without that key. Someone who has the key could test addresses one by one. DynamoDB deletes these items after they expire, two days later for addresses and 30 days later for totals; [typically within a few days](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/TTL.html).
 
@@ -198,7 +229,7 @@ To deploy without AI, leave `GeminiApiKey` out and set `GeminiPaidTierConfirmed=
 
 **Upgrading an older stack:** the parameters for earlier AI providers and `ModelProvider` no longer exist. Remove them from your command.
 
-Set `EnableCloudPersistence=false` if you only want the AI endpoints and browser `localStorage`.
+For a **new** stack, set `EnableCloudPersistence=false` if you only want the AI endpoints and browser `localStorage`. For an existing stack, [keep the current value](#updating-the-live-app-keep-this-order).
 
 ### 4. Connect the Frontend
 

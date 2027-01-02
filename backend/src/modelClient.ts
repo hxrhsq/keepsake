@@ -2,7 +2,7 @@ import type { ModelClient } from './storyModelAdapter';
 import {
   createGeminiClient,
   DEFAULT_GEMINI_MODEL_ID,
-  DEFAULT_GEMINI_PRICES,
+  GEMINI_PRICES,
 } from './geminiClient';
 import { createCallBudget, type SpendStore, type TokenPrices } from './spendLimit';
 
@@ -13,12 +13,15 @@ const positiveNumber = (value: string | undefined): number | null => {
   return Number.isFinite(number) && number > 0 ? number : null;
 };
 
-/** Another model needs its own prices, or the daily limit would count the wrong money. */
+/**
+ * Prices follow the model, so that changing it cannot leave the daily limit counting the
+ * wrong money. An unknown model needs both prices in the settings.
+ */
 function pricesFor(modelId: string, env: Env): TokenPrices | null {
   const input = positiveNumber(env.GEMINI_INPUT_PRICE);
   const output = positiveNumber(env.GEMINI_OUTPUT_PRICE);
   if (input && output) return { input, output };
-  return modelId === DEFAULT_GEMINI_MODEL_ID ? DEFAULT_GEMINI_PRICES : null;
+  return GEMINI_PRICES.get(modelId) ?? null;
 }
 
 /**

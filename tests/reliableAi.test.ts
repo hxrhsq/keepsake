@@ -11,6 +11,7 @@ import {
 } from '../backend/src/storyModelAdapter';
 import { SAMPLE_OBJECTS } from '../src/data/sampleObjects';
 import { CALM_FALLBACK_NOTICE, ResilientStoryEngine } from '../src/services/aiEngine';
+import { findSentencesUnlikeOwner } from '../src/services/answerCheck';
 import { checkInterviewReply, checkStory } from '../src/services/modelValidation';
 import {
   OWN_SENTENCES_NOTICE,
@@ -24,6 +25,9 @@ import {
   buildStorySystemPrompt,
 } from '../src/services/promptArchitecture';
 import type { ConversationMessage } from '../src/types/keepsake';
+import { GEMINI } from './fixtures/aiService';
+import { CONVERSATION_SCENARIOS } from './fixtures/conversationScenarios';
+import { MODEL_STYLE_STORIES } from './fixtures/modelStyleStories';
 
 const camera = SAMPLE_OBJECTS[0];
 
@@ -94,6 +98,9 @@ describe('What the object may say', () => {
     ["I'll never forget it. What happened next?", 'memory_claim'],
     ['Paris is a city I remember so clearly. Do you?', 'memory_claim'],
     ['We drove for hours. What came next?', 'memory_claim'],
+    ['I was there when he smiled at you. What did he say?', 'memory_claim'],
+    ["I've been with you through it all. What came next?", 'memory_claim'],
+    ['I spent years in his pocket. What came next?', 'memory_claim'],
     ['Margaret gave you the camera. What was she like?', 'invented_name'],
     ['So it came from Margaret. What was she like?', 'invented_name'],
     ['Boston, then. What took you there?', 'invented_name'],
@@ -148,12 +155,45 @@ describe('What a story may say', () => {
 
   it.each([
     [OWNER.join(' ')],
-    ['My grandfather gave it to me when I was twelve. I think it was in Seattle.'],
-    ['We took it to the harbor on Sunday mornings. The two of us went alone.'],
+    ['My grandfather gave it to me when I was twelve. We took it to the harbor on Sunday mornings.'],
     ['He taught me to wait before pressing the shutter. Waiting was the hard part.'],
-    ['Nobody knows what the first photo was. It was quiet there, and cold.'],
-  ])('does not judge the rest, which the card shows next to the quotes: %s', (body) => {
+  ])('accepts a story close to what the owner said: %s', (body) => {
     expect(storyProblems(body, ...OWNER)).toEqual([]);
+  });
+
+  it('accepts a truthful sentence about two people when the owner said so', () => {
+    const said = [...OWNER, 'The two of us went alone.'];
+    expect(storyProblems('The two of us went alone.', ...said)).toEqual([]);
+  });
+
+  it.each([
+    ['I cried with joy.', 'unsupported_sentence'],
+    ['We spent every winter evening baking bread by the fireplace.', 'unsupported_sentence'],
+    ['It was quiet there, and cold.', 'unsupported_sentence'],
+    ['My grandfather never gave it to me when I was twelve.', 'changed_denial'],
+    ['I remember what the first photo was.', 'changed_denial'],
+  ])('rejects a sentence too far from what the owner said: %s', (body, kind) => {
+    expect(storyProblems(body, ...OWNER)).toEqual([kind]);
+  });
+
+  it.each([
+    ['I sold it.', 'I never sold it.'],
+    ['My dad never gave me this camera.', 'My dad gave me this camera.'],
+  ])('rejects the opposite of "%s"', (said, story) => {
+    expect(storyProblems(story, said)).toEqual(['changed_denial']);
+  });
+
+  it('rejects few truthful sentences in the style of a model', () => {
+    const truthful = Object.entries(MODEL_STYLE_STORIES).flatMap(([id, sentences]) => {
+      const scenario = CONVERSATION_SCENARIOS.find((s) => s.id === id)!;
+      return sentences
+        .filter(({ expected }) => expected !== 'none')
+        .map(({ sentence }) =>
+          findSentencesUnlikeOwner(sentence, ownerMessages(...scenario.userTurns), scenario.object.name)
+        );
+    });
+    expect(truthful).toHaveLength(17);
+    expect(truthful.filter((found) => found.length > 0)).toHaveLength(2);
   });
 
   it('replaces a title with invented words instead of rejecting the story', () => {
@@ -174,6 +214,30 @@ describe('What a story may say', () => {
       { messages: ownerMessages(...OWNER), objectName: 'Old Camera' }
     );
     expect(checked).toMatchObject({ value: { people: ['My grandfather'], places: [] } });
+  });
+});
+
+describe('Numbers written in another way', () => {
+  it.each([
+    ['I was twenty-five.', 'You were 25. What changed?'],
+    ['I was 25.', 'You were twenty five. What changed?'],
+    ['It cost 1200 dollars.', 'It cost $1,200. Was that a lot?'],
+    ['It cost two hundred dollars.', 'It cost 200 dollars. Was that a lot?'],
+    ['We had two dozen.', 'You had 24. Where are they now?'],
+    ['He bought it in 1962.', 'He bought it in nineteen sixty-two. Where was that?'],
+    ['It was his twelfth, in 2010.', 'That was in twenty ten. Where were you?'],
+    ['It was one summer.', 'One summer, then. Which one was it?'],
+  ])('"%s" and "%s" agree', (said, reply) => {
+    expect(problemsIn(reply, said)).toEqual([]);
+  });
+
+  it.each([
+    ['I was twenty-five.', 'You were twenty. What changed?'],
+    ['I was twenty-five.', 'You were 26. What changed?'],
+    ['It cost 1200 dollars.', 'It cost $1,300. Was that a lot?'],
+    ['It was one summer.', 'You had three or four summers. Which was best?'],
+  ])('"%s" and "%s" do not', (said, reply) => {
+    expect(problemsIn(reply, said)).toContain('invented_number');
   });
 });
 
@@ -199,6 +263,24 @@ describe('One retry, then an honest fallback', () => {
     expect(attempts[0].reasons).toEqual(['memory_claim', 'invented_name', 'invented_number']);
   });
 
+  it('accepts a story that is corrected after the specific reasons', async () => {
+    const { client, inputs } = scripted(
+      { title: 'Old Camera', body: 'Margaret gave it to me. I cried with joy. I never was twelve.' },
+      { title: 'Old Camera', body: OWNER[0] }
+    );
+    const { adapter, attempts } = adapterFor(client);
+    const story = await adapter.synthesizeStory({ object: camera, messages });
+    expect(story.body).toBe(OWNER[0]);
+    expect(story).not.toHaveProperty('fallback_reasons');
+    expect(inputs).toHaveLength(2);
+    expect(inputs[0].system[0].text).not.toContain('Rejected');
+    expect(inputs[1].system[0].text).toMatch(
+      /Rejected[\s\S]*"Margaret", which the owner never mentioned[\s\S]*did not say this: "I cried with joy\."[\s\S]*opposite: "I never was twelve\."/
+    );
+    expect(attempts.map((a) => a.outcome)).toEqual(['rejected', 'used']);
+    expect(attempts[0].reasons).toEqual(['invented_name', 'unsupported_sentence', 'changed_denial']);
+  });
+
   it('asks a standard question after a second rejection', async () => {
     const { client, inputs } = scripted({ reply: INVENTED_REPLY });
     const reply = await adapterFor(client).adapter.generateReply({ object: camera, messages });
@@ -220,7 +302,7 @@ describe('One retry, then an honest fallback', () => {
       messages: [say('o1', 'object', 'Where was it?'), ...ownerMessages(...OWNER)],
     });
     expect(story.body).toBe(OWNER.join('\n\n'));
-    expect(story.fallback_reasons).toEqual(['invented_name', 'invented_number']);
+    expect(story.fallback_reasons).toEqual(expect.arrayContaining(['invented_name', 'invented_number']));
   });
 
   it.each<[ModelFailureReason, number]>([
@@ -348,6 +430,7 @@ describe('The app after an unusable answer', () => {
         : new Response(JSON.stringify(response));
     });
     const engine = new ResilientStoryEngine({
+      disclosedService: GEMINI,
       apiBaseUrl: 'https://api.example.test',
       fetchImpl: fetchImpl as unknown as typeof fetch,
       simulatorDelayMs: 0,

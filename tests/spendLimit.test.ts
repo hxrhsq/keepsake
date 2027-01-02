@@ -20,11 +20,13 @@ import {
   VISITOR_LIMIT_NOTICE,
 } from '../src/services/ownerStory';
 import type { ConversationMessage } from '../src/types/keepsake';
+import { GEMINI } from './fixtures/aiService';
 
 const ENV = {
   GEMINI_API_KEY: 'test-key',
   GEMINI_PAID_TIER_CONFIRMED: 'yes',
   AI_DAILY_LIMIT_USD: '3',
+  GEMINI_MODEL_ID: 'gemini-3.6-flash',
 };
 const PRICES = { input: 1.5, output: 7.5 };
 const NOON = new Date('2027-01-02T20:00:00Z');
@@ -210,7 +212,11 @@ describe('AI calls under the daily limit', () => {
   };
 
   /** The real engine, handler, client and limit, with a stubbed Google behind them. */
-  function appWith(store: SpendStore | undefined, respond = google, env: Record<string, string> = ENV) {
+  function appWith(
+    store: SpendStore | undefined,
+    respond: (url: string, init: RequestInit) => Response | Promise<Response> = google,
+    env: Record<string, string> = ENV
+  ) {
     const fetchGoogle = vi.fn(async (url: string, init: RequestInit) => respond(url, init));
     const handler = createLambdaHandler({
       enableRateLimit: false,
@@ -223,6 +229,7 @@ describe('AI calls under the daily limit', () => {
         }),
     });
     const engine = new ResilientStoryEngine({
+      disclosedService: GEMINI,
       apiBaseUrl: 'https://api.example.test',
       simulatorDelayMs: 0,
       preparePhoto: async () => ({
@@ -256,6 +263,17 @@ describe('AI calls under the daily limit', () => {
     expect(totalOf(store, 'visitor#')).toBe(8 * REAL_COST);
   });
 
+  it.each([
+    [undefined, 550],
+    ['gemini-3.5-flash-lite', 550], // 1000 × $0.30 and 100 × $2.50 per million
+    ['gemini-3.6-flash', 2250], // 1000 × $1.50 and 100 × $7.50
+  ])('cost what the model %s costs', async (modelId, cost) => {
+    const store = createMemorySpendStore();
+    const { engine } = appWith(store, google, { ...ENV, GEMINI_MODEL_ID: modelId ?? '' });
+    await engine.generateNextReply({ object: camera, messages });
+    expect(store.totals.get('day#2027-01-02')).toBe(cost);
+  });
+
   it('reserve at least what Google could charge', async () => {
     const memory = createMemorySpendStore();
     const reserved: number[] = [];
@@ -275,13 +293,23 @@ describe('AI calls under the daily limit', () => {
   });
 
   it.each([
-    ['a refused request', () => new Response('{}', { status: 400 })],
+    ['a network error', () => Promise.reject(new TypeError('Failed to fetch'))],
     ['an answer without token counts', () => answerWith({ reply: 'What happened next?' }, null)],
   ])('keep the full amount after %s', async (_name, respond) => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const store = createMemorySpendStore();
     await appWith(store, respond).engine.generateNextReply({ object: camera, messages });
     expect(totalOf(store, 'day#')).toBeGreaterThan(THINKING_HEADROOM_TOKENS * 7.5);
+  });
+
+  it.each([400, 403, 429, 500, 503])('cost nothing when Google answers %i', async (status) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const store = createMemorySpendStore();
+    const { engine, fetchGoogle } = appWith(store, () => new Response('{}', { status }));
+    await engine.generateNextReply({ object: camera, messages });
+    expect(fetchGoogle).toHaveBeenCalled();
+    expect(totalOf(store, 'day#')).toBe(0);
+    expect(totalOf(store, 'visitor#')).toBe(0);
   });
 
   it.each([
@@ -335,6 +363,15 @@ describe('The template', () => {
   it('asks for the daily limit without suggesting one', () => {
     expect(template.Parameters.AiDailyLimitUsd).toMatchObject({ Type: 'Number', MinValue: 0 });
     expect(template.Parameters.AiDailyLimitUsd).not.toHaveProperty('Default');
+  });
+
+  it('keeps stories and photos when the stack or the setting goes', () => {
+    for (const name of ['KeepsakeStoriesTable', 'KeepsakePhotosBucket']) {
+      expect(template.Resources[name], name).toMatchObject({
+        DeletionPolicy: 'Retain',
+        UpdateReplacePolicy: 'Retain',
+      });
+    }
   });
 
   it('always creates the table, and lets the function only update it', () => {
