@@ -1,13 +1,19 @@
-import { ArrowRight } from 'lucide-react';
+import { ArrowRight, BookOpen } from 'lucide-react';
+import { EXAMPLE_OBJECT, EXAMPLE_STORY, DEMO_STORY_DISCLOSURE } from '../data/exampleStory';
 import { SAMPLE_OBJECTS } from '../data/sampleObjects';
 import type { KeepsakeObject } from '../types/keepsake';
 
 interface LandingPageProps {
   onStartStory: () => void;
   onQuickSelectObject: (object: KeepsakeObject) => void;
+  onOpenExampleStory: () => void;
 }
 
-export function LandingPage({ onStartStory, onQuickSelectObject }: LandingPageProps) {
+export function LandingPage({
+  onStartStory,
+  onQuickSelectObject,
+  onOpenExampleStory,
+}: LandingPageProps) {
   const cameraObj = SAMPLE_OBJECTS[0];
   const watchObj = SAMPLE_OBJECTS[3];
   const postcardObj = SAMPLE_OBJECTS[5];
@@ -34,6 +40,15 @@ export function LandingPage({ onStartStory, onQuickSelectObject }: LandingPagePr
             >
               <span>Start Interview</span>
               <ArrowRight size={17} strokeWidth={1.9} />
+            </button>
+            <button
+              id="see-example-story-hero-btn"
+              type="button"
+              className="btn-secondary"
+              onClick={onOpenExampleStory}
+            >
+              <BookOpen size={15} />
+              <span>See an Example Card</span>
             </button>
             <p className="landing-reassurance">
               No account needed · Confirmed by you, never fabricated.
@@ -117,6 +132,39 @@ export function LandingPage({ onStartStory, onQuickSelectObject }: LandingPagePr
           </div>
         </div>
       </section>
+
+      <aside className="landing-demo-card" aria-labelledby="landing-demo-heading">
+        <div className="demo-card-thumb-wrap">
+          <img
+            src={EXAMPLE_OBJECT.imageUrl}
+            alt="Illustration photo standing in for a black cast-iron Singer sewing machine"
+            className="demo-card-thumb"
+          />
+        </div>
+        <div className="demo-card-copy">
+          <p className="eyebrow">Preloaded example · one click, no account, no AI call</p>
+          <h2 id="landing-demo-heading" className="demo-card-title">
+            {EXAMPLE_STORY.title}
+          </h2>
+          <p className="demo-card-desc">
+            Grandmother Rose&apos;s Singer sewing machine, already compiled into a story
+            card with three source-labelled lines. Open it to see the finished format
+            before answering a single question yourself.
+          </p>
+          <p className="demo-card-disclosure" id="landing-demo-disclosure">
+            {DEMO_STORY_DISCLOSURE}
+          </p>
+          <button
+            id="open-example-story-btn"
+            type="button"
+            className="btn-primary"
+            onClick={onOpenExampleStory}
+          >
+            <span>Open Rose&apos;s Example Card</span>
+            <ArrowRight size={16} strokeWidth={1.9} />
+          </button>
+        </div>
+      </aside>
 
       <section className="landing-journey-strip" aria-label="How Keepsake works">
         <p className="eyebrow">An object asks. You answer. Your words become an archival card.</p>

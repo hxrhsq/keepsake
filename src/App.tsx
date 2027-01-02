@@ -5,6 +5,7 @@ import { ConversationPage } from './components/ConversationPage';
 import { LandingPage } from './components/LandingPage';
 import { SiteHeader } from './components/SiteHeader';
 import { StoryCardPage } from './components/StoryCardPage';
+import { EXAMPLE_OBJECT, EXAMPLE_STORY } from './data/exampleStory';
 import { inferArchetypeFromName, SAMPLE_OBJECTS } from './data/sampleObjects';
 import { CALM_FALLBACK_NOTICE, storyEngine } from './services/aiEngine';
 import { cloudStorySync } from './services/cloudSync';
@@ -111,6 +112,16 @@ export function App() {
         break;
     }
   }, [view, activeObject, activeStory]);
+
+  /** Opens the static example card: one click, no login, no AI call. */
+  const handleOpenExampleStory = () => {
+    setActiveObject(EXAMPLE_OBJECT);
+    setActiveStory(EXAMPLE_STORY);
+    setMessages(EXAMPLE_STORY.conversation);
+    setCalmNotice(null);
+    setStorageError(null);
+    setView('story-card');
+  };
 
   const handleStartWithObject = async (selected: KeepsakeObject) => {
     if (requestInFlightRef.current) return;
@@ -341,6 +352,7 @@ export function App() {
           <LandingPage
             onStartStory={() => setView('choose-object')}
             onQuickSelectObject={handleStartWithObject}
+            onOpenExampleStory={handleOpenExampleStory}
           />
         )}
 

@@ -5,12 +5,14 @@ import {
   BookOpen,
   Check,
   Copy,
+  Info,
   Pencil,
   Printer,
   ShieldCheck,
   Trash2,
   X,
 } from 'lucide-react';
+import { DEMO_STORY_DISCLOSURE } from '../data/exampleStory';
 import { formatEditorialDate } from '../services/storage';
 import type { KeepsakeStory } from '../types/keepsake';
 
@@ -124,11 +126,20 @@ export function StoryCardPage({
     .map((p) => p.trim())
     .filter(Boolean);
 
-  const archivalStampLabel = story.hasManualEdits
-    ? 'Edited by you · Confirmed record'
-    : story.verification && !story.verification.passed
-      ? 'Needs review · Check flagged details'
-      : 'Confirmed by you · No invented details';
+  const archivalStampLabel = story.isDemo
+    ? 'Fictional demo · Invented details'
+    : story.hasManualEdits
+      ? 'Edited by you · Confirmed record'
+      : story.verification && !story.verification.passed
+        ? 'Needs review · Check flagged details'
+        : 'Confirmed by you · No invented details';
+
+  const demoDisclosure = story.isDemo
+    ? story.demoDisclosure ?? DEMO_STORY_DISCLOSURE
+    : null;
+
+  const showProvenanceLines =
+    !isEditing && !story.hasManualEdits && (story.provenanceLines?.length ?? 0) > 0;
 
   return (
     <main className="story-page-container page-transition">
@@ -147,6 +158,13 @@ export function StoryCardPage({
           <span className="saved-status-pill">
             <BookmarkCheck size={15} />
             <span>{justSavedFeedback ? 'Saved to My Keepsakes' : 'In My Keepsakes'}</span>
+          </span>
+        )}
+
+        {story.isDemo && (
+          <span className="demo-status-pill">
+            <Info size={15} />
+            <span>Fictional demo card</span>
           </span>
         )}
       </div>
@@ -173,15 +191,39 @@ export function StoryCardPage({
 
               <h1 className="story-card-title">{story.title}</h1>
 
+              {demoDisclosure && (
+                <p className="story-demo-disclosure" id="story-demo-disclosure">
+                  <Info size={15} />
+                  <span>{demoDisclosure}</span>
+                </p>
+              )}
+
               {story.introduction && (
                 <p className="story-card-intro">{story.introduction}</p>
               )}
 
-              <div className="story-prose">
-                {paragraphs.map((para, idx) => (
-                  <p key={idx}>{para}</p>
-                ))}
-              </div>
+              {showProvenanceLines ? (
+                <ol className="story-provenance-list" aria-label="Story lines with provenance labels">
+                  {story.provenanceLines?.map((line) => (
+                    <li key={line.label} className="story-provenance-line">
+                      <span
+                        className={`provenance-label provenance-${line.label
+                          .toLowerCase()
+                          .replace(/\s+/g, '-')}`}
+                      >
+                        {line.label}
+                      </span>
+                      <p>{line.text}</p>
+                    </li>
+                  ))}
+                </ol>
+              ) : (
+                <div className="story-prose">
+                  {paragraphs.map((para, idx) => (
+                    <p key={idx}>{para}</p>
+                  ))}
+                </div>
+              )}
 
               <footer className="story-index-footer" aria-label="Story details">
                 <div>
@@ -452,7 +494,9 @@ export function StoryCardPage({
       )}
 
       <p className="grounding-note" id="story-grounding-note">
-        {story.hasManualEdits
+        {demoDisclosure
+          ? demoDisclosure
+          : story.hasManualEdits
           ? 'Edited by you. Your own words are kept exactly as you wrote them.'
           : story.verification?.passed
             ? 'Every name, place, and date in this story is traced to something you said. You can edit any line before or after saving.'

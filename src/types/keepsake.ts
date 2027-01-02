@@ -167,6 +167,13 @@ export interface EngineActionResult<T> {
   fallbackNotice?: string;
 }
 
+export type StoryProvenanceLabel = 'Interview' | 'Photo' | 'User note';
+
+export interface StoryProvenanceLine {
+  label: StoryProvenanceLabel;
+  text: string;
+}
+
 export interface KeepsakeStory {
   id: string;
   objectId: string;
@@ -186,6 +193,12 @@ export interface KeepsakeStory {
   verification?: StoryVerificationResult;
   cloudImageKey?: string;
   cloudSyncedAt?: string;
+  /** True for the static preloaded example card (no interview or AI call). */
+  isDemo?: boolean;
+  /** Exact honesty disclosure that a fictional demo card must display. */
+  demoDisclosure?: string;
+  /** Optional per-line provenance labels shown instead of plain prose. */
+  provenanceLines?: StoryProvenanceLine[];
 }
 
 export interface StoryEngineProvider {
