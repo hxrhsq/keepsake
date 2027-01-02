@@ -1,13 +1,24 @@
 import type {
-  ConfirmedMemoryRecord,
-  ConversationMemoryState,
   ConversationMessage,
   KeepsakeObject,
+  KeepsakeStory,
   ObjectArchetype,
 } from '../../src/types/keepsake';
+import { parsePhotoObservations, usablePhotoObservations } from '../../src/services/photoObservations';
+import type { PhotoMimeType } from './storyModelAdapter';
+import type { CheckReason } from '../../src/services/ownerWords';
 
 export const MAX_BODY_BYTES = 64 * 1024; // 64 KB cap per request
+/** Decoded size cap for a photo sent for analysis. The browser sends about 100 to 300 KB. */
+export const MAX_ANALYSIS_PHOTO_BYTES = 512 * 1024;
+const MAX_ANALYSIS_BASE64_CHARS = Math.ceil(MAX_ANALYSIS_PHOTO_BYTES / 3) * 4;
+/** Only the photo analysis route may exceed MAX_BODY_BYTES: one base64 photo plus 4 KB of JSON. */
+export const MAX_PHOTO_BODY_BYTES = MAX_ANALYSIS_BASE64_CHARS + 4 * 1024;
 export const MAX_MESSAGES = 40;
+/** Saving sends the whole conversation once, and no AI reads it. A DynamoDB item holds 400 KB. */
+export const MAX_SAVE_BODY_BYTES = 350 * 1024;
+export const MAX_SAVED_MESSAGES = 400;
+const MAX_EARLIER_WORDS_CHARS = 16 * 1024;
 export const MAX_MESSAGE_CHARS = 2000;
 export const MAX_OBJECT_NAME_CHARS = 100;
 
@@ -31,18 +42,15 @@ export interface ValidatedOpeningRequest {
 export interface ValidatedReplyRequest {
   object: KeepsakeObject;
   messages: ConversationMessage[];
-  memoryState?: ConversationMemoryState;
+  /** What the owner said before these messages. Only for checking answers. */
+  earlierOwnerWords: string;
   language: string;
 }
 
-export interface ValidatedExtractRequest {
+export interface ValidatedStoryRequest {
   object: KeepsakeObject;
+  /** From the owner only. */
   messages: ConversationMessage[];
-}
-
-export interface ValidatedSynthesizeRequest {
-  object: KeepsakeObject;
-  memoryRecord: ConfirmedMemoryRecord;
 }
 
 export class RequestValidationError extends Error {
@@ -55,12 +63,15 @@ export class RequestValidationError extends Error {
   }
 }
 
-export function parseAndCheckBodySize(rawBody: string | undefined | null): Record<string, unknown> {
+export function parseAndCheckBodySize(
+  rawBody: string | undefined | null,
+  maxBytes = MAX_BODY_BYTES
+): Record<string, unknown> {
   if (!rawBody || !rawBody.trim()) {
     throw new RequestValidationError('Request body is required.', 400);
   }
   const byteLength = new TextEncoder().encode(rawBody).length;
-  if (byteLength > MAX_BODY_BYTES) {
+  if (byteLength > maxBytes) {
     throw new RequestValidationError('Request payload exceeds allowed size limit.', 413);
   }
   try {
@@ -104,12 +115,12 @@ function validateObjectField(input: unknown): KeepsakeObject {
   };
 }
 
-function validateMessagesField(input: unknown): ConversationMessage[] {
+function validateMessagesField(input: unknown, maxMessages = MAX_MESSAGES): ConversationMessage[] {
   if (!Array.isArray(input) || input.length === 0) {
     throw new RequestValidationError('At least one conversation message is required.', 400);
   }
-  if (input.length > MAX_MESSAGES) {
-    throw new RequestValidationError(`Conversation exceeds maximum length (${MAX_MESSAGES} messages).`, 400);
+  if (input.length > maxMessages) {
+    throw new RequestValidationError(`Conversation exceeds maximum length (${maxMessages} messages).`, 400);
   }
 
   const validated: ConversationMessage[] = [];
@@ -137,14 +148,81 @@ function validateMessagesField(input: unknown): ConversationMessage[] {
         ? rec.timestamp.trim().slice(0, 40)
         : new Date().toISOString();
 
-    validated.push({ id, sender, text, timestamp });
+    const photoObservationIds = Array.isArray(rec.photoObservationIds)
+      ? rec.photoObservationIds
+          .filter((v): v is string => typeof v === 'string' && /^[a-zA-Z0-9_-]{1,40}$/.test(v))
+          .slice(0, 8)
+      : undefined;
+
+    validated.push({
+      id,
+      sender,
+      text,
+      timestamp,
+      ...(photoObservationIds ? { photoObservationIds } : {}),
+    });
   }
   return validated;
 }
 
+/**
+ * Only the interview routes may see photo details. The story route uses
+ * validateObjectField alone, so a detail cannot be mistaken for the owner's words.
+ */
+function validateInterviewObject(input: unknown): KeepsakeObject {
+  const object = validateObjectField(input);
+  const observations = parsePhotoObservations((input as Record<string, unknown>).photoObservations);
+  return observations
+    ? { ...object, photoObservations: usablePhotoObservations(observations) }
+    : object;
+}
+
+export interface ValidatedPhotoObserveRequest {
+  objectName: string;
+  image: { mimeType: PhotoMimeType; base64: string };
+}
+
+function sniffImageType(bytes: Buffer): PhotoMimeType | null {
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+  if (bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) return 'image/png';
+  if (bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP') {
+    return 'image/webp';
+  }
+  return null;
+}
+
+export function validatePhotoObserveRequest(
+  body: Record<string, unknown>
+): ValidatedPhotoObserveRequest {
+  const { name } = validateObjectField(body.object);
+  const image =
+    body.image && typeof body.image === 'object' ? (body.image as Record<string, unknown>) : {};
+  const mimeType = typeof image.mimeType === 'string' ? image.mimeType.toLowerCase() : '';
+  if (!PHOTO_TYPES.has(mimeType)) {
+    throw new RequestValidationError('Only JPEG, PNG or WebP photos can be analysed.', 415);
+  }
+  const base64 = typeof image.data === 'string' ? image.data : '';
+  if (base64.length > MAX_ANALYSIS_BASE64_CHARS) {
+    throw new RequestValidationError('Photo exceeds the allowed size for analysis.', 413);
+  }
+  const bytes = Buffer.from(base64, 'base64');
+  // Buffer ignores invalid characters, so a round trip proves the input was clean base64.
+  if (bytes.length === 0 || bytes.toString('base64') !== base64) {
+    throw new RequestValidationError('Photo data must be valid base64.', 400);
+  }
+  // Base64 length is rounded up to a multiple of four, so it alone is off by two bytes.
+  if (bytes.length > MAX_ANALYSIS_PHOTO_BYTES) {
+    throw new RequestValidationError('Photo exceeds the allowed size for analysis.', 413);
+  }
+  if (sniffImageType(bytes) !== mimeType) {
+    throw new RequestValidationError('Photo content does not match its declared type.', 415);
+  }
+  return { objectName: name, image: { mimeType: mimeType as PhotoMimeType, base64 } };
+}
+
 export function validateOpeningRequest(body: Record<string, unknown>): ValidatedOpeningRequest {
   return {
-    object: validateObjectField(body.object),
+    object: validateInterviewObject(body.object),
     language:
       typeof body.language === 'string' && body.language.trim()
         ? body.language.trim().slice(0, 40)
@@ -153,20 +231,20 @@ export function validateOpeningRequest(body: Record<string, unknown>): Validated
 }
 
 export function validateReplyRequest(body: Record<string, unknown>): ValidatedReplyRequest {
-  const object = validateObjectField(body.object);
+  const object = validateInterviewObject(body.object);
   const messages = validateMessagesField(body.messages);
   const hasPersonMessage = messages.some((m) => m.sender === 'person');
   if (!hasPersonMessage) {
     throw new RequestValidationError('Reply request must include a user message.', 400);
   }
+  if (messages.at(-1)?.sender !== 'person') {
+    throw new RequestValidationError('The last message must be from the user.', 400);
+  }
 
   return {
     object,
     messages,
-    memoryState:
-      body.memoryState && typeof body.memoryState === 'object'
-        ? (body.memoryState as ConversationMemoryState)
-        : undefined,
+    earlierOwnerWords: boundedString(body.earlierOwnerWords, MAX_EARLIER_WORDS_CHARS, 'earlierOwnerWords'),
     language:
       typeof body.language === 'string' && body.language.trim()
         ? body.language.trim().slice(0, 40)
@@ -174,33 +252,13 @@ export function validateReplyRequest(body: Record<string, unknown>): ValidatedRe
   };
 }
 
-export function validateExtractRequest(body: Record<string, unknown>): ValidatedExtractRequest {
+export function validateSynthesizeRequest(body: Record<string, unknown>): ValidatedStoryRequest {
   const object = validateObjectField(body.object);
-  const messages = validateMessagesField(body.messages);
-  const hasPersonMessage = messages.some((m) => m.sender === 'person');
-  if (!hasPersonMessage) {
-    throw new RequestValidationError('Story extraction requires at least one user message.', 400);
+  const messages = validateMessagesField(body.messages).filter((m) => m.sender === 'person');
+  if (messages.length === 0) {
+    throw new RequestValidationError('A story needs at least one message from the user.', 400);
   }
   return { object, messages };
-}
-
-export function validateSynthesizeRequest(
-  body: Record<string, unknown>
-): ValidatedSynthesizeRequest {
-  const object = validateObjectField(body.object);
-  const rawRecord = body.memoryRecord;
-  if (!rawRecord || typeof rawRecord !== 'object' || Array.isArray(rawRecord)) {
-    throw new RequestValidationError('A Stage A confirmed memoryRecord is required.', 400);
-  }
-  const rec = rawRecord as Record<string, unknown>;
-  if (!Array.isArray(rec.directStatements)) {
-    throw new RequestValidationError('memoryRecord.directStatements must be an array.', 400);
-  }
-
-  return {
-    object,
-    memoryRecord: rawRecord as ConfirmedMemoryRecord,
-  };
 }
 
 // ---------------------------------------------------------------------------
@@ -258,6 +316,77 @@ export interface ValidatedStorySave {
   story: Record<string, unknown>;
 }
 
+function boundedRecords(input: unknown, max: number, field: string): Record<string, unknown>[] | undefined {
+  if (input === undefined || input === null) return undefined;
+  if (
+    !Array.isArray(input) ||
+    input.length > max ||
+    input.some((v) => !v || typeof v !== 'object' || Array.isArray(v))
+  ) {
+    throw new RequestValidationError(`${field} must be a list of up to ${max} items.`, 400);
+  }
+  return input as Record<string, unknown>[];
+}
+
+function oneOf<T extends string>(input: unknown, allowed: readonly T[], field: string): T {
+  const value = allowed.find((v) => v === input);
+  if (!value) throw new RequestValidationError(`${field} is invalid.`, 400);
+  return value;
+}
+
+const MAX_STATEMENTS = 400;
+const CHECK_REASONS: readonly CheckReason[] = [
+  'doubt', 'negation', 'correction', 'several', 'new-words', 'reordered', 'several-quotes',
+];
+
+/**
+ * What the owner settled before the story was written, and the demo labels. A malformed list
+ * is rejected, not dropped: without it the card would quote sentences the owner left out.
+ */
+function validateStorySources(s: Record<string, unknown>): Partial<KeepsakeStory> {
+  const ownerStatements = boundedRecords(s.ownerStatements, MAX_STATEMENTS, 'ownerStatements')?.map((v) => ({
+    id: boundedString(v.id, 120, 'ownerStatements.id', true),
+    source: oneOf(v.source, ['message', 'note', 'edited'], 'ownerStatements.source'),
+    messageId: boundedString(v.messageId, 80, 'ownerStatements.messageId') || undefined,
+    text: boundedString(v.text, MAX_MESSAGE_CHARS, 'ownerStatements.text', true),
+    reasons: Array.isArray(v.reasons) ? CHECK_REASONS.filter((r) => (v.reasons as unknown[]).includes(r)) : [],
+  }));
+  const ownerChoices = boundedRecords(s.ownerChoices, MAX_STATEMENTS, 'ownerChoices')?.map((v) => {
+    const action = oneOf(v.action, ['keep', 'edit', 'leave-out'], 'ownerChoices.action');
+    return {
+      statementId: boundedString(v.statementId, 120, 'ownerChoices.statementId', true),
+      messageId: boundedString(v.messageId, 80, 'ownerChoices.messageId') || undefined,
+      original: boundedString(v.original, MAX_MESSAGE_CHARS, 'ownerChoices.original', true),
+      action,
+      edited:
+        action === 'edit'
+          ? boundedString(v.edited, MAX_MESSAGE_CHARS, 'ownerChoices.edited', true)
+          : undefined,
+    };
+  });
+  const provenanceLines = boundedRecords(s.provenanceLines, 20, 'provenanceLines')?.map((v) => ({
+    label: oneOf(v.label, ['Interview', 'Photo', 'User note'], 'provenanceLines.label'),
+    text: boundedString(v.text, MAX_MESSAGE_CHARS, 'provenanceLines.text', true),
+    sourceMessageId: boundedString(v.sourceMessageId, 80, 'provenanceLines.sourceMessageId') || undefined,
+  }));
+  const before = s.textBeforeEdits === undefined ? undefined : boundedRecords([s.textBeforeEdits], 1, 'textBeforeEdits')?.[0];
+  const textBeforeEdits = before && {
+    objectName: boundedString(before.objectName, MAX_OBJECT_NAME_CHARS, 'textBeforeEdits.objectName'),
+    introduction: boundedString(before.introduction, 1200, 'textBeforeEdits.introduction'),
+    body: boundedString(before.body, 12000, 'textBeforeEdits.body'),
+    hadEarlierEdits: before.hadEarlierEdits === true || undefined,
+  };
+  return {
+    ownerStatements,
+    ownerChoices,
+    ownerNote: boundedString(s.ownerNote, MAX_MESSAGE_CHARS, 'ownerNote') || undefined,
+    provenanceLines,
+    textBeforeEdits,
+    isDemo: s.isDemo === true || undefined,
+    demoDisclosure: boundedString(s.demoDisclosure, 300, 'demoDisclosure') || undefined,
+  };
+}
+
 export function validateStorySaveRequest(body: Record<string, unknown>): ValidatedStorySave {
   const clientId = requireClientId(body.clientId);
   const raw = body.story;
@@ -287,6 +416,8 @@ export function validateStorySaveRequest(body: Record<string, unknown>): Validat
       ? s.engineMode
       : 'contextual-simulation';
 
+  const photoObservations = usablePhotoObservations(parsePhotoObservations(s.photoObservations));
+
   const story: Record<string, unknown> = {
     id: storyId,
     objectId: boundedString(s.objectId, 80, 'objectId'),
@@ -303,7 +434,7 @@ export function validateStorySaveRequest(body: Record<string, unknown>): Validat
     engineMode,
     hasManualEdits: s.hasManualEdits === true,
     conversation: Array.isArray(s.conversation) && s.conversation.length > 0
-      ? validateMessagesField(s.conversation)
+      ? validateMessagesField(s.conversation, MAX_SAVED_MESSAGES)
       : [],
     memoryRecord:
       s.memoryRecord && typeof s.memoryRecord === 'object' && !Array.isArray(s.memoryRecord)
@@ -313,6 +444,8 @@ export function validateStorySaveRequest(body: Record<string, unknown>): Validat
       s.verification && typeof s.verification === 'object' && !Array.isArray(s.verification)
         ? s.verification
         : undefined,
+    photoObservations: photoObservations.length > 0 ? photoObservations : undefined,
+    ...validateStorySources(s),
   };
 
   return { clientId, storyId, story };

@@ -2,7 +2,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createLambdaHandler } from '../backend/src/handler';
-import type { BedrockClientLike } from '../backend/src/bedrockAdapter';
+import type { ModelClient } from '../backend/src/storyModelAdapter';
 
 function collectSourceFiles(dir: string): string[] {
   const entries = readdirSync(dir);
@@ -52,7 +52,7 @@ describe('Security & Backend Request Safety', () => {
     expect(res.statusCode).toBe(200);
     const body = JSON.parse(res.body);
     expect(body).toEqual({ status: 'ok', service: 'keepsake-story-api' });
-    expect(res.body).not.toContain('BEDROCK');
+    expect(res.body).not.toContain('GEMINI');
     expect(res.body).not.toContain('AWS');
     expect(res.body).not.toContain('anthropic');
   });
@@ -94,7 +94,7 @@ describe('Security & Backend Request Safety', () => {
   });
 
   it('executes /reply and hides internal stack traces on model errors', async () => {
-    const okClient: BedrockClientLike = {
+    const okClient: ModelClient = {
       async converse() {
         return JSON.stringify({
           reply: 'A road trip across Oregon sounds unforgettable. Who rode shotgun?',
@@ -124,8 +124,8 @@ describe('Security & Backend Request Safety', () => {
     const parsed = JSON.parse(okRes.body);
     expect(parsed.reply).toContain('Oregon');
 
-    // Failing Bedrock client must not leak internal errors or stack traces
-    const failingClient: BedrockClientLike = {
+    // A failing model client must not leak internal errors or stack traces
+    const failingClient: ModelClient = {
       async converse() {
         throw new Error('AccessDeniedException: arn:aws:iam::123456789012:role/secret');
       },
@@ -150,37 +150,13 @@ describe('Security & Backend Request Safety', () => {
     expect(failRes.body).not.toContain('AccessDeniedException');
   });
 
-  it('executes /opening, /story/extract, and /story/synthesize end-to-end and enforces rate limits', async () => {
+  it('executes /opening and /story/synthesize end-to-end and enforces rate limits', async () => {
     const responses = [
       JSON.stringify({
         reply: 'Good morning. How did I find my way to your kitchen table?',
         detected_entities: { people: [], places: [], events: [] },
         emotional_tone: 'warm',
         suggested_follow_up: true,
-      }),
-      JSON.stringify({
-        confirmedPeople: [
-          {
-            value: 'My sister',
-            sourceMessageId: 'm2',
-            excerpt: 'My sister gave you to me in Dublin.',
-            confidence: 'confirmed',
-          },
-        ],
-        confirmedRelationships: [],
-        confirmedLocations: [
-          {
-            value: 'Dublin',
-            sourceMessageId: 'm2',
-            excerpt: 'My sister gave you to me in Dublin.',
-            confidence: 'confirmed',
-          },
-        ],
-        confirmedEvents: [],
-        confirmedDates: [],
-        directStatements: [{ messageId: 'm2', text: 'My sister gave you to me in Dublin.' }],
-        uncertainDetails: [],
-        userCorrections: [],
       }),
       JSON.stringify({
         title: 'The Coffee Mug & Dublin',
@@ -192,7 +168,7 @@ describe('Security & Backend Request Safety', () => {
     ];
 
     let idx = 0;
-    const mockClient: BedrockClientLike = {
+    const mockClient: ModelClient = {
       async converse() {
         return responses[idx++] ?? '{}';
       },
@@ -210,8 +186,8 @@ describe('Security & Backend Request Safety', () => {
     expect(openRes.statusCode).toBe(200);
     expect(JSON.parse(openRes.body).reply).toContain('kitchen table');
 
-    const extractRes = await handler({
-      requestContext: { http: { method: 'POST', path: '/story/extract' } },
+    const synthRes = await handler({
+      requestContext: { http: { method: 'POST', path: '/story/synthesize' } },
       body: JSON.stringify({
         object: { id: 'coffee-mug', name: 'Coffee Mug', archetype: 'mug' },
         messages: [
@@ -220,20 +196,9 @@ describe('Security & Backend Request Safety', () => {
         ],
       }),
     });
-    expect(extractRes.statusCode).toBe(200);
-    const extracted = JSON.parse(extractRes.body);
-    expect(extracted.confirmedLocations[0].value).toBe('Dublin');
-
-    const synthRes = await handler({
-      requestContext: { http: { method: 'POST', path: '/story/synthesize' } },
-      body: JSON.stringify({
-        object: { id: 'coffee-mug', name: 'Coffee Mug', archetype: 'mug' },
-        memoryRecord: extracted,
-      }),
-    });
     expect(synthRes.statusCode).toBe(200);
     const story = JSON.parse(synthRes.body);
-    // Invented Person and Invented City must be stripped by Stage B validator
+    // People and places come from the owner's messages, not from the model
     expect(story.people).toEqual(['My sister']);
     expect(story.places).toEqual(['Dublin']);
 

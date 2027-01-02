@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest';
 import type { ConversationMessage } from '../src/types/keepsake';
 import { ContextualSimulatedEngine } from '../src/services/contextualSimulator';
 import { textContainsPhrase } from '../src/services/evidence';
+import { extractConfirmedMemoryRecord } from '../src/services/memoryExtractor';
+import { splitStorySentences } from '../src/services/sentenceSplitter';
 import { CONVERSATION_SCENARIOS } from './fixtures/conversationScenarios';
 
 /**
  * P1 · Three reference scenarios, run end-to-end through the local engine.
- * (The same fixtures are used against real Bedrock by backend/scripts/bedrock-eval.ts.)
+ * (The same fixtures are used against the real model by backend/scripts/model-eval.ts.)
  */
 describe('P1 · Reference conversation scenarios (Local Simulation Mode)', () => {
   for (const scenario of CONVERSATION_SCENARIOS) {
@@ -29,7 +31,7 @@ describe('P1 · Reference conversation scenarios (Local Simulation Mode)', () =>
         messages.push({ id: `o${i + 1}`, sender: 'object', text: reply, timestamp: '' });
       }
 
-      const record = (await engine.extractConfirmedMemory({ object: scenario.object, messages })).data;
+      const record = extractConfirmedMemoryRecord(messages);
       const confirmedPeople = record.confirmedPeople.map((f) => f.value.toLowerCase());
       const confirmedPlaces = record.confirmedLocations.map((f) => f.value.toLowerCase());
       for (const person of scenario.expectedPeople) expect(confirmedPeople).toContain(person.toLowerCase());
@@ -46,11 +48,18 @@ describe('P1 · Reference conversation scenarios (Local Simulation Mode)', () =>
       }
 
       const story = (await engine.synthesizeStory({ object: scenario.object, messages })).data;
-      const fullText = `${story.title}\n${story.introduction}\n${story.body}`;
-      expect(story.verification?.passed).toBe(true);
+      const said = scenario.userTurns.join('\n');
       for (const forbidden of scenario.forbiddenInStory) {
-        expect(textContainsPhrase(fullText, forbidden)).toBe(false);
+        // The owner's own sentences stay, but a corrected place is not listed on the card.
+        if (!textContainsPhrase(said, forbidden)) {
+          expect(textContainsPhrase(story.body, forbidden)).toBe(false);
+        }
+        expect(textContainsPhrase([story.title, ...story.people, ...story.places].join('\n'), forbidden)).toBe(false);
       }
+      expect(story.title).toBe(`The ${scenario.object.name}`);
+      // Every sentence is there. Short answers share a paragraph.
+      const count = (text: string) => splitStorySentences(text).length;
+      expect(count(story.body)).toBe(scenario.userTurns.reduce((sum, turn) => sum + count(turn), 0));
     });
   }
 

@@ -46,7 +46,6 @@ export const ALLOWED_PHOTO_TYPES: Record<string, string> = {
   'image/png': 'png',
   'image/webp': 'webp',
 };
-export const MAX_PHOTO_BYTES = 2 * 1024 * 1024;
 const UPLOAD_URL_TTL_SECONDS = 300;
 const READ_URL_TTL_SECONDS = 3600;
 
@@ -54,7 +53,7 @@ function randomId(): string {
   return globalThis.crypto.randomUUID();
 }
 
-async function loadModule<T>(name: string): Promise<T> {
+export async function loadModule<T>(name: string): Promise<T> {
   return (await import(/* @vite-ignore */ name)) as T;
 }
 

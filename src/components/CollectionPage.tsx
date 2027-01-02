@@ -1,4 +1,5 @@
-import { Plus } from 'lucide-react';
+import { Info, Plus } from 'lucide-react';
+import { isOnlyObjectName } from '../services/retelling';
 import { formatEditorialDate } from '../services/storage';
 import type { KeepsakeStory } from '../types/keepsake';
 
@@ -28,7 +29,7 @@ export function CollectionPage({
           </p>
           {cloudSynced && (
             <p className="grounding-note" style={{ marginTop: '0.35rem', textAlign: 'left' }}>
-              Synced to your cloud archive for this browser.
+              Synced to your cloud copy for this browser.
             </p>
           )}
         </div>
@@ -73,8 +74,14 @@ export function CollectionPage({
               <div className="archive-card-photo">
                 <img src={story.imageUrl} alt={story.objectName} loading="lazy" />
               </div>
+              {story.isDemo && (
+                <span className="demo-status-pill archive-card-demo">
+                  <Info size={14} aria-hidden="true" />
+                  <span>Fictional demo</span>
+                </span>
+              )}
               <div className="archive-card-kicker">
-                <span>{story.objectName}</span>
+                {!isOnlyObjectName(story.title, story.objectName) && <span>{story.objectName}</span>}
                 <span>{formatEditorialDate(story.createdAt)}</span>
               </div>
               <h2 className="archive-card-title">{story.title}</h2>

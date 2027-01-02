@@ -9,7 +9,7 @@
 
 import { KNOWN_PLACES } from './memoryExtractor';
 
-const STOPWORDS = new Set([
+export const STOPWORDS = new Set([
   'a', 'an', 'the', 'and', 'or', 'but', 'so', 'if', 'of', 'to', 'in', 'on', 'at', 'by', 'for',
   'with', 'from', 'into', 'onto', 'over', 'under', 'up', 'down', 'out', 'off', 'about', 'as',
   'is', 'am', 'are', 'was', 'were', 'be', 'been', 'being', 'it', 'its', "it's", 'this', 'that',
@@ -38,7 +38,8 @@ const NARRATIVE_GLUE = new Set([
   'yet', 'detail', 'details', 'chapter', 'place', 'carried', 'quiet', 'quietly',
 ]);
 
-const IRREGULAR_FORMS: Record<string, string> = {
+/** A Map, because a plain object also answers to words such as "constructor". */
+const IRREGULAR_FORMS = new Map(Object.entries({
   felt: 'feel',
   feeling: 'feel',
   cried: 'cry',
@@ -68,7 +69,7 @@ const IRREGULAR_FORMS: Record<string, string> = {
   mum: 'mom',
   mother: 'mom',
   father: 'dad',
-};
+}));
 
 export function normalizeForEvidence(text: string): string {
   return text
@@ -84,7 +85,8 @@ export function normalizeForEvidence(text: string): string {
 
 export function stemWord(word: string): string {
   let w = word.toLowerCase().replace(/'s$/, '');
-  if (IRREGULAR_FORMS[w]) return IRREGULAR_FORMS[w];
+  const irregular = IRREGULAR_FORMS.get(w);
+  if (irregular) return irregular;
   if (/^\d+s?$/.test(w)) return w.replace(/s$/, '');
   if (w.length > 4) {
     if (/(?:ies|ied)$/.test(w)) {
@@ -104,7 +106,7 @@ export function stemWord(word: string): string {
     w = w.slice(0, -1);
   }
   if (w.length > 3 && w.endsWith('e')) w = w.slice(0, -1);
-  return IRREGULAR_FORMS[w] ?? w;
+  return IRREGULAR_FORMS.get(w) ?? w;
 }
 
 /** Stemmed, meaningful tokens (no stopwords, no narrative glue). */
@@ -207,26 +209,6 @@ export function relationshipGroupsIn(text: string): Set<string> {
   return groups;
 }
 
-const EMOTION_TERMS = [
-  'felt', 'feel', 'feeling', 'happy', 'happiness', 'sad', 'sadness', 'cried', 'cry', 'tears',
-  'heartbroken', 'heartbreak', 'joy', 'joyful', 'grateful', 'gratitude', 'proud', 'pride',
-  'nostalgic', 'nostalgia', 'love', 'loved', 'miss', 'missed', 'smile', 'smiled', 'laugh',
-  'laughed', 'laughing', 'grief', 'grieve', 'lonely', 'angry', 'scared', 'afraid', 'excited',
-  'thrilled', 'devastated', 'overjoyed', 'tender', 'ache', 'longing', 'bittersweet',
-];
-
-export const EMOTION_STEMS = new Set(EMOTION_TERMS.map((t) => stemWord(t)));
-
-export function emotionStemsIn(text: string): string[] {
-  const found: string[] = [];
-  for (const word of normalizeForEvidence(text).split(' ')) {
-    if (!word) continue;
-    const stem = stemWord(word);
-    if (EMOTION_STEMS.has(stem) && !found.includes(stem)) found.push(stem);
-  }
-  return found;
-}
-
 export function knownPlacesIn(text: string): string[] {
   const found: string[] = [];
   for (const place of KNOWN_PLACES) {
@@ -237,9 +219,4 @@ export function knownPlacesIn(text: string): string[] {
 
 export function numbersIn(text: string): string[] {
   return Array.from(new Set(text.match(/\b\d+(?:s)?\b/g) ?? [])).map((n) => n.replace(/s$/, ''));
-}
-
-/** Drops a leading possessive like "my"/"our" so "my dad" and "dad" compare equal. */
-export function stripPossessive(value: string): string {
-  return normalizeForEvidence(value).replace(/^(?:my|our|the|a|an)\s+/, '');
 }

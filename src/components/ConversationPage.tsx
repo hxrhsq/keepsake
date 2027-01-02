@@ -1,16 +1,33 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, BookOpen, Feather, Send } from 'lucide-react';
+import { ArrowLeft, BookOpen, Eye, Feather, Send } from 'lucide-react';
+import { REPLACE_EDITS_NOTICE } from '../services/beforeWeWrite';
 import type {
   ConversationMessage,
   EngineExecutionMode,
   KeepsakeObject,
 } from '../types/keepsake';
+import { usablePhotoObservations } from '../services/photoObservations';
+import { DemoDisclosure } from './DemoDisclosure';
 
 interface ConversationPageProps {
   object: KeepsakeObject;
   messages: ConversationMessage[];
   isObjectThinking: boolean;
   isSynthesizing: boolean;
+  isLookingAtPhoto: boolean;
+  /** Describes who receives the user's answers, or null when nothing leaves the browser. */
+  aiRecipient: string | null;
+  /** What the recipient does with the data. */
+  dataNotice: string;
+  /**
+   * What the user must first be told about: the photo and their words, only their words, or
+   * that what they said earlier would be sent too.
+   */
+  openNotice: 'photo' | 'words' | 'earlier-words' | null;
+  onAnswerNotice: (answer: 'with-photo' | 'without-photo' | 'without-ai') => void;
+  /** Set while the conversation belongs to a made-up example. */
+  demoDisclosure: string | null;
+  onReviewPhotoDetail: (id: string, status: 'confirmed' | 'dismissed') => void;
   activeEngineMode: EngineExecutionMode;
   calmNotice: string | null;
   hasExistingDraft: boolean;
@@ -27,9 +44,32 @@ function getUnobtrusiveModeLabel(mode: EngineExecutionMode): string {
     case 'live-llm':
       return 'AI mode';
     case 'fallback-simulation':
-      return 'Local simulation (fallback)';
+      return 'Not written by AI (fallback)';
     default:
-      return 'Local simulation';
+      return 'Built-in questions';
+  }
+}
+
+function describeNotice(about: 'photo' | 'words' | 'earlier-words', recipient: string | null) {
+  switch (about) {
+    case 'photo':
+      return {
+        text: `This photo will be sent to ${recipient}, so the object can ask about marks and materials it sees. The AI is never asked to identify people. Your answers are sent to it too.`,
+        yes: 'Send photo and start',
+        no: 'Start without the photo',
+      };
+    case 'words':
+      return {
+        text: `The object’s replies are written by ${recipient}. The object’s name, your note and your answers are sent to it.`,
+        yes: 'Start',
+        no: 'Start without AI',
+      };
+    case 'earlier-words':
+      return {
+        text: `From here, the object’s replies and your next card can be written by ${recipient}. Then it also receives your earlier answers and your note, except what you left out. Nothing from this interview is sent unless you choose it here.`,
+        yes: 'Continue with AI',
+        no: 'Continue without AI',
+      };
   }
 }
 
@@ -38,6 +78,13 @@ export function ConversationPage({
   messages,
   isObjectThinking,
   isSynthesizing,
+  isLookingAtPhoto,
+  aiRecipient,
+  dataNotice,
+  openNotice,
+  onAnswerNotice,
+  demoDisclosure,
+  onReviewPhotoDetail,
   activeEngineMode,
   calmNotice,
   hasExistingDraft,
@@ -48,25 +95,35 @@ export function ConversationPage({
   onViewExistingDraft,
   onChangeObject,
 }: ConversationPageProps) {
+  const isNoticeOpen = openNotice !== null;
+  const notice = openNotice && describeNotice(openNotice, aiRecipient);
   const [draftInput, setDraftInput] = useState('');
   const [showOverwritePrompt, setShowOverwritePrompt] = useState(false);
-  const endOfMessagesRef = useRef<HTMLDivElement | null>(null);
+  const composerRef = useRef<HTMLFormElement | null>(null);
+  const hasAnsweredHereRef = useRef(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const userTurnCount = messages.filter((m) => m.sender === 'person').length;
+  const photoDetails = usablePhotoObservations(object.photoObservations);
+  const isComposerDisabled =
+    isObjectThinking || isSynthesizing || isNoticeOpen;
   const canGenerateStory = userTurnCount >= 1 && !isObjectThinking && !isSynthesizing;
 
+  // After each turn the reply box is in view with the new question right above it, ready to type.
+  // Until the first answer the page stays at the top, where the interview is introduced.
   useEffect(() => {
-    endOfMessagesRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [messages.length, isObjectThinking]);
+    if (!hasAnsweredHereRef.current) return;
+    composerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    if (!isComposerDisabled) textareaRef.current?.focus({ preventScroll: true });
+  }, [messages.length, isComposerDisabled]);
 
   const handleSend = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     const trimmed = draftInput.trim();
-    if (!trimmed || isObjectThinking || isSynthesizing) return;
+    if (!trimmed || isComposerDisabled) return;
     setDraftInput('');
+    hasAnsweredHereRef.current = true;
     onSendMessage(trimmed);
-    setTimeout(() => textareaRef.current?.focus(), 20);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -123,17 +180,17 @@ export function ConversationPage({
             onClick={handleRequestGenerateStory}
             title={
               userTurnCount === 0
-                ? 'Share at least one answer before compiling your story card'
-                : 'Compile confirmed details into an archival story card'
+                ? 'Answer at least one question first'
+                : 'You look over your sentences first, then your story is written'
             }
           >
             <Feather size={15} />
             <span>
               {isSynthesizing
-                ? 'Compiling card...'
+                ? 'Writing your story…'
                 : hasExistingDraft
-                  ? 'Recompile Story Card'
-                  : 'Compile Story Card'}
+                  ? 'Write my story again'
+                  : 'Write my story'}
             </span>
           </button>
 
@@ -145,7 +202,7 @@ export function ConversationPage({
               onClick={onViewExistingDraft}
             >
               <BookOpen size={15} />
-              <span>Open Story Card</span>
+              <span>Open my card</span>
             </button>
           )}
         </div>
@@ -153,8 +210,7 @@ export function ConversationPage({
         {showOverwritePrompt && (
           <div className="overwrite-guard-box" role="alert">
             <p>
-              You have manual edits on this story card. Recompiling from the interview will
-              replace them.
+              {REPLACE_EDITS_NOTICE}
             </p>
             <div className="overwrite-guard-actions">
               <button
@@ -186,20 +242,104 @@ export function ConversationPage({
         )}
 
         <p className="rail-truth-note">
-          Only details you confirm here will be included—nothing is invented.
+          {photoDetails.length > 0
+            ? 'Your card is built from what you say here, with photo details kept separate. You can check every line before you keep it.'
+            : 'Your card is built from what you say here. You can check every line before you keep it.'}
         </p>
 
-        <div className="mode-indicator-row" aria-label="Story engine status">
-          <span
-            className={`mode-dot ${activeEngineMode === 'live-llm' ? 'live' : 'sim'}`}
-            aria-hidden="true"
-          />
-          <span>{getUnobtrusiveModeLabel(activeEngineMode)}</span>
-        </div>
+        {/* Before the first message it is not yet decided who asks. In an example nobody did. */}
+        {messages.length > 0 && !isNoticeOpen && !demoDisclosure && (
+          <div className="mode-indicator-row" aria-label="Story engine status">
+            <span
+              className={`mode-dot ${activeEngineMode === 'live-llm' ? 'live' : 'sim'}`}
+              aria-hidden="true"
+            />
+            <span>{getUnobtrusiveModeLabel(activeEngineMode)}</span>
+          </div>
+        )}
       </aside>
 
       <section className="dialogue-sheet" aria-label={`Conversation with ${object.name}`}>
         <div className="dialogue-scroll">
+          <DemoDisclosure text={demoDisclosure} />
+          {/* Waits for the first message: until then the app is still asking who would answer. */}
+          {!aiRecipient && !demoDisclosure && messages.length > 0 && (
+            <p className="ai-disclosure builtin-note" id="builtin-questions-note">
+              The object is asking built-in questions, without live AI. What you write is not sent to
+              an AI. It becomes your card, in your own words.
+            </p>
+          )}
+          {notice && (
+            <section className="photo-panel" aria-labelledby="photo-notice-heading">
+              <h2 id="photo-notice-heading" className="photo-panel-heading">
+                <Eye size={15} aria-hidden="true" />
+                <span>Before we start</span>
+              </h2>
+              <p className="photo-panel-text">
+                {notice.text} {dataNotice}
+              </p>
+              <div className="photo-panel-actions">
+                <button
+                  id="use-photo-btn"
+                  type="button"
+                  className={openNotice === 'earlier-words' ? 'btn-secondary' : 'btn-primary'}
+                  onClick={() => onAnswerNotice(openNotice === 'photo' ? 'with-photo' : 'without-photo')}
+                >
+                  {notice.yes}
+                </button>
+                <button
+                  id="skip-photo-btn"
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => onAnswerNotice(openNotice === 'photo' ? 'without-photo' : 'without-ai')}
+                >
+                  {notice.no}
+                </button>
+              </div>
+            </section>
+          )}
+
+          {photoDetails.length > 0 && (
+            <section className="photo-panel" aria-labelledby="photo-details-heading">
+              <h2 id="photo-details-heading" className="photo-panel-heading">
+                <Eye size={15} aria-hidden="true" />
+                <span>Seen in the photo</span>
+              </h2>
+              <p className="photo-panel-text">
+                An AI noticed these. They are not your words. Mark anything
+                it got wrong to remove it.
+              </p>
+              <ul className="photo-detail-list">
+                {photoDetails.map((o) => (
+                  <li key={o.id} className="photo-detail">
+                    <span className="photo-detail-text">{o.detail}</span>
+                    <span className="photo-detail-actions">
+                      <button
+                        type="button"
+                        className="photo-detail-btn"
+                        aria-label={`Yes, this is there: ${o.detail}`}
+                        aria-pressed={o.status === 'confirmed'}
+                        disabled={isComposerDisabled || o.status === 'confirmed'}
+                        onClick={() => onReviewPhotoDetail(o.id, 'confirmed')}
+                      >
+                        {o.status === 'confirmed' ? 'Confirmed' : "It's there"}
+                      </button>
+                      <button
+                        type="button"
+                        className="photo-detail-btn"
+                        aria-label={`Wrong, remove: ${o.detail}`}
+                        disabled={isComposerDisabled}
+                        onClick={() => onReviewPhotoDetail(o.id, 'dismissed')}
+                      >
+                        Wrong
+                      </button>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
           {messages.map((msg) => (
             <article
               key={msg.id}
@@ -216,14 +356,13 @@ export function ConversationPage({
 
           {isObjectThinking && (
             <div className="thinking-indicator" aria-live="polite">
-              {object.name} is replying...
+              {isLookingAtPhoto ? 'Looking at the photo...' : `${object.name} is replying...`}
             </div>
           )}
 
-          <div ref={endOfMessagesRef} />
         </div>
 
-        <form onSubmit={handleSend} className="dialogue-composer">
+        <form ref={composerRef} onSubmit={handleSend} className="dialogue-composer">
           {calmNotice && (
             <div className="calm-notice-banner" role="status">
               <span>{calmNotice}</span>
@@ -238,6 +377,12 @@ export function ConversationPage({
             </div>
           )}
 
+          {aiRecipient && !isNoticeOpen && (
+            <p id="ai-recipient-note" className="ai-disclosure composer-disclosure">
+              Your answers are sent to {aiRecipient}, which writes the replies. {dataNotice}
+            </p>
+          )}
+
           <div className="composer-row">
             <label
               htmlFor="conversation-reply-input"
@@ -248,17 +393,18 @@ export function ConversationPage({
             <textarea
               ref={textareaRef}
               id="conversation-reply-input"
+              aria-describedby={aiRecipient && !isNoticeOpen ? 'ai-recipient-note' : undefined}
               className="textarea-input"
               rows={2}
               placeholder={
                 userTurnCount === 0
-                  ? 'Type a sentence or a quick detail—or say "I don\'t remember"...'
-                  : 'Add a detail, or compile your card whenever you\'re ready...'
+                  ? 'Your answer, or “I don’t remember”'
+                  : 'Add a detail, or choose “Write my story”'
               }
               value={draftInput}
               onChange={(e) => setDraftInput(e.target.value)}
               onKeyDown={handleKeyDown}
-              disabled={isObjectThinking || isSynthesizing}
+              disabled={isComposerDisabled}
               maxLength={2000}
             />
             <button
@@ -266,7 +412,7 @@ export function ConversationPage({
               type="submit"
               className="btn-primary"
               style={{ padding: '0.82rem 1.15rem', flexShrink: 0 }}
-              disabled={!draftInput.trim() || isObjectThinking || isSynthesizing}
+              disabled={!draftInput.trim() || isComposerDisabled}
               aria-label="Send answer"
             >
               <Send size={16} />

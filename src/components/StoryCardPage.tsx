@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   BookmarkCheck,
@@ -8,18 +8,26 @@ import {
   Info,
   Pencil,
   Printer,
-  ShieldCheck,
   Trash2,
   X,
 } from 'lucide-react';
 import { DEMO_STORY_DISCLOSURE } from '../data/exampleStory';
+import { applyDraft, draftOf, type CardDraft } from '../services/cardDraft';
+import { isOnlyObjectName } from '../services/retelling';
 import { formatEditorialDate } from '../services/storage';
+import { traceStory } from '../services/storyTrace';
 import type { KeepsakeStory } from '../types/keepsake';
+import { StoryProse } from './StoryProse';
 
 interface StoryCardPageProps {
   story: KeepsakeStory;
   isSavedInCollection: boolean;
+  /** The saved version is different from this card. */
+  hasUnsavedChanges?: boolean;
   storageError?: string | null;
+  /** The open edit form, or null. It lives outside this page, so leaving the page cannot lose it. */
+  draft: CardDraft | null;
+  onChangeDraft: (draft: CardDraft | null) => void;
   onUpdateStory: (updated: KeepsakeStory) => void;
   onSaveToCollection: (storyToSave: KeepsakeStory) => void;
   onDeleteFromCollection: (storyId: string) => void;
@@ -30,86 +38,77 @@ interface StoryCardPageProps {
 export function StoryCardPage({
   story,
   isSavedInCollection,
+  hasUnsavedChanges = false,
   storageError,
+  draft = null,
+  onChangeDraft,
   onUpdateStory,
   onSaveToCollection,
   onDeleteFromCollection,
   onReturnToConversation,
   onGoToCollection,
 }: StoryCardPageProps) {
-  const [isEditing, setIsEditing] = useState(false);
-  const [editTitle, setEditTitle] = useState(story.title);
-  const [editObjectName, setEditObjectName] = useState(story.objectName);
-  const [editIntro, setEditIntro] = useState(story.introduction);
-  const [editBody, setEditBody] = useState(story.body);
-  const [editPeopleInput, setEditPeopleInput] = useState(story.people.join(', '));
-  const [editPlacesInput, setEditPlacesInput] = useState(story.places.join(', '));
+  const isEditing = draft !== null;
   const [justSavedFeedback, setJustSavedFeedback] = useState(false);
   const [justCopiedFeedback, setJustCopiedFeedback] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
-  const beginEditing = () => {
-    setEditTitle(story.title);
-    setEditObjectName(story.objectName);
-    setEditIntro(story.introduction);
-    setEditBody(story.body);
-    setEditPeopleInput(story.people.join(', '));
-    setEditPlacesInput(story.places.join(', '));
-    setIsEditing(true);
-  };
+  const beginEditing = () => onChangeDraft(draftOf(story));
 
-  const parseCommaList = (raw: string): string[] =>
-    raw
-      .split(',')
-      .map((item) => item.trim())
-      .filter(Boolean);
-
-  const buildUpdatedStoryObject = (): KeepsakeStory => ({
-    ...story,
-    title: editTitle.trim() || story.title,
-    objectName: editObjectName.trim() || story.objectName,
-    introduction: editIntro.trim(),
-    body: editBody.trim() || story.body,
-    people: parseCommaList(editPeopleInput),
-    places: parseCommaList(editPlacesInput),
-    hasManualEdits: true,
-    updatedAt: new Date().toISOString(),
+  const field = (name: keyof CardDraft) => ({
+    value: draft?.[name] ?? '',
+    onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      if (draft) onChangeDraft({ ...draft, [name]: e.target.value });
+    },
   });
 
-  const handleApplyEdits = (e: React.FormEvent) => {
-    e.preventDefault();
-    const updated = buildUpdatedStoryObject();
-    onUpdateStory(updated);
-    onSaveToCollection(updated);
-    setIsEditing(false);
-    setJustSavedFeedback(true);
-    setTimeout(() => setJustSavedFeedback(false), 3200);
-  };
+  // The button that opened the form is gone while it is open, so focus goes in and comes back.
+  const wasEditing = useRef(false);
+  useEffect(() => {
+    if (isEditing === wasEditing.current) return;
+    wasEditing.current = isEditing;
+    document.getElementById(isEditing ? 'edit-story-title-input' : 'edit-story-btn')?.focus();
+  }, [isEditing]);
 
-  const handleSaveClick = () => {
-    const storyToSave = isEditing ? buildUpdatedStoryObject() : story;
-    if (isEditing) {
-      onUpdateStory(storyToSave);
-      setIsEditing(false);
-    }
+  const save = (storyToSave: KeepsakeStory) => {
     onSaveToCollection(storyToSave);
     setJustSavedFeedback(true);
     setTimeout(() => setJustSavedFeedback(false), 3200);
   };
 
+  const handleApplyEdits = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!draft) return;
+    const updated = applyDraft(draft, story);
+    onUpdateStory(updated);
+    onChangeDraft(null);
+    save(updated);
+  };
+
+  const demoDisclosure = story.isDemo
+    ? story.demoDisclosure ?? DEMO_STORY_DISCLOSURE
+    : null;
+
   const handleCopyStoryText = async () => {
+    const storyText =
+      !story.hasManualEdits && story.provenanceLines?.length
+        ? story.provenanceLines.map((line) => line.text).join('\n\n')
+        : story.body;
     const lines = [
       story.title,
-      `${story.objectName} · ${formatEditorialDate(story.createdAt)}`,
+      isOnlyObjectName(story.title, story.objectName)
+        ? formatEditorialDate(story.createdAt)
+        : `${story.objectName} · ${formatEditorialDate(story.createdAt)}`,
       '',
       story.introduction ? `${story.introduction}\n` : '',
-      story.body,
+      storyText,
       story.people.length > 0 ? `\nPeople: ${story.people.join(', ')}` : '',
       story.places.length > 0 ? `Places: ${story.places.join(', ')}` : '',
-      '\nRecorded in Keepsake — Confirmed by you, no invented details.',
+      `\n${demoDisclosure ?? 'Recorded in Keepsake.'}`,
     ]
       .filter((line, idx, arr) => !(line === '' && arr[idx - 1] === ''))
       .join('\n')
+      .replace(/\n{3,}/g, '\n\n')
       .trim();
 
     try {
@@ -121,25 +120,26 @@ export function StoryCardPage({
     }
   };
 
-  const paragraphs = story.body
-    .split(/\n{2,}/)
-    .map((p) => p.trim())
-    .filter(Boolean);
-
+  const traced = useMemo(() => traceStory(story), [story]);
   const archivalStampLabel = story.isDemo
     ? 'Fictional demo · Invented details'
     : story.hasManualEdits
-      ? 'Edited by you · Confirmed record'
-      : story.verification && !story.verification.passed
-        ? 'Needs review · Check flagged details'
-        : 'Confirmed by you · No invented details';
+      ? 'Edited by you'
+      : traced.hasConversation
+        ? 'Written from your answers'
+        : 'Story card';
 
-  const demoDisclosure = story.isDemo
-    ? story.demoDisclosure ?? DEMO_STORY_DISCLOSURE
-    : null;
-
-  const showProvenanceLines =
-    !isEditing && !story.hasManualEdits && (story.provenanceLines?.length ?? 0) > 0;
+  const groundingNote = [
+    'Keepsake shows the closest thing you said next to each sentence. It can’t tell whether a sentence is right, so please read the whole story.',
+    !story.hasManualEdits && story.verification && !story.verification.passed
+      ? `Details to look at: ${story.verification.issues
+          .slice(0, 4)
+          .map((i) => `“${i.value}”`)
+          .join(', ')}.`
+      : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
 
   return (
     <main className="story-page-container page-transition">
@@ -154,7 +154,14 @@ export function StoryCardPage({
           <span>Return to Conversation</span>
         </button>
 
-        {isSavedInCollection && (
+        {isSavedInCollection && hasUnsavedChanges && (
+          <span className="saved-status-pill is-unsaved" id="unsaved-changes-pill">
+            <Info size={15} aria-hidden="true" />
+            <span>Changes not saved yet</span>
+          </span>
+        )}
+
+        {isSavedInCollection && !hasUnsavedChanges && (
           <span className="saved-status-pill">
             <BookmarkCheck size={15} />
             <span>{justSavedFeedback ? 'Saved to My Keepsakes' : 'In My Keepsakes'}</span>
@@ -180,11 +187,15 @@ export function StoryCardPage({
           {!isEditing ? (
             <>
               <div className="story-meta-kicker">
-                <span>{story.objectName}</span>
-                <span className="meta-dot">·</span>
+                {!isOnlyObjectName(story.title, story.objectName) && (
+                  <>
+                    <span>{story.objectName}</span>
+                    <span className="meta-dot">·</span>
+                  </>
+                )}
                 <span>{formatEditorialDate(story.createdAt)}</span>
                 <span className="archival-verify-stamp" id="story-archival-stamp">
-                  <ShieldCheck size={13} />
+                  <BookOpen size={13} />
                   <span>{archivalStampLabel}</span>
                 </span>
               </div>
@@ -198,32 +209,12 @@ export function StoryCardPage({
                 </p>
               )}
 
-              {story.introduction && (
-                <p className="story-card-intro">{story.introduction}</p>
-              )}
-
-              {showProvenanceLines ? (
-                <ol className="story-provenance-list" aria-label="Story lines with provenance labels">
-                  {story.provenanceLines?.map((line) => (
-                    <li key={line.label} className="story-provenance-line">
-                      <span
-                        className={`provenance-label provenance-${line.label
-                          .toLowerCase()
-                          .replace(/\s+/g, '-')}`}
-                      >
-                        {line.label}
-                      </span>
-                      <p>{line.text}</p>
-                    </li>
-                  ))}
-                </ol>
-              ) : (
-                <div className="story-prose">
-                  {paragraphs.map((para, idx) => (
-                    <p key={idx}>{para}</p>
-                  ))}
-                </div>
-              )}
+              <StoryProse
+                key={`${story.introduction}\n${story.body}`}
+                traced={traced}
+                isDemo={Boolean(story.isDemo)}
+                onEditCard={beginEditing}
+              />
 
               <footer className="story-index-footer" aria-label="Story details">
                 <div>
@@ -238,7 +229,7 @@ export function StoryCardPage({
                     </div>
                   ) : (
                     <div className="index-cell-value" style={{ color: 'var(--ink-muted)' }}>
-                      None mentioned
+                      None listed
                     </div>
                   )}
                 </div>
@@ -255,7 +246,7 @@ export function StoryCardPage({
                     </div>
                   ) : (
                     <div className="index-cell-value" style={{ color: 'var(--ink-muted)' }}>
-                      None mentioned
+                      None listed
                     </div>
                   )}
                 </div>
@@ -283,8 +274,7 @@ export function StoryCardPage({
                     id="edit-story-title-input"
                     type="text"
                     className="text-input"
-                    value={editTitle}
-                    onChange={(e) => setEditTitle(e.target.value)}
+                    {...field('title')}
                     required
                   />
                 </div>
@@ -297,8 +287,7 @@ export function StoryCardPage({
                     id="edit-object-name-input"
                     type="text"
                     className="text-input"
-                    value={editObjectName}
-                    onChange={(e) => setEditObjectName(e.target.value)}
+                    {...field('objectName')}
                     required
                   />
                 </div>
@@ -312,8 +301,7 @@ export function StoryCardPage({
                   id="edit-story-intro-input"
                   type="text"
                   className="text-input"
-                  value={editIntro}
-                  onChange={(e) => setEditIntro(e.target.value)}
+                  {...field('introduction')}
                 />
               </div>
 
@@ -324,8 +312,7 @@ export function StoryCardPage({
                 <textarea
                   id="edit-story-body-input"
                   className="textarea-input story-body-textarea"
-                  value={editBody}
-                  onChange={(e) => setEditBody(e.target.value)}
+                  {...field('body')}
                   required
                 />
               </div>
@@ -340,8 +327,7 @@ export function StoryCardPage({
                     type="text"
                     className="text-input"
                     placeholder="e.g., My dad, My best friend"
-                    value={editPeopleInput}
-                    onChange={(e) => setEditPeopleInput(e.target.value)}
+                    {...field('people')}
                   />
                 </div>
 
@@ -354,8 +340,7 @@ export function StoryCardPage({
                     type="text"
                     className="text-input"
                     placeholder="e.g., California, Big Sur"
-                    value={editPlacesInput}
-                    onChange={(e) => setEditPlacesInput(e.target.value)}
+                    {...field('places')}
                   />
                 </div>
               </div>
@@ -363,21 +348,13 @@ export function StoryCardPage({
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.65rem', marginTop: '0.35rem' }}>
                 <button id="apply-story-edits-btn" type="submit" className="btn-primary">
                   <Check size={16} />
-                  <span>Confirm & Save Card</span>
+                  <span>Save Card</span>
                 </button>
                 <button
                   id="cancel-story-edits-btn"
                   type="button"
                   className="btn-secondary"
-                  onClick={() => {
-                    setEditTitle(story.title);
-                    setEditObjectName(story.objectName);
-                    setEditIntro(story.introduction);
-                    setEditBody(story.body);
-                    setEditPeopleInput(story.people.join(', '));
-                    setEditPlacesInput(story.places.join(', '));
-                    setIsEditing(false);
-                  }}
+                  onClick={() => onChangeDraft(null)}
                 >
                   <X size={15} />
                   <span>Cancel</span>
@@ -407,10 +384,10 @@ export function StoryCardPage({
               id="save-story-btn"
               type="button"
               className="btn-primary"
-              onClick={handleSaveClick}
+              onClick={() => save(story)}
             >
               <BookmarkCheck size={16} />
-              <span>{isSavedInCollection ? 'Save Changes' : 'Confirm & Save Card'}</span>
+              <span>{isSavedInCollection ? 'Save Changes' : 'Save Card'}</span>
             </button>
           )}
 
@@ -494,18 +471,7 @@ export function StoryCardPage({
       )}
 
       <p className="grounding-note" id="story-grounding-note">
-        {demoDisclosure
-          ? demoDisclosure
-          : story.hasManualEdits
-          ? 'Edited by you. Your own words are kept exactly as you wrote them.'
-          : story.verification?.passed
-            ? 'Every name, place, and date in this story is traced to something you said. You can edit any line before or after saving.'
-            : story.verification
-              ? `A few details may not come from your conversation—please review: ${story.verification.issues
-                  .slice(0, 4)
-                  .map((i) => `“${i.value}”`)
-                  .join(', ')}.`
-              : 'Composed strictly from details you shared during your conversation. You can edit any line before or after saving.'}
+        {demoDisclosure ?? groundingNote}
       </p>
     </main>
   );

@@ -7,9 +7,12 @@ welcome.
 
 ## Ground rules
 
-- **Truthfulness first.** Never weaken the evidence checks in
-  `src/services/modelValidation.ts` or `src/services/storyVerifier.ts` to make
+- **Truthfulness first.** Never weaken the checks in `src/services/answerCheck.ts`,
+  `src/services/modelValidation.ts` or `src/services/photoObservations.ts` to make
   output "sound better". A story that invents a name, date, or feeling is a bug.
+- **The owner has the last word.** A sentence they left out on "Before we write" must
+  never reach the AI's story request, the card or anyone else. See
+  `src/services/beforeWeWrite.ts` and its tests.
 - **No secrets in the repo.** API keys belong in Lambda environment variables
   (SAM `NoEcho` parameters) or your shell, never in code, docs, or issues.
 - **Frontend stays key-free.** Nothing secret may be read from `VITE_*`
@@ -22,15 +25,15 @@ npm ci
 npm test          # vitest suite (frontend + backend handler tests)
 npm run lint
 npm run build
+npm --prefix backend ci          # once, for the next command
 npm --prefix backend run build   # typecheck + bundle Lambda handler
 ```
 
 The app runs in Local Simulation Mode with no configuration. To exercise the
 real backend locally, see `docs/AWS_DEPLOYMENT.md` and
-`backend/scripts/local-api.ts`. The model provider is switchable:
-`MODEL_PROVIDER=bedrock` (Amazon Bedrock via IAM) or
-`MODEL_PROVIDER=bailian` (Alibaba Cloud Bailian / Qwen, needs
-`DASHSCOPE_API_KEY` in your environment).
+`backend/scripts/local-api.ts`. The AI is Google Gemini and needs `GEMINI_API_KEY`
+from a project with billing enabled, `GEMINI_PAID_TIER_CONFIRMED=yes` and a daily limit
+such as `AI_DAILY_LIMIT_USD=3`. Without all three, AI is off.
 
 ## Pull requests
 

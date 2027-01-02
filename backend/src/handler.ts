@@ -1,15 +1,15 @@
-import {
-  BedrockStoryModelAdapter,
-  createDefaultBedrockClient,
-  type BedrockClientLike,
-} from './bedrockAdapter';
-import { createBailianClient } from './bailianClient';
+import { StoryModelAdapter, type AiAttempt, type ModelClient } from './storyModelAdapter';
+import { createModelClient } from './modelClient';
+import { ModelProviderError } from './modelProviderError';
+import { createSpendStoreFromEnv } from './spendLimit';
 import { createCloudStorageFromEnv, type CloudStorage } from './storage';
 import {
+  MAX_PHOTO_BODY_BYTES,
+  MAX_SAVE_BODY_BYTES,
   parseAndCheckBodySize,
   RequestValidationError,
-  validateExtractRequest,
   validateOpeningRequest,
+  validatePhotoObserveRequest,
   validatePhotoUploadRequest,
   validateReplyRequest,
   validateStoryDeleteRequest,
@@ -43,16 +43,22 @@ interface RateBucket {
 
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX_REQUESTS = 30;
+/** Photo requests are the largest, and an interview needs only one. */
+const RATE_LIMIT_MAX_PHOTOS = 6;
 const ipBuckets = new Map<string, RateBucket>();
 
-function isRateLimited(sourceIp: string, now = Date.now()): boolean {
-  const existing = ipBuckets.get(sourceIp);
+function isRateLimited(
+  key: string,
+  maxRequests = RATE_LIMIT_MAX_REQUESTS,
+  now = Date.now()
+): boolean {
+  const existing = ipBuckets.get(key);
   if (!existing || existing.resetAt <= now) {
-    ipBuckets.set(sourceIp, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS });
+    ipBuckets.set(key, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS });
     return false;
   }
   existing.count += 1;
-  return existing.count > RATE_LIMIT_MAX_REQUESTS;
+  return existing.count > maxRequests;
 }
 
 function corsHeaders(): Record<string, string> {
@@ -74,33 +80,33 @@ function jsonResponse(statusCode: number, payload: unknown): HttpApiResult {
   };
 }
 
+/** The browser reads this code and uses local simulation instead of retrying. */
+const AI_OFF = { error: 'AI is turned off for this deployment.', code: 'ai_off' };
+
+/** Holds reason codes, never what the user or the model wrote. */
+function logAttempt(attempt: AiAttempt): void {
+  if (attempt.outcome === 'used') return;
+  console.error(JSON.stringify({ event: 'keepsake_ai_attempt', ...attempt }));
+}
+
 /**
- * Factory allowing dependency injection of BedrockClientLike and CloudStorage
- * for automated testing, while defaulting to IAM-authenticated AWS services in Lambda.
+ * Factory allowing dependency injection of ModelClient and CloudStorage
+ * for automated testing, while defaulting to Gemini and IAM-authenticated AWS storage.
  */
 export function createLambdaHandler(deps?: {
-  getClient?: () => Promise<BedrockClientLike>;
+  getClient?: (visitorAddress: string) => Promise<ModelClient | null>;
   getStorage?: () => Promise<CloudStorage | null>;
   enableRateLimit?: boolean;
 }) {
-  let cachedAdapter: BedrockStoryModelAdapter | null = null;
+  const spendStore = createSpendStoreFromEnv(process.env);
   let cachedStorage: CloudStorage | null | undefined;
 
-  const getAdapter = async (): Promise<BedrockStoryModelAdapter> => {
-    if (cachedAdapter) return cachedAdapter;
-    // MODEL_PROVIDER=bailian|bedrock; unset defaults to Bailian when a
-    // DashScope key is configured (Bedrock allowlisting may be pending),
-    // otherwise Bedrock via the Lambda IAM role.
-    const provider = (process.env.MODEL_PROVIDER || '').toLowerCase();
-    const useBailian =
-      provider === 'bailian' || (!provider && !!process.env.DASHSCOPE_API_KEY);
+  /** One per request, because the daily limit also counts by visitor. Null means AI is off. */
+  const adapterFor = async (visitorAddress: string): Promise<StoryModelAdapter | null> => {
     const client = deps?.getClient
-      ? await deps.getClient()
-      : useBailian
-        ? createBailianClient()
-        : await createDefaultBedrockClient(process.env.AWS_REGION);
-    cachedAdapter = new BedrockStoryModelAdapter({ client });
-    return cachedAdapter;
+      ? await deps.getClient(visitorAddress)
+      : createModelClient(process.env, { store: spendStore, visitorAddress });
+    return client && new StoryModelAdapter({ client, onAttempt: logAttempt });
   };
 
   const getStorage = async (): Promise<CloudStorage | null> => {
@@ -119,6 +125,9 @@ export function createLambdaHandler(deps?: {
     // Strip optional stage prefix (e.g., /prod/reply -> /reply)
     const normalizedPath = rawPath.replace(/^\/(?:prod|dev|stage|api)(?=\/)/, '');
 
+    const sourceIp = event.requestContext?.http?.sourceIp || 'unknown';
+    const getAdapter = () => adapterFor(sourceIp);
+
     if (method === 'OPTIONS') {
       return { statusCode: 204, headers: corsHeaders(), body: '' };
     }
@@ -128,23 +137,51 @@ export function createLambdaHandler(deps?: {
       return jsonResponse(200, { status: 'ok', service: 'keepsake-story-api' });
     }
 
+    if (method === 'GET' && normalizedPath === '/ai-service') {
+      // Lets the app say who receives the user's words and photo before sending them.
+      const adapter = await getAdapter().catch(() => null);
+      return jsonResponse(
+        200,
+        adapter ? { available: true, ...adapter.serviceInfo } : { available: false }
+      );
+    }
+
     if (method !== 'POST') {
       return jsonResponse(405, { error: 'Method not allowed.' });
     }
 
     if (deps?.enableRateLimit !== false) {
-      const sourceIp = event.requestContext?.http?.sourceIp || 'unknown';
-      if (isRateLimited(sourceIp)) {
+      if (
+        isRateLimited(sourceIp) ||
+        (normalizedPath === '/photos/observe' &&
+          isRateLimited(`photo:${sourceIp}`, RATE_LIMIT_MAX_PHOTOS))
+      ) {
         return jsonResponse(429, { error: 'Too many requests. Please try again shortly.' });
       }
     }
 
     try {
-      const body = parseAndCheckBodySize(event.body);
+      if (normalizedPath === '/photos/observe') {
+        const req = validatePhotoObserveRequest(
+          parseAndCheckBodySize(event.body, MAX_PHOTO_BODY_BYTES)
+        );
+        const adapter = await getAdapter();
+        if (!adapter?.seesPhotos) {
+          return jsonResponse(200, { available: false, observations: [] });
+        }
+        const observations = await adapter.observePhoto(req);
+        return jsonResponse(200, { available: true, observations });
+      }
+
+      const body = parseAndCheckBodySize(
+        event.body,
+        normalizedPath === '/stories/save' ? MAX_SAVE_BODY_BYTES : undefined
+      );
 
       if (normalizedPath === '/opening') {
         const req = validateOpeningRequest(body);
         const adapter = await getAdapter();
+        if (!adapter) return jsonResponse(503, AI_OFF);
         const result = await adapter.generateOpening(req.object, req.language);
         return jsonResponse(200, result);
       }
@@ -152,20 +189,15 @@ export function createLambdaHandler(deps?: {
       if (normalizedPath === '/reply') {
         const req = validateReplyRequest(body);
         const adapter = await getAdapter();
+        if (!adapter) return jsonResponse(503, AI_OFF);
         const result = await adapter.generateReply(req);
-        return jsonResponse(200, result);
-      }
-
-      if (normalizedPath === '/story/extract') {
-        const req = validateExtractRequest(body);
-        const adapter = await getAdapter();
-        const result = await adapter.extractConfirmedMemory(req);
         return jsonResponse(200, result);
       }
 
       if (normalizedPath === '/story/synthesize') {
         const req = validateSynthesizeRequest(body);
         const adapter = await getAdapter();
+        if (!adapter) return jsonResponse(503, AI_OFF);
         const result = await adapter.synthesizeStory(req);
         return jsonResponse(200, result);
       }
@@ -236,16 +268,20 @@ export function createLambdaHandler(deps?: {
       if (err instanceof RequestValidationError) {
         return jsonResponse(err.statusCode, { error: err.message });
       }
+      const reason = err instanceof ModelProviderError ? err.reason : 'internal_error';
       // Privacy & security: never log user conversation bodies or return stack traces
       console.error(
         JSON.stringify({
           event: 'keepsake_backend_error',
           route: normalizedPath,
           errorName: err instanceof Error ? err.name : 'UnknownError',
+          reason,
+          ...(err instanceof ModelProviderError ? { status: err.status } : {}),
         })
       );
       return jsonResponse(502, {
         error: 'The storytelling service is temporarily unavailable.',
+        code: reason,
       });
     }
   };

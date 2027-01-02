@@ -8,7 +8,8 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "test": "vitest run",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "local:ai": "npm --prefix backend run --silent build:local-ai && node backend/.eval-build/local-ai.mjs"
   },
   "dependencies": {
     "lucide-react": "^1.94.0",
@@ -23,6 +24,7 @@
     "oxlint": "^1.98.0",
     "typescript": "~7.1.2",
     "vite": "^8.4.5",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "yaml": "^2.9.1"
   }
 }

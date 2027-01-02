@@ -101,20 +101,28 @@ textarea {
 .site-header-inner {
   max-width: 1120px;
   margin: 0 auto;
-  padding: 0.95rem 1.25rem;
+  padding: 0.5rem 1rem;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 1rem;
+  gap: 0.5rem;
+}
+
+@media (min-width: 600px) {
+  .site-header-inner {
+    padding: 0.95rem 1.25rem;
+    gap: 1rem;
+  }
 }
 
 .brand-button {
   background: none;
   border: none;
   padding: 0;
+  min-height: 44px;
   cursor: pointer;
   display: inline-flex;
-  align-items: baseline;
+  align-items: center;
   gap: 0.65rem;
   text-align: left;
 }
@@ -134,7 +142,15 @@ textarea {
   font-weight: 400;
 }
 
-@media (min-width: 680px) {
+@media (min-width: 600px) {
+  .brand-button {
+    min-height: 0;
+    align-items: baseline;
+  }
+}
+
+/* Leaves room for three labelled nav links beside the tagline */
+@media (min-width: 760px) {
   .brand-tagline-inline {
     display: inline;
   }
@@ -143,13 +159,21 @@ textarea {
 .header-nav {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.25rem;
+}
+
+@media (min-width: 600px) {
+  .header-nav {
+    gap: 0.5rem;
+  }
 }
 
 .nav-link-btn {
   background: transparent;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
+  min-width: 44px;
+  min-height: 44px;
   padding: 0.42rem 0.65rem;
   font-size: 0.82rem;
   font-weight: 500;
@@ -158,13 +182,35 @@ textarea {
   cursor: pointer;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 0.38rem;
   transition: background-color var(--transition-soft), color var(--transition-soft),
     border-color var(--transition-soft);
 }
 
-@media (min-width: 520px) {
+/* Narrow screens show icons only. The label stays in the DOM as the accessible name. */
+@media (max-width: 599.98px) {
   .nav-link-btn {
+    position: relative;
+  }
+
+  .nav-link-btn svg {
+    width: 19px;
+    height: 19px;
+  }
+
+  .nav-link-btn > span:not(.count-badge) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+@media (min-width: 600px) {
+  .nav-link-btn {
+    min-height: 0;
     padding: 0.48rem 0.8rem;
     font-size: 0.86rem;
     gap: 0.45rem;
@@ -431,11 +477,16 @@ textarea {
 .photo-plate-caption {
   margin-top: 0.6rem;
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: baseline;
-  gap: 0.5rem;
+  gap: 0.1rem 0.5rem;
   font-size: 0.78rem;
   color: var(--ink-secondary);
+}
+
+.photo-plate-caption span {
+  white-space: nowrap;
 }
 
 .photo-plate-caption span:first-child {
@@ -971,13 +1022,6 @@ textarea {
   }
 }
 
-.engine-footnote {
-  font-size: 0.73rem;
-  color: var(--ink-muted);
-  line-height: 1.45;
-  margin: 0.65rem 0 0;
-}
-
 /* Conversation Dialogue Column */
 .dialogue-sheet {
   background-color: var(--bg-card);
@@ -1071,6 +1115,122 @@ textarea {
   padding-left: 1.1rem;
 }
 
+/* Photo notice and details seen in the photo */
+.photo-panel {
+  padding: 0.95rem 1.05rem;
+  background-color: var(--bg-paper);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-md);
+}
+
+.photo-panel-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.photo-panel-text {
+  margin: 0.3rem 0 0;
+  font-size: 0.82rem;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+}
+
+.photo-panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-top: 0.85rem;
+}
+
+.photo-detail-list {
+  list-style: none;
+  margin: 0.6rem 0 0;
+  padding: 0;
+}
+
+.photo-detail {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem 0.9rem;
+  padding: 0.4rem 0;
+  border-top: 1px solid var(--border-hairline);
+}
+
+.photo-detail-text {
+  font-size: 0.9rem;
+  line-height: 1.45;
+  color: var(--ink-primary);
+  overflow-wrap: anywhere;
+}
+
+.photo-detail-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 0.25rem;
+}
+
+.photo-detail-btn {
+  min-height: 36px;
+  padding: 0.3rem 0.6rem;
+  background: none;
+  border: none;
+  border-radius: var(--radius-sm);
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--accent-terracotta);
+  cursor: pointer;
+}
+
+.photo-detail-btn:hover:not(:disabled) {
+  background-color: var(--accent-terracotta-soft);
+}
+
+.photo-detail-btn:disabled {
+  color: var(--ink-muted);
+  cursor: default;
+}
+
+.ai-disclosure {
+  max-width: 660px;
+  margin: 0 0 0.85rem;
+  font-size: 0.86rem;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+}
+
+.ai-disclosure.composer-disclosure {
+  max-width: none;
+  margin: 0 0 0.7rem;
+  font-size: 0.78rem;
+}
+
+.photo-analysis-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  max-width: 660px;
+  margin: 0 0 1.5rem;
+  font-size: 0.86rem;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+  cursor: pointer;
+}
+
+.photo-analysis-choice input {
+  width: 18px;
+  height: 18px;
+  margin: 0.1rem 0 0;
+  flex-shrink: 0;
+  accent-color: var(--accent-terracotta);
+}
+
 /* Composer Footer */
 .dialogue-composer {
   border-top: 1px solid var(--border-hairline);
@@ -1078,27 +1238,13 @@ textarea {
   background-color: rgba(246, 242, 234, 0.55);
   border-bottom-left-radius: var(--radius-md);
   border-bottom-right-radius: var(--radius-md);
+  scroll-margin-bottom: 1rem;
 }
 
 @media (min-width: 680px) {
   .dialogue-composer {
     padding: 1.25rem 2rem 1.4rem;
   }
-}
-
-.composer-ready-banner {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  margin-bottom: 0.85rem;
-  padding: 0.65rem 0.9rem;
-  background-color: var(--accent-olive-soft);
-  border: 1px solid rgba(84, 96, 72, 0.18);
-  border-radius: var(--radius-sm);
-  font-size: 0.84rem;
-  color: var(--ink-primary);
 }
 
 .composer-row {
@@ -1166,6 +1312,7 @@ textarea {
 
 .story-photo-mat img {
   width: 100%;
+  aspect-ratio: auto 4 / 3; /* reserves space until the photo's own ratio is known */
   max-height: 430px;
   object-fit: cover;
   border-radius: 2px;
@@ -1303,6 +1450,42 @@ textarea {
   background-color: var(--accent-olive-soft);
   padding: 0.45rem 0.85rem;
   border-radius: var(--radius-sm);
+}
+
+.saved-status-pill.is-unsaved {
+  color: var(--accent-terracotta);
+  background-color: var(--accent-terracotta-soft);
+}
+
+.unsaved-dialog {
+  width: min(28rem, calc(100vw - 2rem));
+  padding: 1.5rem;
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-card);
+  color: var(--ink-primary);
+}
+
+.unsaved-dialog::backdrop {
+  background-color: rgba(35, 31, 28, 0.45);
+}
+
+.unsaved-dialog h2 {
+  margin: 0 0 0.5rem;
+  font-family: var(--font-serif);
+  font-size: 1.4rem;
+  font-weight: 500;
+}
+
+.unsaved-dialog p {
+  margin: 0 0 1.2rem;
+  color: var(--ink-secondary);
+}
+
+.unsaved-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
 }
 
 /* Story Edit Form */
@@ -1583,6 +1766,7 @@ textarea {
   .site-footer,
   .story-top-bar,
   .story-action-bar,
+  .app-notice,
   .error-banner {
     display: none !important;
   }
@@ -1671,6 +1855,12 @@ textarea {
   border-radius: var(--radius-sm);
 }
 
+/* The card is a button, so the pill keeps to its own line. */
+.archive-card-demo {
+  align-self: flex-start;
+  margin-bottom: 0.7rem;
+}
+
 .story-demo-disclosure {
   display: flex;
   align-items: flex-start;
@@ -1691,49 +1881,48 @@ textarea {
   color: var(--accent-terracotta);
 }
 
-.story-provenance-list {
-  list-style: none;
+.not-ai-card-note {
+  max-width: 720px;
+  margin: 24px auto 0;
+  padding: 0 24px;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  text-align: center;
+}
+
+@media print {
+  .not-ai-card-note {
+    margin-top: 0;
+  }
+}
+
+.app-notice {
+  width: min(720px, 100% - 2.5rem);
+  margin: 16px auto 0;
+}
+
+/* When the label does not fit beside the date, it starts at the left like everything else. */
+@media (max-width: 679px) {
+  .archival-verify-stamp {
+    margin-left: 0;
+  }
+}
+
+/* Side by side, the reply box would be too narrow for its own hint. */
+@media (max-width: 480px) {
+  .composer-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
+/* Only in the local AI mode; see docs/LOCAL_AI.md. */
+.local-ai-bar {
   margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1.35rem;
-  font-family: var(--font-serif);
-  font-size: 1.15rem;
-  line-height: 1.75;
-  color: var(--ink-primary);
-}
-
-.story-provenance-line {
-  display: flex;
-  flex-direction: column;
-  gap: 0.3rem;
-  padding-left: 0.9rem;
-  border-left: 2px solid var(--border-hairline);
-}
-
-.story-provenance-line p {
-  margin: 0;
-}
-
-.provenance-label {
-  align-self: flex-start;
-  font-family: var(--font-sans);
-  font-size: 0.68rem;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--ink-muted);
-  background-color: var(--bg-linen);
-  border: 1px solid var(--border-hairline);
-  border-radius: 4px;
-  padding: 0.12rem 0.45rem;
-}
-
-.provenance-photo {
-  color: var(--accent-olive);
-}
-
-.provenance-user-note {
-  color: var(--accent-terracotta);
+  padding: 6px 16px;
+  background: #7a2e1d;
+  color: #fff;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  text-align: center;
 }

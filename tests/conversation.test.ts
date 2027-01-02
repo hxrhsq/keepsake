@@ -3,12 +3,9 @@ import { SAMPLE_OBJECTS } from '../src/data/sampleObjects';
 import { CALM_FALLBACK_NOTICE, ResilientStoryEngine } from '../src/services/aiEngine';
 import { ContextualSimulatedEngine } from '../src/services/contextualSimulator';
 import { buildConversationMemoryState } from '../src/services/memoryExtractor';
-import {
-  containsFabricatedObjectMemoryClaim,
-  validateConversationModelOutput,
-} from '../src/services/modelValidation';
 import { buildObjectCharacterSystemPrompt } from '../src/services/promptArchitecture';
 import type { ConversationMessage } from '../src/types/keepsake';
+import { GEMINI } from './fixtures/aiService';
 
 const oldCamera = SAMPLE_OBJECTS[0];
 const leatherJacket = SAMPLE_OBJECTS[1];
@@ -106,7 +103,7 @@ describe('Conversation Memory & Context Continuity', () => {
       expect(payload.object.archetype).toBe('jacket');
       expect(payload.object.personalityTraits).toContain('confident');
       expect(payload.messages).toHaveLength(2);
-      expect(payload.memoryState.entitiesConfirmed.places[0].value).toBe('Chicago');
+      expect(payload).not.toHaveProperty('memoryState');
 
       return new Response(
         JSON.stringify({
@@ -120,6 +117,7 @@ describe('Conversation Memory & Context Continuity', () => {
     });
 
     const engine = new ResilientStoryEngine({
+      disclosedService: GEMINI,
       apiBaseUrl: 'https://api.example.com/prod',
       fetchImpl: mockFetch as unknown as typeof fetch,
       simulatorDelayMs: 0,
@@ -139,6 +137,7 @@ describe('Conversation Memory & Context Continuity', () => {
   it('triggers graceful fallback with calm notice when remote AI fails, times out, or returns malformed JSON', async () => {
     const failingFetch = vi.fn(async () => new Response('Internal Server Error', { status: 500 }));
     const engine = new ResilientStoryEngine({
+      disclosedService: GEMINI,
       apiBaseUrl: 'https://api.example.com/prod',
       fetchImpl: failingFetch as unknown as typeof fetch,
       simulatorDelayMs: 0,
@@ -157,6 +156,7 @@ describe('Conversation Memory & Context Continuity', () => {
     // Also test malformed JSON response triggers fallback
     const malformedFetch = vi.fn(async () => new Response('not-json {{{', { status: 200 }));
     const engine2 = new ResilientStoryEngine({
+      disclosedService: GEMINI,
       apiBaseUrl: 'https://api.example.com/prod',
       fetchImpl: malformedFetch as unknown as typeof fetch,
       simulatorDelayMs: 0,
@@ -175,6 +175,7 @@ describe('Conversation Memory & Context Continuity', () => {
         })
     );
     const timeoutEngine = new ResilientStoryEngine({
+      disclosedService: GEMINI,
       apiBaseUrl: 'https://api.example.com/prod',
       timeoutMs: 25,
       fetchImpl: hangingFetch as unknown as typeof fetch,
@@ -186,25 +187,12 @@ describe('Conversation Memory & Context Continuity', () => {
     expect(res3.data.reply).toContain('Oregon');
   });
 
-  it('rejects fabricated object memory claims about unmentioned places and builds grounded system prompts', () => {
-    const transcript = 'I bought you at a flea market in Austin.';
-    const fabricated = 'I remember the night we went to Paris together in the rain.';
-    expect(containsFabricatedObjectMemoryClaim(fabricated, transcript)).toBe(true);
-    expect(
-      validateConversationModelOutput(
-        JSON.stringify({
-          reply: fabricated,
-          detected_entities: { people: [], places: ['Paris'], events: [] },
-          emotional_tone: 'nostalgic',
-          suggested_follow_up: false,
-        }),
-        transcript
-      )
-    ).toBeNull();
-
-    const prompt = buildObjectCharacterSystemPrompt({ object: oldCamera });
+  it('gives the prompt the object, its personality and the owner’s note', () => {
+    const prompt = buildObjectCharacterSystemPrompt({
+      object: { ...oldCamera, userDescription: 'It was on my desk for years.' },
+    });
     expect(prompt).toContain('Old Camera');
     expect(prompt).toContain('curious, observant, adventurous');
-    expect(prompt).toContain('NEVER claim to remember an event the user has not explicitly described');
+    expect(prompt).toContain('It was on my desk for years.');
   });
 });

@@ -6,14 +6,32 @@ import {
   SAMPLE_OBJECTS,
   WESTERN_OBJECT_SUGGESTIONS,
 } from '../data/sampleObjects';
+import {
+  canSeePhotos,
+  describeAiService,
+  isNamedService,
+  type AiServiceStatus,
+} from '../services/aiService';
 import type { KeepsakeObject } from '../types/keepsake';
 import { processUploadedObjectImage } from '../utils/imageUpload';
 
 interface ChooseObjectPageProps {
-  onSelectObject: (object: KeepsakeObject) => void;
+  /** Who would receive what the user types here. Undefined while asking the backend. */
+  aiService: AiServiceStatus | undefined;
+  /** Whether the object may look at its photo. Kept for the whole visit. */
+  analyzePhoto: boolean;
+  onChangeAnalyzePhoto: (analyze: boolean) => void;
+  /** `usePhoto` stays undefined when this page could not show the photo notice. */
+  onSelectObject: (object: KeepsakeObject, usePhoto?: boolean) => void;
 }
 
-export function ChooseObjectPage({ onSelectObject }: ChooseObjectPageProps) {
+export function ChooseObjectPage({
+  aiService,
+  analyzePhoto,
+  onChangeAnalyzePhoto,
+  onSelectObject,
+}: ChooseObjectPageProps) {
+  const usePhoto = canSeePhotos(aiService) ? analyzePhoto : undefined;
   const [customName, setCustomName] = useState('');
   const [customDescription, setCustomDescription] = useState('');
   const [uploadedPhoto, setUploadedPhoto] = useState<string | null>(null);
@@ -67,7 +85,7 @@ export function ChooseObjectPage({ onSelectObject }: ChooseObjectPageProps) {
       isCustom: true,
     };
 
-    onSelectObject(customObject);
+    onSelectObject(customObject, usePhoto);
   };
 
   return (
@@ -80,6 +98,28 @@ export function ChooseObjectPage({ onSelectObject }: ChooseObjectPageProps) {
           with one of the familiar objects below.
         </p>
       </div>
+
+      {isNamedService(aiService) && (
+        <p className="ai-disclosure">
+          The object's replies are written by {describeAiService(aiService)}. The object name, your
+          note and your answers are sent to it. {aiService.dataNotice}
+        </p>
+      )}
+      {canSeePhotos(aiService) && (
+        <label className="photo-analysis-choice" htmlFor="analyze-photo-checkbox">
+          <input
+            id="analyze-photo-checkbox"
+            type="checkbox"
+            checked={analyzePhoto}
+            onChange={(e) => onChangeAnalyzePhoto(e.target.checked)}
+          />
+          <span>
+            <strong>Let the object look at its photo.</strong> When you start, the photo is sent
+            to it too, to describe visible marks and materials. The AI is never asked to identify
+            people.
+          </span>
+        </label>
+      )}
 
       <section
         className="personal-object-panel"
@@ -156,7 +196,11 @@ export function ChooseObjectPage({ onSelectObject }: ChooseObjectPageProps) {
               )}
             </div>
             <p className="upload-privacy-note">
-              Demo mode · Photos stay private and are never used for AI training.
+              {canSeePhotos(aiService) && analyzePhoto
+                ? `Sent to ${aiService.name} when you start the interview.`
+                : aiService === undefined
+                  ? 'You will be asked before your photo is sent for AI analysis.'
+                  : 'Your photo is not sent for AI analysis.'}
             </p>
           </div>
 
@@ -185,13 +229,13 @@ export function ChooseObjectPage({ onSelectObject }: ChooseObjectPageProps) {
 
             <div>
               <label htmlFor="custom-object-note-input" className="field-label">
-                Physical detail (optional)
+                Your note about it (optional)
               </label>
               <input
                 id="custom-object-note-input"
                 type="text"
                 className="text-input"
-                placeholder="e.g., Worn brass clasp, chipped handle, kept on my desk"
+                placeholder="e.g., I keep it on my desk, and the clasp is worn."
                 value={customDescription}
                 onChange={(e) => setCustomDescription(e.target.value)}
                 maxLength={160}
@@ -259,7 +303,7 @@ export function ChooseObjectPage({ onSelectObject }: ChooseObjectPageProps) {
               id={`select-sample-${obj.id}`}
               type="button"
               className="object-card"
-              onClick={() => onSelectObject(obj)}
+              onClick={() => onSelectObject(obj, usePhoto)}
             >
               <div className="object-card-img-frame">
                 <img src={obj.imageUrl} alt={obj.name} loading="lazy" />
