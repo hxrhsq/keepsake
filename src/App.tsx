@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { BeforeWeWritePage } from './components/BeforeWeWritePage';
 import { ChooseObjectPage } from './components/ChooseObjectPage';
 import { CollectionPage } from './components/CollectionPage';
 import { ConversationPage } from './components/ConversationPage';
@@ -14,6 +15,7 @@ import {
   describeAiService,
   type AiServiceStatus,
 } from './services/aiService';
+import { interviewKey, takeStoryChoices, writeReviewedStory } from './services/beforeWeWrite';
 import { cloudStorySync } from './services/cloudSync';
 import { OWN_SENTENCES_NOTICE } from './services/ownerStory';
 import {
@@ -36,6 +38,7 @@ import type {
   KeepsakeObject,
   KeepsakeStory,
   PhotoObservation,
+  OwnerChoice,
 } from './types/keepsake';
 
 /** How long to wait to learn whether photos are analysed before opening without. */
@@ -92,6 +95,11 @@ export function App() {
       );
     })
   );
+
+  // The owner's choices on "Before we write", by interview, so they survive going back.
+  const [choicesByInterview, setChoicesByInterview] = useState<Record<string, OwnerChoice[]>>({});
+  const choicesKey = interviewKey(messages);
+  const ownerChoices = choicesByInterview[choicesKey] ?? activeStory?.ownerChoices ?? [];
 
   // Prevents accidental duplicate message submissions or overlapping async requests
   const requestInFlightRef = useRef(false);
@@ -157,6 +165,9 @@ export function App() {
           ? `${activeObject.name} Speaks — Keepsake`
           : 'Conversation — Keepsake';
         break;
+      case 'before-we-write':
+        document.title = 'Before We Write — Keepsake';
+        break;
       case 'story-card':
         document.title = activeStory
           ? `${activeStory.title} — Keepsake`
@@ -190,6 +201,7 @@ export function App() {
     setActiveObject(EXAMPLE_OBJECT);
     setActiveStory(EXAMPLE_STORY);
     setMessages(EXAMPLE_STORY.conversation);
+    setChoicesByInterview((prev) => takeStoryChoices(prev, EXAMPLE_STORY));
     setView('story-card');
   };
 
@@ -372,7 +384,7 @@ export function App() {
     }
   };
 
-  const handleGenerateStory = async (allowOverwriteManualEdits = false) => {
+  const handleGenerateStory = async () => {
     if (!activeObject || requestInFlightRef.current) return;
     const isCurrent = session.current();
     requestInFlightRef.current = true;
@@ -380,11 +392,11 @@ export function App() {
     setCalmNotice(null);
 
     try {
-      const result = await storyEngine.synthesizeStory({
+      const result = await writeReviewedStory(storyEngine, {
         object: activeObject,
         messages,
-        existingStory: activeStory,
-        allowOverwriteManualEdits,
+        choices: ownerChoices,
+        previousStory: activeStory,
       });
       if (!isCurrent()) return;
 
@@ -399,9 +411,6 @@ export function App() {
         id: activeStory ? activeStory.id : makeId('story'),
         createdAt: activeStory ? activeStory.createdAt : nowIso,
         updatedAt: nowIso,
-        hasManualEdits: allowOverwriteManualEdits
-          ? false
-          : activeStory?.hasManualEdits ?? false,
       };
       setActiveStory(nextStory);
       setView('story-card');
@@ -449,6 +458,7 @@ export function App() {
   const handleOpenSavedStory = (story: KeepsakeStory) => {
     const isCurrent = beginSession();
     setActiveStory(story);
+    setChoicesByInterview((prev) => takeStoryChoices(prev, story));
 
     const matchedSample = SAMPLE_OBJECTS.find((s) => s.id === story.objectId);
     const restoredObject: KeepsakeObject = matchedSample
@@ -460,6 +470,7 @@ export function App() {
           archetype: inferArchetypeFromName(story.objectName),
           imageUrl: story.imageUrl,
           editorialCaption: '',
+          userDescription: story.ownerNote,
           isCustom: true,
         };
 
@@ -550,7 +561,10 @@ export function App() {
             hasManualEditsOnDraft={Boolean(activeStory?.hasManualEdits)}
             onDismissNotice={() => setCalmNotice(null)}
             onSendMessage={handleSendUserMessage}
-            onGenerateStory={handleGenerateStory}
+            onGenerateStory={() => {
+              setCalmNotice(null);
+              setView('before-we-write');
+            }}
             onViewExistingDraft={() => {
               if (activeStory) setView('story-card');
             }}
@@ -566,6 +580,22 @@ export function App() {
               {OWN_SENTENCES_NOTICE}
             </p>
           )}
+        {view === 'before-we-write' && activeObject && (
+          <BeforeWeWritePage
+            object={activeObject}
+            messages={messages}
+            choices={ownerChoices}
+            previousStory={activeStory}
+            isWriting={isSynthesizing}
+            notice={calmNotice}
+            onChangeChoices={(choices) =>
+              setChoicesByInterview((prev) => ({ ...prev, [choicesKey]: choices }))
+            }
+            onWriteStory={handleGenerateStory}
+            onBack={() => setView('conversation')}
+          />
+        )}
+
         {view === 'story-card' && activeStory && (
           <StoryCardPage
             key={activeStory.id}

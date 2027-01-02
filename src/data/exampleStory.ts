@@ -82,7 +82,7 @@ const EXAMPLE_CONVERSATION: ConversationMessage[] = [
   {
     id: 'example-msg-6',
     sender: 'person',
-    text: 'You sit on the wooden windowsill in my bedroom, beside the linen curtain. In the photo the stitches still show on your feet.',
+    text: 'I’m forty-five now, and you still sit on the wooden windowsill in my bedroom, beside the linen curtain. In the photo the stitches still show on your feet.',
     timestamp: EXAMPLE_CREATED_AT,
   },
 ];
@@ -97,7 +97,7 @@ export const EXAMPLE_STORY: KeepsakeStory = {
   imageUrl: EXAMPLE_OBJECT.imageUrl,
   title: "Rose's Bear: Stitched Up at the Kitchen Table",
   introduction:
-    'A teddy bear bought with a first paycheck in 1962, and still on a bedroom windowsill.',
+    'A teddy bear bought with a first paycheck in 1962, still on my bedroom windowsill now that I’m forty-five.',
   body: EXAMPLE_STORY_PROVENANCE_LINES.map(
     (line) => `[${line.label}] ${line.text}`
   ).join('\n\n'),

@@ -228,13 +228,13 @@ export function ChooseObjectPage({
 
             <div>
               <label htmlFor="custom-object-note-input" className="field-label">
-                Physical detail (optional)
+                Your note about it (optional)
               </label>
               <input
                 id="custom-object-note-input"
                 type="text"
                 className="text-input"
-                placeholder="e.g., Worn brass clasp, chipped handle, kept on my desk"
+                placeholder="e.g., I keep it on my desk, and the clasp is worn."
                 value={customDescription}
                 onChange={(e) => setCustomDescription(e.target.value)}
                 maxLength={160}

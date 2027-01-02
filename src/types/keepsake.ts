@@ -4,6 +4,7 @@ export type AppView =
   | 'landing'
   | 'choose-object'
   | 'conversation'
+  | 'before-we-write'
   | 'story-card'
   | 'collection';
 
@@ -199,6 +200,19 @@ export interface StoryProvenanceLine {
   sourceMessageId?: string;
 }
 
+/** What the owner decided about one of their sentences before the story was written. */
+export interface OwnerChoice {
+  /** ID from listOwnerStatements in src/services/ownerWords.ts. */
+  statementId: string;
+  /** Missing when the sentence comes from the owner's note. */
+  messageId?: string;
+  /** The sentence when the owner chose. If the answer reads differently now, they are asked again. */
+  original: string;
+  action: 'keep' | 'edit' | 'leave-out';
+  /** The owner's new wording, only for 'edit'. */
+  edited?: string;
+}
+
 /**
  * What a story sentence can be compared with. Worked out by src/services/storyTrace.ts each
  * time a card is shown. 'said' means there is a quote to show, not that the sentence is right.
@@ -252,6 +266,13 @@ export interface KeepsakeStory {
    * ones are not listed. Missing on stories written without that step; those use `conversation`.
    */
   ownerStatements?: OwnerStatement[];
+  /** What the owner typed about the object before the interview, unchanged. May hold left-out sentences. */
+  ownerNote?: string;
+  /**
+   * The owner's choices, so they can change them later. Holds the text of left-out sentences:
+   * never quote it or show it to anyone else.
+   */
+  ownerChoices?: OwnerChoice[];
 }
 
 export interface StoryEngineProvider {

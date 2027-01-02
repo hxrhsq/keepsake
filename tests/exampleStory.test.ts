@@ -50,6 +50,11 @@ describe('Preloaded example card', () => {
     expect(result.issues).toEqual([]);
   });
 
+  it('has an adult narrator, who says so in the conversation', () => {
+    expect(everythingThePersonSaid).toContain('forty-five now');
+    expect(EXAMPLE_STORY.introduction).toContain('forty-five');
+  });
+
   it('keeps the fictional-demo disclosure and a bundled photo', () => {
     expect(EXAMPLE_STORY.isDemo).toBe(true);
     expect(EXAMPLE_STORY.demoDisclosure).toBe(DEMO_STORY_DISCLOSURE);

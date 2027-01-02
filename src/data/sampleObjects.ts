@@ -54,10 +54,10 @@ export const SAMPLE_OBJECTS: KeepsakeObject[] = [
   {
     id: 'childhood-toy',
     name: 'Childhood Toy',
-    subtitle: 'Stitched plush, kept through every move',
+    subtitle: 'Stitched plush, kept into adulthood',
     archetype: 'toy',
     imageUrl: '/images/objects/childhood-toy.jpg',
-    editorialCaption: 'Bedrooms outgrown and boxes never quite thrown out.',
+    editorialCaption: 'Something you outgrew years ago and never gave away.',
   },
   {
     id: 'handwritten-letter',

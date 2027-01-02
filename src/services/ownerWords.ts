@@ -35,11 +35,11 @@ export type CheckReason =
 
 /** One sentence in the owner's own words. */
 export interface OwnerStatement {
-  /** Message ID and position in that message, so it stays the same when more answers follow. */
+  /** Message ID (or 'note') and position in that text, so it stays the same when more answers follow. */
   id: string;
   /** 'message': from the conversation. 'edited': the owner reworded it later. 'note': their note on the object. */
   source: 'message' | 'note' | 'edited';
-  /** The message it comes from, also after the owner reworded it. */
+  /** The message it comes from, also after the owner reworded it. Missing when it comes from their note. */
   messageId?: string;
   /** Exactly as the owner wrote it, or reworded it. */
   text: string;
@@ -223,21 +223,21 @@ function readSigns(list: OwnerStatement[]): OwnerStatement[] {
   return list;
 }
 
-/** The owner's sentences in order, with their warning signs. The object's messages are left out. */
-export function listOwnerStatements(messages: ConversationMessage[]): OwnerStatement[] {
-  return readSigns(
-    (messages ?? [])
+/**
+ * The owner's sentences in order, with their warning signs. The object's messages are left out.
+ * `note` is what the owner typed about the object before the interview, so it comes first.
+ */
+export function listOwnerStatements(messages: ConversationMessage[], note?: string): OwnerStatement[] {
+  const split = (text: string, idPrefix: string, from: Pick<OwnerStatement, 'source' | 'messageId'>) =>
+    splitStorySentences(text, { casualPunctuation: true }).map(
+      (span, i): OwnerStatement => ({ id: `${idPrefix}:${i}`, ...from, text: span.text, reasons: [] })
+    );
+  return readSigns([
+    ...split(note ?? '', 'note', { source: 'note' }),
+    ...(messages ?? [])
       .filter((m) => m?.sender === 'person' && m.text?.trim())
-      .flatMap((message) =>
-        splitStorySentences(message.text, { casualPunctuation: true }).map((span, i) => ({
-          id: `${message.id}:${i}`,
-          source: 'message' as const,
-          messageId: message.id,
-          text: span.text,
-          reasons: [],
-        }))
-      )
-  );
+      .flatMap((m) => split(m.text, m.id, { source: 'message', messageId: m.id })),
+  ]);
 }
 
 /** The statement after the owner reworded it. Only signs in the new wording count from here on. */
