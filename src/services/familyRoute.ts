@@ -8,10 +8,12 @@ import { useSyncExternalStore } from 'react';
  *   #family            the archive
  *   #family/<id>       one story
  *   #invite=<token>    an invite link; the token is moved out of the URL at once
- *   ?family=reset&token=<token>   the link in a password reset email
+ *   ?family=reset&token=<token>   the link in a password reset email; also moved out at once
+ *   ?family=confirmed             back from the link in a confirmation email
  */
 export type FamilyRoute =
   | { kind: 'home' }
+  | { kind: 'confirmed' }
   | { kind: 'story'; storyId: string }
   | { kind: 'reset'; token: string };
 
@@ -29,6 +31,10 @@ export function parseFamilyRoute(hash: string, search = ''): FamilyRoute | null 
   if (params.get('family') === 'reset' && resetToken) {
     return { kind: 'reset', token: resetToken };
   }
+  if (params.get('family') === 'confirmed') return { kind: 'confirmed' };
+  // On a deployed site the confirmation link lands on the root page with a one-time code. The
+  // archive page creates the SDK client, which trades the code for a session and goes on.
+  if (params.has('amplifygen3_code')) return { kind: 'home' };
   if (hash.startsWith('#invite=')) return { kind: 'home' };
   if (hash === '#family') return { kind: 'home' };
   if (hash.startsWith('#family/')) {
@@ -42,13 +48,24 @@ export function buildInviteUrl(token: string, location: { origin: string; pathna
   return `${location.origin}${location.pathname}#invite=${token}`;
 }
 
-// Session storage keeps the invite through a reload while the person signs in, and
-// forgets it with the tab. The variable covers browsers that block storage.
+// Kept in this browser for an hour, as long as a confirmation link works, because that link
+// often opens in another tab. Joining, declining and signing out all clear it. The variable
+// covers browsers that block storage.
+const PENDING_INVITE_MS = 60 * 60 * 1000;
 let pendingInvite: string | null = null;
+
+export function parsePendingInvite(stored: string | null, now: number): string | null {
+  try {
+    const { token, until } = JSON.parse(stored ?? 'null') as { token: unknown; until: unknown };
+    return typeof token === 'string' && typeof until === 'number' && until > now ? token : null;
+  } catch {
+    return null;
+  }
+}
 
 export function readPendingInvite(): string | null {
   try {
-    return window.sessionStorage.getItem(PENDING_INVITE_KEY) ?? pendingInvite;
+    return parsePendingInvite(window.localStorage.getItem(PENDING_INVITE_KEY), Date.now()) ?? pendingInvite;
   } catch {
     return pendingInvite;
   }
@@ -57,17 +74,25 @@ export function readPendingInvite(): string | null {
 export function setPendingInvite(token: string | null): void {
   pendingInvite = token;
   try {
-    if (token) window.sessionStorage.setItem(PENDING_INVITE_KEY, token);
-    else window.sessionStorage.removeItem(PENDING_INVITE_KEY);
+    if (token) {
+      const entry = JSON.stringify({ token, until: Date.now() + PENDING_INVITE_MS });
+      window.localStorage.setItem(PENDING_INVITE_KEY, entry);
+    } else {
+      window.localStorage.removeItem(PENDING_INVITE_KEY);
+    }
   } catch {
     // Kept in memory above.
   }
 }
 
+// What an emailed link asked for, held here once it is out of the address bar.
+let emailedRoute: FamilyRoute | null = null;
+
 let cachedKey: string | null = null;
 let cachedRoute: FamilyRoute | null = null;
 
 function currentRoute(): FamilyRoute | null {
+  if (emailedRoute) return emailedRoute;
   const { hash, search } = window.location;
   // The invite is part of the key, so a link opened while the archive is showing is noticed.
   const key = `${search}${hash}|${readPendingInvite() ?? ''}`;
@@ -78,20 +103,25 @@ function currentRoute(): FamilyRoute | null {
   return cachedRoute;
 }
 
-/** Moves an invite token from the address bar to this tab's storage. */
-function absorbInvite(): void {
-  const token = parseInviteToken(window.location.hash);
-  if (!token) return;
-  setPendingInvite(token);
-  window.history.replaceState(null, '', `${window.location.pathname}#family`);
+/** Takes tokens out of the address bar, so they don't stay in the history or get copied along. */
+function absorbLink(): void {
+  const { hash, search, pathname } = window.location;
+  const invite = parseInviteToken(hash);
+  const route = parseFamilyRoute(hash, search);
+  if (invite) setPendingInvite(invite);
+  else if (route?.kind === 'reset' || route?.kind === 'confirmed') emailedRoute = route;
+  else return;
+  window.history.replaceState(null, '', `${pathname}#family`);
 }
 
 function subscribe(onChange: () => void): () => void {
   const handle = () => {
-    absorbInvite();
+    emailedRoute = null;
+    absorbLink();
     onChange();
   };
-  handle();
+  absorbLink();
+  onChange();
   window.addEventListener('hashchange', handle);
   window.addEventListener('popstate', handle);
   return () => {
@@ -106,6 +136,7 @@ export function useFamilyRoute(): FamilyRoute | null {
 }
 
 function go(url: string): void {
+  emailedRoute = null;
   window.history.pushState(null, '', url);
   window.dispatchEvent(new PopStateEvent('popstate'));
   window.scrollTo({ top: 0 });

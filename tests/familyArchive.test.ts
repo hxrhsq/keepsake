@@ -13,11 +13,17 @@ import {
   readAllPages,
   restoreStory,
   saveStoryToArchive,
-  splitIntoLines,
+  signUp,
   toArchiveError,
   UNREACHABLE_MESSAGE,
 } from '../src/services/familyArchive';
-import { buildInviteUrl, parseFamilyRoute, parseInviteToken } from '../src/services/familyRoute';
+import {
+  buildInviteUrl,
+  parseFamilyRoute,
+  parseInviteToken,
+  parsePendingInvite,
+} from '../src/services/familyRoute';
+import { splitIntoLines } from '../src/services/storyLines';
 import type { KeepsakeStory } from '../src/types/keepsake';
 
 const TOKEN = 'ab'.repeat(32);
@@ -64,6 +70,21 @@ describe('family archive links', () => {
     expect(parseFamilyRoute('#family/not-an-id')).toEqual({ kind: 'home' });
     expect(parseFamilyRoute('', '?family=reset&token=abc')).toEqual({ kind: 'reset', token: 'abc' });
     expect(parseFamilyRoute('', '?token=abc')).toBeNull();
+    expect(parseFamilyRoute('', '?family=confirmed')).toEqual({ kind: 'confirmed' });
+    expect(parseFamilyRoute('', '?amplifygen3_code=abc')).toEqual({ kind: 'home' });
+  });
+
+  it('forgets a pending invite after its hour, or when what was stored is unreadable', () => {
+    const stored = JSON.stringify({ token: TOKEN, until: 1_000 });
+    expect(parsePendingInvite(stored, 999)).toBe(TOKEN);
+    expect(parsePendingInvite(stored, 1_000)).toBeNull();
+    for (const bad of [null, '', TOKEN, '{}', '{"token":1,"until":9e15}']) {
+      expect(parsePendingInvite(bad, 0)).toBeNull();
+    }
+  });
+
+  it('asks for a name instead of falling back to part of the email address', async () => {
+    await expect(signUp('   ', 'mei.tan@example.com', 'a long password')).rejects.toMatchObject({ code: 'name_required' });
   });
 });
 
@@ -159,6 +180,14 @@ describe('words on the page', () => {
     const lines = splitIntoLines(story.body);
     expect(lines).toEqual(['It rained the whole week.', 'I kept it under my coat.', 'My brother laughed.']);
     for (const line of lines) expect(story.body).toContain(line);
+  });
+
+  it('never offers a fragment that could change what was said', () => {
+    expect(splitIntoLines('I never said I lost it. Ask Mei.')).toEqual(['I never said I lost it.', 'Ask Mei.']);
+    expect(splitIntoLines('I don’t think Mr. Lee lost it.')).toEqual(['I don’t think Mr. Lee lost it.']);
+    expect(splitIntoLines('I never said... maybe I lost it.')).toEqual(['I never said... maybe I lost it.']);
+    expect(splitIntoLines('J. Tan gave it to me.')).toEqual(['J. Tan gave it to me.']);
+    expect(splitIntoLines('“It rained.” She laughed!  Then we left')).toEqual(['“It rained.”', 'She laughed!', 'Then we left']);
   });
 
   it('names everyone who remembers the object', () => {

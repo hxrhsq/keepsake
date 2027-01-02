@@ -102,6 +102,7 @@ const FRIENDLY: Record<string, string> = {
   USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL: 'There is already an account with this email. Sign in instead.',
   PASSWORD_TOO_SHORT: `Use a password with at least ${MIN_PASSWORD_LENGTH} characters.`,
   PASSWORD_TOO_LONG: 'That password is too long. Use 128 characters or fewer.',
+  EMAIL_NOT_VERIFIED: 'Confirm your email address first. We’ve just sent you a new link.',
   INVALID_EMAIL: 'That doesn’t look like an email address.',
   INVALID_TOKEN: 'This reset link has expired or was already used. Ask for a new one.',
   over_request_rate_limit: 'Too many tries in a short time. Wait a minute, then try again.',
@@ -190,8 +191,8 @@ interface SdkUser {
 }
 
 function toAccount(user: SdkUser): Account {
-  const email = user.email ?? '';
-  return { id: user.id, email, name: user.name?.trim() || email.split('@')[0] || 'You' };
+  // Relatives see this name, so an email address never stands in for it.
+  return { id: user.id, email: user.email ?? '', name: user.name?.trim() || 'A family member' };
 }
 
 export async function getAccount(): Promise<Account | null> {
@@ -201,14 +202,31 @@ export async function getAccount(): Promise<Account | null> {
   return data.session ? toAccount(data.session.user) : null;
 }
 
-export async function signUp(name: string, email: string, password: string): Promise<Account> {
+/** Where the link in a confirmation email comes back to. */
+function confirmedUrl(): string {
+  return `${window.location.origin}${window.location.pathname}?family=confirmed`;
+}
+
+/** Null when the address has to be confirmed first, which is how the backend is set up. */
+export async function signUp(name: string, email: string, password: string): Promise<Account | null> {
+  const displayName = name.trim();
+  // Left blank, the SDK would use part of the email address, and relatives would see it.
+  if (!displayName) throw new ArchiveError('name_required', 'Add your name.');
   const client = await backend();
-  const { data, error } = await client.auth.signUp.email({ name: name.trim(), email: email.trim(), password });
+  const { data, error } = await client.auth.signUp.email({
+    name: displayName,
+    email: email.trim(),
+    password,
+    callbackURL: confirmedUrl(),
+  });
   if (error) throw toArchiveError(error);
-  if (!data.session) {
-    throw new ArchiveError('verify_email', 'Check your email for a link to confirm your address, then sign in.');
-  }
-  return toAccount(data.session.user);
+  return data.session ? toAccount(data.session.user) : null;
+}
+
+export async function resendConfirmation(email: string): Promise<void> {
+  const client = await backend();
+  const { error } = await client.auth.resendVerificationEmail({ email: email.trim(), callbackURL: confirmedUrl() });
+  if (error) throw toArchiveError(error);
 }
 
 export async function signIn(email: string, password: string): Promise<Account> {
@@ -697,15 +715,6 @@ export async function deleteMemory(contributionId: string): Promise<void> {
 }
 
 // ---------------------------------------------------------------- text helpers
-
-/** Lines of a story a relative can point at. Each is an exact piece of the text. */
-export function splitIntoLines(text: string): string[] {
-  const segmenter = new Intl.Segmenter('en', { granularity: 'sentence' });
-  return text
-    .split(/\n+/)
-    .flatMap((paragraph) => Array.from(segmenter.segment(paragraph), (s) => s.segment.trim()))
-    .filter(Boolean);
-}
 
 /** "Dad", "Dad and Mei", "Dad, Mei and Jun". */
 export function joinNames(names: string[]): string {

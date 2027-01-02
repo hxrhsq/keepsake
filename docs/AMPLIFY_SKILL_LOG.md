@@ -26,7 +26,7 @@ Everything here ran on a local machine. No command created or changed anything i
 | `backend-auth-grants-rls.md`, `backend-auth-keys.md` | Column-level grants, so a caller can't set an owner, an author or a timestamp |
 | `backend-postgres-best-practices.md` | `(select auth.uid())` in policies, an index on each foreign key, membership checks as subqueries |
 | `backend-available.md` | No file storage in the CLI, and an `s3` integration is for server code. This is a static site, so photos went into Postgres under the same policies as the story |
-| `backend-auth-config.md`, `backend-auth-signup-email.md` | `backend.auth` with `appName`, and `emailAndPassword` kept on because a block replaces the defaults whole. Email verification left off for now |
+| `backend-auth-config.md`, `backend-auth-signup-email.md` | `backend.auth` with `appName`, and `emailAndPassword` kept on because a block replaces the defaults whole. Email verification was left off at first, and turned on after a review (below) |
 | `core-routes.md` | Hash links instead of paths, so invite links need no rewrite and the token isn't sent to the web server |
 
 ### Scaffolding
@@ -55,6 +55,8 @@ Everything here ran on a local machine. No command created or changed anything i
 | `backend-local-commands.md` | Ended the site's dev server by its process id, not with `local stop`, which also stops the containers | The backend kept running. Docker Desktop was stopped later, to free memory |
 | `backend-postgres-best-practices.md` | `aws amplifygen3 local migration create --description "limit people and places length"` | A re-read of the schema found that one story's list of names had no length limit. Written as a second migration, never applied |
 | `backend-migrations-create.md` rules 2 and 3, `backend-migrations-seed-types.md` "Reset the local database" | No command | After a code review, that limit was folded into the first migration, with a check that stops one device from replacing a newer archive copy. The skill forbids editing an applied migration and gives `local reset` as the local way out. Only one local test database had applied it, and no deployed one exists. **The edited migration has not been applied or tested yet**: it needs `local reset`, which deletes local data and so needs the owner's yes, and the local stack is down |
+| `backend-auth-signup-email.md`, `backend-auth-signin.md`, `backend-sdk-auth.md` | No command | A second review found that an unconfirmed, mistyped address could hand an archive to a stranger through password reset. Turned on `requireEmailVerification`, with links that come back to the site. **Not run yet** |
+| `backend-auth-grants-rls.md`, `backend-postgres-best-practices.md` | No command | The same review led to these changes in the migration: removing someone closes open invites, quotes must be whole lines, a lock makes the 50-story limit hold, and every grant starts from an explicit `revoke`. **Not applied yet** |
 
 ### Read for deployment, not run
 

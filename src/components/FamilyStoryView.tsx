@@ -16,13 +16,13 @@ import {
   removeMember,
   revokeInvite,
   saveMemory,
-  splitIntoLines,
   type Account,
   type ArchiveStory,
   type Contribution,
 } from '../services/familyArchive';
 import { buildInviteUrl, openFamilyHome } from '../services/familyRoute';
 import { formatEditorialDate, loadSavedStories } from '../services/storage';
+import { splitIntoLines } from '../services/storyLines';
 import type { KeepsakeStory } from '../types/keepsake';
 
 interface FamilyStoryViewProps {
@@ -105,6 +105,8 @@ export function FamilyStoryView({ storyId, account, browserStories, onOpenInBrow
   const relationOf = (c: Contribution) => story.members.find((m) => m.userId === c.authorId)?.relation ?? '';
   const differing = story.contributions.filter((c) => c.quotedLine);
   const alongside = story.contributions.filter((c) => !c.quotedLine);
+  // Only whole lines count as the owner's words; the database checks the same when one is pinned.
+  const storyLines = new Set([...splitIntoLines(story.introduction), ...splitIntoLines(story.body)]);
   const rememberers = [story.ownerName, ...story.contributions.map(nameOf)];
 
   const openArchived = (prepare: (archived: KeepsakeStory) => KeepsakeStory) =>
@@ -198,7 +200,8 @@ export function FamilyStoryView({ storyId, account, browserStories, onOpenInBrow
       <article className="voice-card voice-original" aria-label={`${story.ownerName}’s story`}>
         <VoiceHeader
           name={story.ownerName}
-          detail={`Keeps this object · ${formatEditorialDate(story.toldAt)}`}
+          isOwner
+          detail={formatEditorialDate(story.toldAt)}
         />
         <h2 className="voice-story-title">{story.title}</h2>
         {story.introduction && <p className="story-card-intro">{story.introduction}</p>}
@@ -212,6 +215,12 @@ export function FamilyStoryView({ storyId, account, browserStories, onOpenInBrow
               </p>
             ))}
         </div>
+        {(story.people.length > 0 || story.places.length > 0) && (
+          <p className="voice-source">
+            {story.people.length > 0 && `People mentioned: ${story.people.join(', ')}. `}
+            {story.places.length > 0 && `Places mentioned: ${story.places.join(', ')}.`}
+          </p>
+        )}
         <p className="voice-source">
           Written from {story.ownerName}’s interview with the object
           {story.editedByOwner ? `, then edited by ${story.ownerName}` : ''}.
@@ -224,13 +233,13 @@ export function FamilyStoryView({ storyId, account, browserStories, onOpenInBrow
             Remembered differently
           </h2>
           {differing.map((c) => {
-            const stillThere = story.body.includes(c.quotedLine!) || story.introduction.includes(c.quotedLine!);
             return (
               <article key={c.id} id={`memory-${c.id}`} className="memory-pair">
                 <div className="memory-pair-side">
                   <VoiceHeader
                     name={story.ownerName}
-                    detail={stillThere ? 'From the story' : 'From an earlier version of the story'}
+                    isOwner
+                    detail={storyLines.has(c.quotedLine!) ? 'From the story' : 'From an earlier version of the story'}
                   />
                   <blockquote className="memory-words">{c.quotedLine}</blockquote>
                 </div>
@@ -288,8 +297,10 @@ export function FamilyStoryView({ storyId, account, browserStories, onOpenInBrow
           Who can see this
         </h2>
         <p>
-          Only the people named here. They see the photo, the story and everyone’s memories. The interview
-          itself stays with {isOwner ? 'you' : story.ownerName}. There is no public page.
+          Only the people named here. They see the photo, the story, each other’s names and everyone’s memories.
+          The interview itself stays with {isOwner ? 'you' : story.ownerName}. There is no public page. Someone
+          holding an unused invite link sees {isOwner ? 'your' : `${story.ownerName}’s`} name, what the object is
+          and who the link is for, until they join.
         </p>
 
         <ul className="family-people">
@@ -298,7 +309,7 @@ export function FamilyStoryView({ storyId, account, browserStories, onOpenInBrow
               <strong>{story.ownerName}</strong>
               {isOwner ? ' (you)' : ''}
             </span>
-            <span className="family-person-detail">Keeps the story, invites and removes people</span>
+            <span className="family-person-detail">Keeps this story, invites and removes people</span>
           </li>
           {story.members.map((member) => (
             <li key={member.userId}>
@@ -310,7 +321,7 @@ export function FamilyStoryView({ storyId, account, browserStories, onOpenInBrow
               {isOwner && (
                 <ConfirmButton
                   label="Remove"
-                  question={`Remove ${member.displayName}? Their access ends now and their memory comes off this story. It stays theirs to delete, and returns if you invite them again.`}
+                  question={`Remove ${member.displayName}? Their access ends now and their memory comes off this story. It stays theirs to delete, and returns if you invite them again. Any invite links still open for this story stop working too.`}
                   confirmLabel={`Remove ${member.displayName}`}
                   isBusy={isBusy}
                   onConfirm={() => void act(() => removeMember(story.id, member.userId))}
@@ -414,41 +425,42 @@ function describe(c: Contribution, relation: string): string {
   return `${relation ? `${relation} · ` : ''}${formatEditorialDate(c.createdAt)}${edited}`;
 }
 
-function VoiceHeader({ name, detail }: { name: string; detail: string }) {
+function VoiceHeader({ name, detail, isOwner = false }: { name: string; detail: string; isOwner?: boolean }) {
   return (
     <div className="voice-header">
       <span className="voice-initial" aria-hidden="true">
         {Array.from(name)[0]?.toUpperCase()}
       </span>
       <div>
-        <div className="voice-name">{name}</div>
+        <div className="voice-name">
+          {name}
+          {isOwner && <span className="owner-badge">Keeps this story</span>}
+        </div>
         <div className="voice-detail">{detail}</div>
       </div>
     </div>
   );
 }
 
-/** The owner's text, with the lines someone remembers differently linked to that memory. */
+/** One paragraph of the owner's text, with the lines someone remembers differently linked to that memory. */
 function MarkedText({ text, marks }: { text: string; marks: Array<{ line: string; name: string; id: string }> }) {
   const byLine = new Map<string, Array<{ name: string; id: string }>>();
   for (const { line, name, id } of marks) byLine.set(line, [...(byLine.get(line) ?? []), { name, id }]);
 
   const pieces: React.ReactNode[] = [];
-  let rest = text;
-  while (rest) {
-    let next: { at: number; line: string } | null = null;
-    for (const line of byLine.keys()) {
-      const at = rest.indexOf(line);
-      if (at >= 0 && (!next || at < next.at)) next = { at, line };
-    }
-    if (!next) break;
-    pieces.push(rest.slice(0, next.at));
+  let end = 0;
+  for (const line of splitIntoLines(text)) {
+    const at = text.indexOf(line, end);
+    const people = byLine.get(line);
+    pieces.push(text.slice(end, people ? at : at + line.length));
+    end = at + line.length;
+    if (!people) continue;
     pieces.push(
       <mark key={pieces.length} className="marked-line">
-        {next.line}
+        {line}
       </mark>
     );
-    for (const { name, id } of byLine.get(next.line)!) {
+    for (const { name, id } of people) {
       pieces.push(
         <button
           key={pieces.length}
@@ -463,9 +475,8 @@ function MarkedText({ text, marks }: { text: string; marks: Array<{ line: string
         </button>
       );
     }
-    rest = rest.slice(next.at + next.line.length);
   }
-  pieces.push(rest);
+  pieces.push(text.slice(end));
   return <>{pieces}</>;
 }
 
@@ -557,7 +568,8 @@ function MemoryForm({
   const [body, setBody] = useState(existing?.body ?? '');
   const [quotedLine, setQuotedLine] = useState<string | null>(existing?.quotedLine ?? null);
   const [isPicking, setIsPicking] = useState(Boolean(existing?.quotedLine));
-  const lines = [...splitIntoLines(story.introduction), ...splitIntoLines(story.body)];
+  // The database keeps at most 1,000 characters of a quoted line.
+  const lines = [...splitIntoLines(story.introduction), ...splitIntoLines(story.body)].filter((l) => l.length <= 1000);
   // A line pinned before the owner edited the story can stay pinned.
   if (existing?.quotedLine && !lines.includes(existing.quotedLine)) lines.unshift(existing.quotedLine);
 

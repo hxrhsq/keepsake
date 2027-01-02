@@ -2,20 +2,24 @@ import { useState } from 'react';
 import {
   MIN_PASSWORD_LENGTH,
   requestPasswordReset,
+  resendConfirmation,
   resetPassword,
   signIn,
   signUp,
   type Account,
+  type ArchiveError,
 } from '../services/familyArchive';
 
-type Mode = 'sign-up' | 'sign-in' | 'forgot';
+type Mode = 'sign-up' | 'sign-in' | 'forgot' | 'confirm';
 
 interface FamilyAuthFormProps {
-  initialMode?: Mode;
+  initialMode?: 'sign-up' | 'sign-in';
+  /** Someone signing up from an invite link, who has to find their way back to it. */
+  isInvited?: boolean;
   onSignedIn: (account: Account) => void;
 }
 
-export function FamilyAuthForm({ initialMode = 'sign-in', onSignedIn }: FamilyAuthFormProps) {
+export function FamilyAuthForm({ initialMode = 'sign-in', isInvited = false, onSignedIn }: FamilyAuthFormProps) {
   const [mode, setMode] = useState<Mode>(initialMode);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -40,16 +44,66 @@ export function FamilyAuthForm({ initialMode = 'sign-in', onSignedIn }: FamilyAu
         await requestPasswordReset(email);
         setResetSent(true);
       } else if (mode === 'sign-up') {
-        onSignedIn(await signUp(name, email, password));
+        const account = await signUp(name, email, password);
+        if (account) onSignedIn(account);
+        else switchMode('confirm');
       } else {
         onSignedIn(await signIn(email, password));
       }
+    } catch (err) {
+      if ((err as ArchiveError).code === 'EMAIL_NOT_VERIFIED') switchMode('confirm');
+      else setError((err as Error).message);
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handleResend = async () => {
+    setIsBusy(true);
+    setError(null);
+    try {
+      await resendConfirmation(email);
+      setResetSent(true);
     } catch (err) {
       setError((err as Error).message);
     } finally {
       setIsBusy(false);
     }
   };
+
+  if (mode === 'confirm') {
+    return (
+      <div id="family-confirm-email" className="family-auth-form">
+        <h2 className="family-form-title">Check your email</h2>
+        <p className="family-quiet">
+          If {email.trim()} is new here, we’ve sent it a link. Open it within an hour to confirm the address is
+          yours. It keeps your stories safe if an address was mistyped.
+        </p>
+        {isInvited && (
+          <p className="family-quiet">
+            Open it in this browser and your invitation will be waiting. Anywhere else, open the invitation link
+            again once you’ve confirmed.
+          </p>
+        )}
+        {error && (
+          <div className="error-banner" role="alert">
+            {error}
+          </div>
+        )}
+        {resetSent && (
+          <p className="family-notice" role="status">
+            Sent. One link a minute is the most we can send, so give it a moment.
+          </p>
+        )}
+        <button type="button" className="btn-primary" onClick={() => switchMode('sign-in')}>
+          I’ve confirmed it, sign me in
+        </button>
+        <button type="button" className="family-text-link" disabled={isBusy} onClick={handleResend}>
+          Send the link again
+        </button>
+      </div>
+    );
+  }
 
   return (
     <form id="family-auth-form" className="family-auth-form" onSubmit={handleSubmit}>

@@ -80,6 +80,8 @@ export function FamilyArchivePage({ route, browserStories, onOpenStory, onNaviga
   const handleSignOut = async () => {
     try {
       await signOut();
+      // The next person at this computer shouldn't be handed this one's invitation.
+      setPendingInvite(null);
       setAccount(null);
       openFamilyHome();
     } catch (err) {
@@ -209,6 +211,11 @@ export function FamilyArchivePage({ route, browserStories, onOpenStory, onNaviga
         {notice && (
           <p className="family-notice" role="status">
             {notice}
+          </p>
+        )}
+        {route.kind === 'confirmed' && account !== undefined && (
+          <p className="family-notice" role="status" id="family-confirmed">
+            Your email address is confirmed.{account ? '' : ' Sign in to continue.'}
           </p>
         )}
         {renderContent()}
@@ -363,7 +370,7 @@ function InviteLanding({
           </button>
         </form>
       ) : (
-        <FamilyAuthForm initialMode="sign-up" onSignedIn={onSignedIn} />
+        <FamilyAuthForm initialMode="sign-up" isInvited onSignedIn={onSignedIn} />
       )}
     </div>
   );

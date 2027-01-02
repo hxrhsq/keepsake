@@ -18,6 +18,8 @@
       "appName": "Keepsake",
       "emailAndPassword": {
         "enabled": true,
+        // Without this, whoever owns a mistyped address could reset the password and read the archive.
+        "requireEmailVerification": true,
         "minPasswordLength": 10
       }
     }

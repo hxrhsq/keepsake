@@ -64,7 +64,8 @@ create table public.story_members (
   primary key (story_id, user_id)
 );
 create index story_members_user_idx on public.story_members (user_id);
--- Two people on one story never share a name, so words can't be mistaken for someone else's.
+-- No two people on a story have the same name. Look-alike letters from other alphabets still
+-- pass, so the page also marks the owner by id, not by name.
 create unique index story_members_name_idx on public.story_members (story_id, lower(display_name));
 
 create table public.story_invites (
@@ -103,12 +104,12 @@ create function private.my_story_ids() returns setof uuid
   language sql stable security definer set search_path = ''
   as $$ select m.story_id from public.story_members m where m.user_id = (select auth.uid()) $$;
 
--- Names are compared and shown without invisible characters or look-alike widths.
+-- Names are compared and shown without invisible characters or wide and narrow variants.
 create function private.clean_name(p_name text) returns text
   language sql immutable set search_path = ''
   as $$
     select btrim(regexp_replace(
-      regexp_replace(normalize(coalesce(p_name, ''), NFKC), '[\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u2069\uFEFF]', '', 'g'),
+      regexp_replace(normalize(coalesce(p_name, ''), NFKC), '[\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F\u200B-\u200F\u2028-\u202E\u2060-\u206F\u2800\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF0-\uFFFB\U000E0000-\U000E0FFF]', '', 'g'),
       '[[:space:][:cntrl:]]+', ' ', 'g'))
   $$;
 
@@ -124,6 +125,8 @@ create function private.limit_stories() returns trigger
   language plpgsql set search_path = ''
   as $$
   begin
+    -- One insert at a time per owner: otherwise parallel requests can't see each other's rows.
+    perform pg_advisory_xact_lock(hashtextextended(new.owner_id, 0));
     if (select count(*) from public.archive_stories s where s.owner_id = new.owner_id) > 50 then
       raise exception 'archive_full' using errcode = 'P0001';
     end if;
@@ -133,8 +136,24 @@ create function private.limit_stories() returns trigger
 create trigger archive_stories_limit after insert on public.archive_stories
   for each row execute function private.limit_stories();
 
--- The quoted line must really be in the owner's story when it is pinned, so nobody
--- can put words in the owner's mouth. It stays as it was if the owner edits later.
+-- The whole lines of a text: split at line breaks, and after a sentence's end unless what
+-- follows starts in lower case or the full stop belongs to a title or an initial ("Mr.", "J.").
+-- src/services/storyLines.ts splits the same way; scripts/family-security-check.mjs compares them.
+create function private.story_lines(p_text text) returns setof text
+  language sql immutable set search_path = ''
+  as $$
+    select line from (
+      select btrim(piece, E' \t\r\n') as line
+      from regexp_split_to_table(coalesce(p_text, ''),
+        '[ \t\r]*\n[ \t\r\n]*|(?<=[.!?\u2026\u3002\uFF01\uFF1F]|[.!?\u2026\u3002\uFF01\uFF1F]["''\u201D\u2019)\]])(?<!\m(?:Mr|Mrs|Ms|Dr|St|Jr|Sr|Prof|vs|No|[A-Z])\.)[ \t]+(?![a-z \t])'
+      ) as piece
+    ) lines
+    where line <> ''
+  $$;
+
+-- The quoted line must be a whole line of the owner's story when it is pinned: a fragment
+-- ("I lost it" from "I never said I lost it") could put words in the owner's mouth. It
+-- stays as it was if the owner edits later.
 create function private.check_contribution() returns trigger
   language plpgsql set search_path = ''
   as $$
@@ -144,7 +163,8 @@ create function private.check_contribution() returns trigger
        and not exists (
          select 1 from public.archive_stories s
          where s.id = new.story_id
-           and (position(new.quoted_line in s.body) > 0 or position(new.quoted_line in s.introduction) > 0)
+           and (new.quoted_line in (select private.story_lines(s.body))
+             or new.quoted_line in (select private.story_lines(s.introduction)))
        ) then
       raise exception 'quote_not_in_story' using errcode = 'P0001';
     end if;
@@ -156,6 +176,24 @@ create function private.check_contribution() returns trigger
 
 create trigger story_contributions_check before insert or update on public.story_contributions
   for each row execute function private.check_contribution();
+
+-- When the owner removes someone, the story's open links close too: that person may hold one.
+-- Runs as the caller, so it does nothing when a member leaves.
+create function private.close_open_invites() returns trigger
+  language plpgsql set search_path = ''
+  as $$
+  begin
+    delete from public.story_invites i
+      where i.story_id = old.story_id and i.used_at is null
+        and exists (
+          select 1 from public.archive_stories s
+          where s.id = old.story_id and s.owner_id = (select auth.uid())
+        );
+    return null;
+  end $$;
+
+create trigger story_members_close_invites after delete on public.story_members
+  for each row execute function private.close_open_invites();
 
 -- ---------------------------------------------------------------- row level security
 
@@ -226,6 +264,12 @@ create policy "contributions_delete_own" on public.story_contributions for delet
 
 -- ---------------------------------------------------------------- grants (nothing for anon)
 
+-- Start from nothing, whatever the platform's defaults are: a table-level grant would undo
+-- the column limits below.
+revoke all on public.archive_stories, public.archive_story_photos, public.archive_story_snapshots,
+  public.story_members, public.story_invites, public.story_contributions
+  from public, anon, authenticated;
+
 grant select, delete on public.archive_stories to authenticated;
 grant insert (local_id, owner_name, object_name, title, introduction, body, people, places,
               stock_image_path, edited_by_owner, told_at, source_updated_at)
@@ -251,8 +295,10 @@ grant insert (story_id, body, quoted_line), update (body, quoted_line)
   on public.story_contributions to authenticated;
 
 grant usage on schema private to authenticated;
-revoke execute on all functions in schema private from public;
+revoke execute on all functions in schema private from public, anon, authenticated;
 grant execute on function private.my_story_ids() to authenticated;
+-- Called by the trigger on story_contributions, which runs as the person writing.
+grant execute on function private.story_lines(text) to authenticated;
 
 -- ---------------------------------------------------------------- functions the page calls
 
@@ -411,10 +457,10 @@ create function public.accept_story_invite(p_token text, p_display_name text, p_
   end $$;
 
 revoke execute on function public.save_archive_story(text, text, text, text, text, text, text[], text[], boolean,
-  timestamptz, timestamptz, text, text, jsonb, timestamptz) from public, anon;
-revoke execute on function public.create_story_invite(uuid, text) from public, anon;
-revoke execute on function public.peek_story_invite(text) from public;
-revoke execute on function public.accept_story_invite(text, text, text) from public, anon;
+  timestamptz, timestamptz, text, text, jsonb, timestamptz) from public, anon, authenticated;
+revoke execute on function public.create_story_invite(uuid, text) from public, anon, authenticated;
+revoke execute on function public.peek_story_invite(text) from public, anon, authenticated;
+revoke execute on function public.accept_story_invite(text, text, text) from public, anon, authenticated;
 
 grant execute on function public.save_archive_story(text, text, text, text, text, text, text[], text[], boolean,
   timestamptz, timestamptz, text, text, jsonb, timestamptz) to authenticated;

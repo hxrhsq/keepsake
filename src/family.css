@@ -286,6 +286,19 @@
   line-height: 1.25;
 }
 
+.owner-badge {
+  display: inline-block;
+  margin-left: 0.5rem;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  background: var(--accent-olive-soft);
+  color: var(--accent-olive);
+  font-family: var(--font-sans);
+  font-size: 0.7rem;
+  font-weight: 600;
+  vertical-align: 0.1em;
+}
+
 .voice-detail,
 .voice-source {
   font-size: 0.8rem;

@@ -23,6 +23,14 @@ show the archive at all.
 | Who is on the story | read, remove | read, leave | nothing | nothing |
 | Invites | create, see, revoke | nothing | use it once | nothing |
 
+In more detail:
+
+- A relative sees the other members' names and how they describe themselves, never an email address.
+  Through the Data API they can also read the story's internal ids.
+- Someone holding an unused link can also tell whether a name they try is already taken on that story.
+- A removed relative keeps their own memory, with the line of the story they pinned to it, and can tell
+  if the story is later deleted, because their memory goes with it.
+
 People with access to the AWS account that runs the app can read its database, as with any
 hosted app.
 
@@ -36,10 +44,34 @@ everyone. Copies saved in a browser stay there.
 - The token is 244 random bits, made in the database. It is returned once; the database keeps only
   its SHA-256, which no one can read through the Data API, the owner included.
 - A link opens one story, admits one person, and ends after 7 days. Revoking deletes its row.
+- When the owner removes someone, every link still open for that story closes too, in case that person
+  holds one.
 - The token sits after `#` in the URL, which browsers don't send to the web server, and the page
-  moves it out of the address bar on arrival.
+  moves it out of the address bar on arrival. The browser keeps it for up to an hour, so it survives the
+  trip to a confirmation email, and forgets it on joining, declining or signing out.
 - Whoever opens the link first can use it. The owner sees the new name in the list and can remove
   that person.
+
+## Quotes and names
+
+A relative can pin a line of the owner's story next to their memory. The database accepts only a whole
+line: a sentence, or a paragraph where sentences can't be told apart safely. A fragment could change what
+was said. `private.story_lines` in the migration and `src/services/storyLines.ts` split text the same way.
+
+No two people on a story have the same name, ignoring case, invisible characters and wide letters. Look-alike
+letters from other alphabets still pass, so the page marks the owner with a "Keeps this story" badge that
+follows the account, not the name.
+
+## Accounts and email
+
+An address has to be confirmed before its account can do anything. Otherwise, whoever owns a mistyped
+address could reset the password and read the archive. According to the Amplify skill:
+
+- Confirmation and reset emails come from a shared no-reply address under the name "Keepsake".
+- At most 100 of them go out per AWS account, Region and UTC day. Past that, none is sent, and the page
+  isn't told. An address gets one link a minute.
+- A link works for 1 hour. Addresses such as `name@example.com` get no email at all.
+- The app's own SMTP server, set in `platform.customEmail.smtp`, removes the daily limit.
 
 ## Photos
 
@@ -82,11 +114,12 @@ Needs Docker and AWS CLI v2. No AWS account is used.
 npm ci
 aws amplifygen3 local run      # backend on :3001, site on the port it prints, test mail on :8025
 npm run build                  # in another terminal
-npm run test:family            # access rules, tested as four real users, and what the build contains
+npm run test:family            # access rules, tested as real users, and what the build contains
+npm run test:family -- --mutate   # slow: also breaks each rule in turn and expects a check to fail
 aws amplifygen3 local db lint --schema public,private
 ```
 
-`npm run test:family` signs up four throwaway users on the local stack and deletes them at the end.
+`npm run test:family` creates five throwaway users on the local stack and deletes them at the end.
 It refuses to run against anything but localhost.
 
 Change the schema with a new file (`aws amplifygen3 local migration create --description "..."`),
@@ -127,8 +160,9 @@ run out. Open the site shortly before judging, and check `aws amplifygen3 app ge
 
 ## Known limits
 
-- Email addresses aren't verified (`requireEmailVerification` is off), so a mistyped address can't
-  reset its password. Access never depends on the address: only on holding an invite.
+- Whether a password reset signs out other devices is not known yet. The sign-in settings have no option
+  for it.
+- Accounts are free, so many accounts together could still fill the database. Each is held to 50 stories.
 - The owner can't rename themselves on a story already in the archive, and a relative who wants
   another name has to leave and be invited again.
 - There is no "delete my account" button yet.
