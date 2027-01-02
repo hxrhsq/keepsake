@@ -81,7 +81,7 @@ All routes live under your API Gateway stage URL (e.g. `https://<api-id>.execute
 
 ### When the AI fails
 
-The backend checks each answer for clear inventions: a memory claimed by the object, or a name, place, number or relative the owner never mentioned. It does not judge whether anything else is true.
+The backend checks each answer for clear inventions: a memory claimed by the object, or a name, place, number or relative the owner never mentioned. In a story, at least half of each sentence's meaningful words must also be the owner's, and it must not turn what they said into its opposite. These rules are crude: they do not judge whether anything is true.
 
 1. A rejected, cut-off or empty answer, or a network or server error, gets **one retry**. After a rejection, the model is told the specific reasons. Rate limits, blocked content, key or billing errors and timeouts are not retried.
 2. Both tries together have **12 seconds**. The browser waits 15 and the Lambda function 25. A retry starts only if at least 3 seconds are left, and at least as long as the first try took.
@@ -90,7 +90,7 @@ The backend checks each answer for clear inventions: a memory claimed by the obj
 
 | Reason | Meaning |
 | --- | --- |
-| `memory_claim`, `invented_name`, `invented_number`, `invented_relative`, `photo_claim` | The answer was rejected. An invented place counts as a name |
+| `memory_claim`, `invented_name`, `invented_number`, `invented_relative`, `photo_claim`, `unsupported_sentence`, `changed_denial` | The answer was rejected. An invented place counts as a name |
 | `malformed`, `truncated`, `empty_answer`, `stopped_early` | The answer was not complete or not in the required format |
 | `content_blocked` | Gemini refused the request or the answer |
 | `quota_used_up` | Gemini answered 429 and named a daily quota |

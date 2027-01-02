@@ -2,6 +2,8 @@
  * Finds clear inventions in an AI answer: a memory the object cannot have, or a name,
  * place, number or relative the owner never mentioned.
  *
+ * Story sentences must also be close to what the owner said.
+ *
  * The checks are crude on purpose and do not judge whether a sentence is true. The owner
  * settles their own sentences, and the card shows each line next to what they said. An
  * empty result means "nothing was noticed", never "this is right".
@@ -15,6 +17,9 @@ import {
   stemWord,
 } from './evidence';
 import { KNOWN_PLACES } from './memoryExtractor';
+import { closestStatement, listOwnerStatements } from './ownerWords';
+import { splitStorySentences } from './sentenceSplitter';
+import type { ConversationMessage } from '../types/keepsake';
 
 export type InventionKind =
   | 'memory_claim'
@@ -181,4 +186,40 @@ export function isTitleFromOwner(title: string, ownerText: string, known: string
     allContentWordsPresent(title, source) &&
     findUnknownWords(title.toLowerCase(), readKnown(source), new Set()).length === 0
   );
+}
+
+export interface UnlikeOwner {
+  kind: 'unsupported_sentence' | 'changed_denial';
+  /** The story sentence, for the correction sent to the model. Never log it. */
+  value: string;
+}
+
+const DENIAL = /\b(?:not|never|no|nobody|none|nothing|neither|nor|cannot|without)\b|n't\b/i;
+const denies = (text: string) => DENIAL.test(text.replace(/[\u2018\u2019\u02bc]/g, "'"));
+
+/**
+ * Story sentences that are too far from the owner's. Two crude rules, and no more: at least
+ * half of a sentence's meaningful words must be the owner's, and it may not deny something
+ * when the closest thing they said does not, or the reverse. A needless rejection does little
+ * harm, because the owner's own sentences take the story's place.
+ */
+export function findSentencesUnlikeOwner(
+  body: string,
+  messages: ConversationMessage[],
+  objectName: string
+): UnlikeOwner[] {
+  const statements = listOwnerStatements(messages);
+  const ownerWords = new Set(
+    contentTokens([objectName, ...statements.map((s) => s.text)].join('\n'))
+  );
+  return splitStorySentences(body).flatMap(({ text }): UnlikeOwner[] => {
+    const words = contentTokens(text);
+    if (words.filter((w) => ownerWords.has(w)).length * 2 < words.length) {
+      return [{ kind: 'unsupported_sentence', value: text }];
+    }
+    const closest = closestStatement(text, statements, objectName);
+    return closest && denies(text) !== denies(closest.statement.text)
+      ? [{ kind: 'changed_denial', value: text }]
+      : [];
+  });
 }

@@ -102,16 +102,24 @@ export interface AiAttempt {
   ms: number;
 }
 
+/** The model's own words, which may echo the owner's, as a quoted string without tags. */
+const quote = (value = '') =>
+  JSON.stringify(value.slice(0, 300)).replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
+
 function describeProblem({ kind, value }: AnswerProblem): string {
   switch (kind) {
     case 'memory_claim':
-      return `It claimed a memory (${JSON.stringify(value)}). You have none.`;
+      return `It claimed a memory (${quote(value)}). You have none.`;
     case 'photo_claim':
       return 'It said more about the photo than what is visible. Do not mention the photo.';
+    case 'unsupported_sentence':
+      return `The owner did not say this: ${quote(value)}. Use their sentences.`;
+    case 'changed_denial':
+      return `This turns what the owner said into its opposite: ${quote(value)}. Keep every "not" and "never", and add none.`;
     case 'malformed':
       return 'It was not in the required JSON format.';
     default:
-      return `It contained ${JSON.stringify(value)}, which the owner never mentioned.`;
+      return `It contained ${quote(value)}, which the owner never mentioned.`;
   }
 }
 
