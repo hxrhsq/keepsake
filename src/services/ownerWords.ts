@@ -7,7 +7,7 @@
  * "nothing was noticed", never "this is right", so don't build a claim on it.
  *
  * Reasons are for places where the owner can act on them. The story card shows only the quote:
- * 26 of 34 truthful test sentences got a reason, too many for a mark to mean anything there.
+ * 20 of 28 truthful test sentences got a reason, too many for a mark to mean anything there.
  *
  * Known limits: an answer that contradicts an earlier one without any sign of it ("My mom bought
  * it." … "My aunt did.") is not noticed, and the warning signs are English only.
