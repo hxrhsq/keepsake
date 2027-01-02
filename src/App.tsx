@@ -783,7 +783,7 @@ export function App() {
           !hasUnsavedCard &&
           !activeStory?.cloudSyncedAt && (
             <p className="not-ai-card-note" id="not-synced-note" role="status">
-              This version is saved on this device only, not in your cloud archive.
+              This version is saved on this device only, not in your cloud copy.
             </p>
           )}
         {view === 'story-card' &&
@@ -792,7 +792,7 @@ export function App() {
           !hasUnsavedCard &&
           settledCopyOf(activeStory) !== activeStory && (
             <p className="not-ai-card-note" id="settled-copy-note" role="status">
-              Your cloud archive has only the sentences you settled on. What you left out or
+              Your cloud copy has only the sentences you settled on. What you left out or
               reworded stays in this browser, as you first said it.
             </p>
           )}

@@ -183,6 +183,29 @@ describe('What a story may say', () => {
     expect(storyProblems(story, said)).toEqual(['changed_denial']);
   });
 
+  describe('after an unsure answer and a correction', () => {
+    const MUG = [
+      "I think I got it in Portland, maybe around 2015, but I'm not sure.",
+      'Actually, Seattle not Portland. My roommate Jess gave it to me.',
+    ];
+
+    it.each([
+      ['My roommate Jess gave it to me in Seattle in 2017.', ['invented_number']],
+      ['Her sister Clara painted the handle in Lisbon.', ['invented_relative', 'invented_name', 'invented_name']],
+      ['I felt so grateful that morning.', ['unsupported_sentence']],
+    ])('rejects an invented year, name, place, relative or feeling: %s', (body, kinds) => {
+      expect(storyProblems(body, ...MUG)).toEqual(expect.arrayContaining(kinds));
+    });
+
+    it('accepts a doubt that is kept', () => {
+      expect(storyProblems('My roommate Jess gave it to me, maybe around 2015.', ...MUG)).toEqual([]);
+    });
+
+    it('does not notice a doubt that is gone, which the README lists as a limit', () => {
+      expect(storyProblems('My roommate Jess gave it to me in 2015.', ...MUG)).toEqual([]);
+    });
+  });
+
   it('rejects few truthful sentences in the style of a model', () => {
     const truthful = Object.entries(MODEL_STYLE_STORIES).flatMap(([id, sentences]) => {
       const scenario = CONVERSATION_SCENARIOS.find((s) => s.id === id)!;

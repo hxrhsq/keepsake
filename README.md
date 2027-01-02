@@ -2,9 +2,9 @@
 
 Keepsake helps an adult who is sorting through a parent's things and doesn't know where to start asking. You choose one object, and the object asks you about itself, one question at a time. Your answers become a short story card that you can save, edit and print.
 
-![The "Before we write" screen. Two of your sentences are worth a look, each with Keep, Edit and Leave out. Five more will be used as you said them.](docs/images/before-we-write.jpg)
+![The "Before we write" screen. Two of your sentences are worth a look, each with Keep, Edit and Leave out. Six more will be used as you said them, and one short answer is left out.](docs/images/before-we-write.jpg)
 
-*Before the story is written, you decide what goes in. The interview shown is invented.*
+*Before the story is written, you decide what goes in. The interview in these pictures is invented.*
 
 Live app: https://keepsake-k8ri6g.amplify.app/
 
@@ -21,7 +21,11 @@ In the public demo this means:
 
 The home page and the interview say so too. Live AI needs a key on Google's paid tier, set up on the backend as described in [Deploy it](#deploy-it). The app then shows who receives your words, without a change to its code.
 
-<!-- LOCAL AI: describe the one-command way to run with real AI on your own computer here. -->
+To try live AI with invented content, [run it on your own computer](#run-it).
+
+![An interview with a leather jacket. The object asks what you kept in its pockets, and a small label says "Built-in questions".](docs/images/interview.jpg)
+
+*An invented interview without live AI. The questions are built in.*
 
 ## What makes it different
 
@@ -29,13 +33,17 @@ The home page and the interview say so too. Live AI needs a key on Google's paid
 - **You have the last word on every sentence.** Before the story is written, you see every sentence you said. You can keep it, reword it or leave it out. The story is written from what you kept.
 - **You can compare the story with your own words.** Select any sentence on the card, and Keepsake shows the closest thing you said. It doesn't claim that the sentence is right. That is for you to judge.
 
+![A finished card, "The Leather Jacket", with a photo and three short paragraphs. Every sentence can be selected.](docs/images/story-card.jpg)
+
+*The card from the same invented interview, made without AI: the sentences that were kept, now about the jacket instead of to it.*
+
 To see a finished card without an interview, choose "See an Example Card" on the home page. It is fictional and labelled as such.
 
 <!-- FAMILY ARCHIVE: add one bullet here when feature/family-archive is merged. -->
 
 ## How it uses AI
 
-The AI is **Google Gemini**. When it is switched on, it describes the photo, writes the object's questions and writes the card.
+The AI is **Google Gemini**. When it is switched on, it describes the photo, writes the object's questions and writes the card. The default model is `gemini-3.5-flash-lite`, and [a setting](docs/AWS_DEPLOYMENT.md#2-set-up-gemini) can choose another.
 
 The object can't remember anything, so the backend usually rejects an answer in which it claims a memory. It also usually rejects names, places, numbers and relatives that you never mentioned. In a story it also rejects a sentence when most of its meaningful words aren't yours, or when it clearly turns what you said into its opposite. A rejected answer gets one more try. If that fails too, you get a standard question, or a card made of your own sentences, and the app says that AI did not write it.
 
@@ -55,14 +63,16 @@ Without AI, the app runs in local simulation, as the public demo does now.
 
 - Saved stories are kept in your browser. A saved story includes the whole interview, also the sentences you left out.
 - Whoever runs the site can also turn on cloud saving. Saved stories and photos are then copied to Amazon DynamoDB and Amazon S3 under a random ID kept in your browser. That ID is not a sign-in: anyone who has it could read them.
-- The backend does not log what you write. To share out the daily AI limit, it stores a scrambled form of your network address, which is set to expire after two days.
+- The cloud copy holds the whole interview too, with one exception. If you left out or reworded something and the backend is too old to store those choices, it gets only the sentences you settled.
+- The backend does not log what you write.
+- While AI is on, the backend stores a scrambled form of your network address, to share out the daily AI limit. It is set to expire after two days.
 - The page loads its fonts from Google Fonts.
 
 ## Known limits
 
 - **Not yet tried with the real Gemini model.** The automated tests use made-up model answers. How good the real questions and stories are is still unknown.
 - **The checks compare words, not meaning.** A story can use only your words and still be wrong, for example by swapping who did what.
-- **The AI check misses things.** It can miss an invented event, feeling or reason when enough words of the sentence are yours, and an unfamiliar name at the start of a sentence.
+- **The AI check misses things.** It doesn't notice when a doubt is dropped, for example when "maybe around 2015" becomes "in 2015". It can miss an invented event, feeling or reason when enough words of the sentence are yours, and an unfamiliar name at the start of a sentence.
 - **Contradictions are not noticed.** If you say "Mom bought it" and later "Dad bought it", nothing points that out.
 - **"Worth a look" is a hint.** It finds only some signs, such as "I think", "never" or a correction. A sentence it doesn't point out can still be wrong.
 - **Local simulation is simple.** Its questions are fixed and only partly follow what you say. It turns "I wore you" into "I wore this jacket" only where a short list of patterns applies. Other sentences stay as you said them.
@@ -80,7 +90,17 @@ npm ci
 npm run dev
 ```
 
-**With AI.** You need a Gemini API key from a Google Cloud project with billing enabled. Real requests cost money. Set `GEMINI_PAID_TIER_CONFIRMED=yes` only if you have checked that the key is on the paid tier: on the free tier Google may use what you write, which the app's notice says does not happen. In Bash:
+**With real AI on your own computer, for invented content only.** You need a Gemini API key. A free-tier key is allowed here, so don't enter real memories, names or photos: Google may use what you send, and people may read it.
+
+```bash
+npm ci
+npm --prefix backend ci
+npm run local:ai
+```
+
+The program asks for the key, keeps it only in memory and prints the address to open. Only your computer can reach that address. So far this has been tested only with a fake Gemini. [docs/LOCAL_AI.md](docs/LOCAL_AI.md) explains the call limit, other models and filming.
+
+**With AI through the real backend code, on a paid key.** You need a Gemini API key from a Google Cloud project with billing enabled. Real requests cost money. Set `GEMINI_PAID_TIER_CONFIRMED=yes` only if you have checked that the key is on the paid tier: on the free tier Google may use what you write, which the app's notice says does not happen. In Bash:
 
 ```bash
 # Terminal 1: the backend, on your computer
@@ -124,7 +144,7 @@ Browser: React and TypeScript, built with Vite, hosted on AWS Amplify
 
 <!-- FAMILY ARCHIVE: add Amplify sign-in, Postgres and the Data API here when feature/family-archive is merged. -->
 
-AWS provides the hosting, the API, the server code and the storage. AI stays off unless the backend has a Gemini key, a confirmation that it is on the paid tier, and a daily limit in dollars.
+AWS Amplify hosts the site, Amazon API Gateway provides the API, and AWS Lambda runs the server code. Amazon DynamoDB keeps the daily spending limit. Cloud saving is optional and adds a DynamoDB table for stories and Amazon S3 for photos. AI stays off unless the backend has a Gemini key, a confirmation that it is on the paid tier, and a daily limit in dollars.
 
 | To read about | Start with |
 | --- | --- |

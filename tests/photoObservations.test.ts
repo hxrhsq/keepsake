@@ -5,8 +5,7 @@ import { createLambdaHandler } from '../backend/src/handler';
 import { MAX_ANALYSIS_PHOTO_BYTES, MAX_PHOTO_BODY_BYTES } from '../backend/src/validation';
 import { SAMPLE_OBJECTS } from '../src/data/sampleObjects';
 import { ResilientStoryEngine } from '../src/services/aiEngine';
-import { verifyStoryAgainstRecord } from '../src/services/storyVerifier';
-import { checkInterviewReply, validatePhotoVisionOutput } from '../src/services/modelValidation';
+import { checkInterviewReply, checkStory, validatePhotoVisionOutput } from '../src/services/modelValidation';
 import { extractConfirmedMemoryRecord } from '../src/services/memoryExtractor';
 import {
   findPhotoDetailInStoryText,
@@ -457,8 +456,8 @@ describe('Photo details and the owner’s words', () => {
       introduction: 'An old camera.',
       body: 'My sister gave me this old camera in Dublin, dent by the shutter and all.',
     };
-    // The existing verifier alone tolerates it, which is why the extra check exists.
-    expect(verifyStoryAgainstRecord(story, record, 'Old Camera').passed).toBe(true);
+    // The story check alone tolerates it, which is why the extra check exists.
+    expect(checkStory(story, { messages, objectName: 'Old Camera' })).toHaveProperty('value');
     expect(findPhotoDetailInStoryText(story, record, [DENT], 'Old Camera')).toEqual(DENT);
     const clean = { ...story, body: 'My sister gave me this old camera in Dublin.' };
     expect(findPhotoDetailInStoryText(clean, record, [DENT], 'Old Camera')).toBeNull();
