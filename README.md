@@ -23,15 +23,15 @@
 
 UI components communicate exclusively with [`ResilientStoryEngine`](src/services/aiEngine.ts):
 
-1. **Real AI Mode (`BackendStoryAdapter`)**: Enabled when `VITE_KEEPSAKE_API_BASE_URL` points to your deployed Amazon API Gateway endpoint. Calls the AWS Lambda backend (`backend/src/handler.ts`, `backend/src/bedrockAdapter.ts`), which uses either Alibaba Cloud Qwen in the US (Virginia) region or Amazon Bedrock as set by `MODEL_PROVIDER`, validates structured JSON outputs (`src/services/modelValidation.ts`), and enforces anti-fabrication guardrails.
+1. **Real AI Mode (`BackendStoryAdapter`)**: Enabled when `VITE_KEEPSAKE_API_BASE_URL` points to your deployed Amazon API Gateway endpoint. Calls the AWS Lambda backend (`backend/src/handler.ts`, `backend/src/bedrockAdapter.ts`), which uses either Google Gemini or Amazon Bedrock as set by `MODEL_PROVIDER`, validates structured JSON outputs (`src/services/modelValidation.ts`), and enforces anti-fabrication guardrails.
 2. **Local Simulation Mode (`ContextualSimulatedEngine`)**: Active automatically when no backend URL is configured, and serves as a seamless fallback on network failure, timeout, or invalid model responses—displaying a calm in-character notice and an unobtrusive mode indicator (`Local simulation` / `Local simulation (fallback)` / `AI mode`).
 
 ### Security Principles
 - **Zero frontend secrets**: No API keys, bearer tokens, or AWS credentials are read from `VITE_*` variables or bundled into client code.
-- **Server-side model access**: AWS Lambda calls Qwen with an API key supplied at deploy time, or Amazon Bedrock through its least-privilege IAM execution role (`backend/template.yaml`).
+- **Server-side model access**: AWS Lambda calls Google Gemini with an API key supplied at deploy time, or Amazon Bedrock through its least-privilege IAM execution role (`backend/template.yaml`).
 - **Request validation & privacy**: Backend enforces payload size limits (64 KB), message count/length bounds, and never logs user conversation bodies.
 
-For full AWS API Gateway + Lambda deployment instructions with Qwen or Bedrock (and optional S3/DynamoDB persistence), see [`docs/AWS_DEPLOYMENT.md`](docs/AWS_DEPLOYMENT.md).
+For full AWS API Gateway + Lambda deployment instructions with Gemini or Bedrock (and optional S3/DynamoDB persistence), see [`docs/AWS_DEPLOYMENT.md`](docs/AWS_DEPLOYMENT.md).
 
 ---
 
@@ -45,7 +45,7 @@ keepsake/
 │   │   └── local-api.ts         # Local HTTP server wrapping Lambda handler for live testing
 │   ├── src/
 │   │   ├── bedrockAdapter.ts    # Model prompts, validation & Stage B retry; Bedrock client
-│   │   ├── qwenClient.ts        # Alibaba Cloud Qwen client, US (Virginia) hosts only
+│   │   ├── geminiClient.ts      # Google Gemini client for text and photos
 │   │   ├── modelClient.ts       # Chooses the provider, or none when setup is incomplete
 │   │   ├── handler.ts           # AWS Lambda HTTP API handler (AI + optional S3/DynamoDB routes)
 │   │   ├── storage.ts           # Optional DynamoDB story store & S3 presigned photo store

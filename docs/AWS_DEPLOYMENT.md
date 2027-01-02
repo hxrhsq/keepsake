@@ -17,7 +17,7 @@ AWS Lambda (Node.js 22, IAM Execution Role, Request Validation, Zero PII Logging
   │  Stage A/B Evidence Verification
   ▼
 One model provider, chosen by the operator with ModelProvider:
-  ├── qwen (default): Alibaba Cloud Qwen, US (Virginia) region only (HTTPS, API key)
+  ├── gemini (default): Google Gemini, paid tier only (HTTPS, API key)
   └── bedrock: Amazon Bedrock, Nova Pro or another configured model (Converse API, IAM SigV4)
 
 Optional Cloud Persistence (EnableCloudPersistence=true):
@@ -25,7 +25,7 @@ Optional Cloud Persistence (EnableCloudPersistence=true):
   └── Amazon DynamoDB (On-demand table, PK: clientId, SK: storyId)
 ```
 
-The backend never switches providers or regions by itself. If the setup for the chosen provider is incomplete, AI is off: the app runs in Local Simulation Mode and sends nothing to a model. If the chosen provider fails, the request fails, and the frontend continues in Local Simulation Mode. To change provider, deploy again with a different `ModelProvider`.
+The backend never switches providers by itself. Without a key for Gemini, AI is off: the app runs in Local Simulation Mode and sends nothing to a model. If the chosen provider fails, the request fails, and the frontend continues in Local Simulation Mode. To change provider, deploy again with a different `ModelProvider`.
 
 ---
 
@@ -68,7 +68,7 @@ All routes live under your API Gateway stage URL (e.g. `https://<api-id>.execute
 
 Both commands below make **paid calls** to the configured provider. Set the provider's variables in your shell first, and never type a key into a command that your shell history keeps:
 
-- **Qwen (default):** `QWEN_API_KEY`, `QWEN_BASE_URL` and `QWEN_WORKSPACE_SCOPE=us`. Read [Option A](#option-a-alibaba-cloud-qwen-us-virginia-default) before you set them.
+- **Gemini (default):** `GEMINI_API_KEY`. Read [Option A](#option-a-google-gemini-default) before you set it.
 - **Bedrock:** `MODEL_PROVIDER=bedrock`, `AWS_REGION`, `BEDROCK_MODEL_ID`, and AWS credentials with `bedrock:InvokeModel`. In US regions, Nova Pro normally needs the inference profile ID `us.amazon.nova-pro-v1:0`.
 
 ```bash
@@ -89,7 +89,7 @@ VITE_KEEPSAKE_API_BASE_URL=http://localhost:8787 npm run dev   # Terminal 2, in 
 ### Prerequisites
 - AWS CLI configured (`aws configure`) with permission to deploy CloudFormation, Lambda, API Gateway, IAM (and S3/DynamoDB if enabling cloud persistence).
 - AWS SAM CLI installed (`sam --version`).
-- For Qwen (the default): an API key for an Alibaba Cloud Model Studio workspace in US (Virginia) whose deployment scope is "United States". See Option A.
+- For Gemini (the default): an API key from a Google Cloud project with billing enabled. See Option A.
 - For Bedrock only: model access enabled in **Amazon Bedrock** in your target region (e.g., `us-east-1`).
 
 ### 1. Build the Backend
@@ -106,21 +106,20 @@ This runs strict TypeScript type-checking (`tsc -p tsconfig.json --noEmit`) and 
 
 `ModelProvider` decides which model service the backend calls. Use one of the two options below.
 
-#### Option A: Alibaba Cloud Qwen, US (Virginia) (default)
+#### Option A: Google Gemini (default)
 
-**Check the workspace before you enter the key.** The US address alone does not keep data in the US. A workspace in US (Virginia) has one of two [service deployment scopes](https://www.alibabacloud.com/help/en/model-studio/usa-virginia-global), chosen when it is created:
+**Use a paid key only.** The key must belong to a Google Cloud project with an active billing account. On the unpaid tier, Google ["uses the content you submit to the Services and any generated responses to provide, improve, and develop Google products", and "human reviewers may read, annotate, and process your API input and output"](https://ai.google.dev/gemini-api/terms#data-use-unpaid). Keepsake visitors share family memories and photos, and the app tells them that Google does not use these to improve its products. That is true only on the [paid tier](https://ai.google.dev/gemini-api/terms#data-use-paid). The backend cannot tell which tier a key belongs to, so check it before you deploy.
 
-- **Global:** inference may run on "any available node, including within China". Do not use this one. A key from such a workspace would work without any error, and visitors' photos could be processed in China.
-- **United States:** "inference restricted to within the US". Use this one.
+**Before you make the app public**, read these points in [Google's terms](https://ai.google.dev/gemini-api/terms):
 
-In the Model Studio console, open **Workspaces** in the US (Virginia) region and confirm that the workspace shows "United States". Then set `QwenWorkspaceScope=us`. The backend cannot check this itself. Because of this setting, the app tells visitors: "Alibaba Cloud says it processes this in the United States".
-
-AI stays off unless all three are set: `QwenApiKey`, `QwenBaseUrl` and `QwenWorkspaceScope=us`. The stack still deploys, and the app runs in Local Simulation Mode.
+- You may use the API, and offer the app to users, only in an [available region](https://ai.google.dev/gemini-api/docs/available-regions).
+- The app must not be "directed towards" or "likely to be accessed by individuals under the age of 18". The app's notice says it is for adults only.
+- The API is for "professional or business purposes, not for consumer use".
 
 In Bash, read the key into a variable without showing it, then deploy:
 
 ```bash
-read -rsp 'Qwen API key: ' QWEN_API_KEY; echo
+read -rsp 'Gemini API key: ' GEMINI_API_KEY; echo
 
 sam deploy \
   --template-file template.yaml \
@@ -129,31 +128,34 @@ sam deploy \
   --resolve-s3 \
   --parameter-overrides \
     AllowedOrigin=https://your-keepsake-domain.com \
-    ModelProvider=qwen \
-    QwenApiKey="$QWEN_API_KEY" \
-    QwenBaseUrl=https://YOUR-WORKSPACE-ID.us-east-1.maas.aliyuncs.com/compatible-mode/v1 \
-    QwenWorkspaceScope=us \
+    ModelProvider=gemini \
+    GeminiApiKey="$GEMINI_API_KEY" \
     EnableCloudPersistence=true
 
-unset QWEN_API_KEY
+unset GEMINI_API_KEY
 ```
 
 > **Protect the key.** Never commit it, and do not type it directly into the `sam deploy` command, because your shell history would keep it. If you use `sam deploy --guided`, do not save the key to `samconfig.toml`: that file is not in `.gitignore`.
 
-**Upgrading an older stack:** `ModelProvider=bailian` and the `Bailian*` parameters no longer exist. Pass the parameters above. An old key for another region will not work here.
+`GeminiApiKey` is empty by default. Without it the stack still deploys, AI is off, and the app runs in Local Simulation Mode.
 
-**Allowed hosts.** Only `{WorkspaceId}.us-east-1.maas.aliyuncs.com` is accepted. Other regions are refused, and so is `dashscope-us.aliyuncs.com`: it accepts keys from every workspace, so the address would say nothing about the scope.
+**Upgrading an older stack:** the parameters of the previous provider no longer exist, and `ModelProvider` accepts only `gemini` or `bedrock`. Pass both parameters above.
 
-**What Alibaba Cloud does with the data.** It [keeps prompts and responses "for no more than 30 days"](https://www.alibabacloud.com/help/en/model-studio/data-retention-policy) by default, longer where law or service security requires it, and says it [will never use them for model training](https://www.alibabacloud.com/help/en/model-studio/privacy-notice). Its [Product Terms](https://www.alibabacloud.com/help/en/legal/latest/alibaba-cloud-international-website-product-terms-of-service-v-3-8-0), section 4.48.1(viii), say something different: content "will be transferred to, stored, and processed in the country where Alibaba Cloud, its affiliates, or its sub-contractors maintain facilities for Model Studio Service. This may be a jurisdiction different from your location". So **the contract does not promise US-only processing**. Only the documentation and the workspace setting say so, which is why the app attributes the claim to Alibaba Cloud. Its [Privacy Policy](https://www.alibabacloud.com/help/en/legal/latest/alibaba-cloud-international-website-privacy-policy) says the services "are not intended for minors (persons under the age of 18)", so the app's notice says it is for adults only.
+**What Google does with the data.**
 
-**Models and cost.** `QwenModelId` and `QwenVisionModelId` default to [`qwen3.8-flash`](https://www.alibabacloud.com/help/en/model-studio/qwen3-8-flash), which costs $0.15 per million input tokens and $0.47 per million output tokens with the US scope. From that price, as an **estimate and not a measurement**:
+- It does not use paid-tier prompts or responses to improve its products. It [logs them "for a limited period of time, solely for detecting and preventing violations" of its use policy, and "this data may be stored transiently or cached in any country in which Google or its agents maintain facilities"](https://ai.google.dev/gemini-api/terms#data-use-paid). The app therefore names no processing location. Google's [usage policy page](https://ai.google.dev/gemini-api/docs/usage-policies) gives 55 days for these logs.
+- Separately, Google AI Studio can [log requests for the project owner](https://ai.google.dev/gemini-api/docs/logs-datasets), and does so by default for projects created since 26 October 2026. The backend turns this off on every request (`store: false`). Turn it off in the project's AI Studio settings as well.
+
+**Model.** `GeminiModelId` defaults to [`gemini-3.6-flash`](https://ai.google.dev/gemini-api/docs/models/gemini-3.6-flash), for text and photos. Another model must support the [`minimal` thinking level](https://ai.google.dev/gemini-api/docs/thinking#thinking-levels), or every request fails; `gemini-3.8-flash` does not support it.
+
+**Cost.** [From 1 January 2027](https://ai.google.dev/gemini-api/docs/pricing) this model costs $1.50 per million input tokens and $7.50 per million output tokens, thinking included. From that price, as an **estimate and not a measurement**:
 
 | | Input tokens | Output tokens | Cost |
 | --- | --- | --- | --- |
-| One photo | about 1,100 (770 for a 1024×768 image, the rest prompt) | about 150 | about $0.0003 |
-| One full interview | about 13,400 | about 1,700 | about $0.003 |
+| One photo | about 1,500 (up to 1,120 for the image, the rest prompt) | about 250 | about $0.004 |
+| One full interview | about 15,200 | about 2,600 | about $0.04 |
 
-A full interview here means one photo, the opening, five replies, and the two story steps. Image tokens follow Alibaba's [one token per 32×32 pixels](https://www.alibabacloud.com/help/en/model-studio/vision). Text tokens are the measured prompt lengths divided by four characters per token, with assumed answer lengths. Retries add to this.
+A full interview here means one photo, the opening, five replies, and the two story steps. The image figure is Google's [maximum at the default resolution](https://ai.google.dev/gemini-api/docs/media-resolution#token-counts). Text tokens are the measured prompt lengths divided by four characters per token. Answer lengths are assumed, with 100 thinking tokens per call. Retries add to this.
 
 #### Option B: Amazon Bedrock
 

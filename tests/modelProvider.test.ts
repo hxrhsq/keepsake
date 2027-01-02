@@ -4,13 +4,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BedrockConverseInput } from '../backend/src/bedrockAdapter';
 import { createLambdaHandler } from '../backend/src/handler';
 import { createModelClient } from '../backend/src/modelClient';
-import { createQwenClient, usWorkspaceBaseUrl } from '../backend/src/qwenClient';
+import { createGeminiClient, THINKING_HEADROOM_TOKENS } from '../backend/src/geminiClient';
 import { SAMPLE_OBJECTS } from '../src/data/sampleObjects';
 import { ResilientStoryEngine } from '../src/services/aiEngine';
 import { dataNoticeOf, describeAiService, parseAiServiceStatus } from '../src/services/aiService';
 
-const US_URL = 'https://llm-abc123.us-east-1.maas.aliyuncs.com/compatible-mode/v1';
-const US_ENV = { QWEN_API_KEY: 'test-key', QWEN_BASE_URL: US_URL, QWEN_WORKSPACE_SCOPE: 'us' };
+const GEMINI_URL =
+  'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent';
 const PRIVATE_TEXT = 'My sister gave it to me in Dublin.';
 
 const textInput: BedrockConverseInput = {
@@ -25,183 +25,193 @@ const textInput: BedrockConverseInput = {
   responseSchema: { type: 'object', properties: { reply: { type: 'string' } } },
 };
 
-const answer = (content: string | null, finish_reason: string | null = 'stop') =>
-  new Response(JSON.stringify({ choices: [{ message: { content }, finish_reason }] }));
+const answer = (text: string | null, finishReason: string | undefined = 'STOP') =>
+  new Response(
+    JSON.stringify({
+      candidates: [{ content: { role: 'model', parts: text === null ? [] : [{ text }] }, finishReason }],
+    })
+  );
 
-function clientWith(respond: () => Response | Promise<Response>, textTimeoutMs?: number) {
+function clientWith(respond: () => Response | Promise<Response>) {
   const fetchImpl = vi.fn(async (_url: string, _init: RequestInit) => respond());
-  const client = createQwenClient({
+  const client = createGeminiClient({
     apiKey: 'test-key',
-    baseUrl: US_URL,
     fetchImpl: fetchImpl as unknown as typeof fetch,
-    textTimeoutMs,
   });
   return { client, fetchImpl };
 }
+
+const lookAtPhoto = (client: ReturnType<typeof createGeminiClient>) =>
+  client.vision?.describePhoto({
+    modelId: 'us.amazon.nova-pro-v1:0',
+    systemPrompt: 'Describe as JSON.',
+    userText: 'Look.',
+    image: { mimeType: 'image/jpeg', base64: 'AAAA' },
+    maxTokens: 300,
+    signal: new AbortController().signal,
+  });
 
 afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('Where the AI may run', () => {
-  it('accepts only a US (Virginia) workspace host', () => {
-    expect(usWorkspaceBaseUrl(US_URL)).toBe(US_URL);
-    expect(usWorkspaceBaseUrl(`${US_URL}/`)).toBe(US_URL);
-    for (const url of [
-      undefined,
-      '',
-      'not a url',
-      'https://dashscope.aliyuncs.com/compatible-mode/v1',
-      'https://dashscope-us.aliyuncs.com/compatible-mode/v1',
-      'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
-      'https://llm-abc123.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',
-      'https://llm-abc123.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1',
-      'https://llm-abc123.cn-hongkong.maas.aliyuncs.com/compatible-mode/v1',
-      'https://trial.us-east-1.maas.aliyuncs.com/compatible-mode/v1',
-      'http://llm-abc123.us-east-1.maas.aliyuncs.com/compatible-mode/v1',
-      'https://llm-abc123.us-east-1.maas.aliyuncs.com.evil.test/compatible-mode/v1',
-      'https://evil.test/llm-abc123.us-east-1.maas.aliyuncs.com/compatible-mode/v1',
-      'https://llm-abc123.us-east-1.maas.aliyuncs.com@evil.test/compatible-mode/v1',
-      'https://llm-abc123.us-east-1.maas.aliyuncs.com:8443/compatible-mode/v1',
-      'https://llm-abc123.us-east-1.maas.aliyuncs.com/other',
-    ]) {
-      expect(usWorkspaceBaseUrl(url), String(url)).toBeNull();
-    }
-  });
-
-  it('is off, with no network call, unless key, US host and US scope are all set', async () => {
+describe('Which provider runs', () => {
+  it('is Gemini by default, and off without a key or with an unknown provider', async () => {
     const fetchImpl = vi.fn();
     const make = (env: Record<string, string | undefined>) =>
       createModelClient(env, fetchImpl as unknown as typeof fetch);
-    expect(await make(US_ENV)).not.toBeNull();
+    expect((await make({ GEMINI_API_KEY: 'test-key' }))?.service?.name).toBe('Google Gemini');
     for (const env of [
       {},
-      { ...US_ENV, QWEN_API_KEY: '' },
-      { ...US_ENV, QWEN_BASE_URL: undefined },
-      { ...US_ENV, QWEN_BASE_URL: 'https://dashscope.aliyuncs.com/compatible-mode/v1' },
-      { ...US_ENV, QWEN_WORKSPACE_SCOPE: undefined },
-      { ...US_ENV, QWEN_WORKSPACE_SCOPE: 'unconfirmed' },
-      { ...US_ENV, QWEN_WORKSPACE_SCOPE: 'global' },
-      { ...US_ENV, MODEL_PROVIDER: 'bailian' },
+      { GEMINI_API_KEY: '  ' },
+      { MODEL_PROVIDER: 'gemini' },
+      { MODEL_PROVIDER: 'qwen', GEMINI_API_KEY: 'test-key' },
       { MODEL_PROVIDER: 'bailian', DASHSCOPE_API_KEY: 'old-key' },
       { DASHSCOPE_API_KEY: 'old-key' },
+      { QWEN_API_KEY: 'old-key' },
     ]) {
       expect(await make(env), JSON.stringify(env)).toBeNull();
     }
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
-  it('sends every request to the configured host and refuses redirects', async () => {
-    const { client, fetchImpl } = clientWith(() => answer('{}'));
-    await client.converse(textInput);
-    await client.vision?.describePhoto({
-      modelId: '',
-      systemPrompt: 's',
-      userText: 'u',
-      image: { mimeType: 'image/jpeg', base64: 'AAAA' },
-      maxTokens: 300,
-      signal: new AbortController().signal,
-    });
-    expect(fetchImpl).toHaveBeenCalledTimes(2);
-    for (const [url, init] of fetchImpl.mock.calls) {
-      expect(url).toBe(`${US_URL}/chat/completions`);
-      expect(init.redirect).toBe('error');
-    }
-  });
-
-  it('keeps other hosts out of the code, and the US-only settings in the template', () => {
+  it('leaves no Alibaba address, parameter, default or wording behind', () => {
     const files = (dir: string): string[] =>
       readdirSync(dir).flatMap((name) => {
         const path = join(dir, name);
         return statSync(path).isDirectory() ? files(path) : [path];
       });
-    const sources = [...files('backend/src'), ...files('backend/scripts'), ...files('src')]
-      .filter((path) => /\.tsx?$/.test(path))
-      .concat('backend/template.yaml');
-    for (const path of sources) {
-      const text = readFileSync(path, 'utf8');
-      expect(text, path).not.toMatch(/https:\/\/dashscope|cn-beijing|ap-southeast|bailian/i);
-      expect(text, path).not.toMatch(/Beijing|mainland China/i);
+    const checked = [...files('backend/src'), ...files('backend/scripts'), ...files('src')]
+      .filter((path) => /\.(?:tsx?|css)$/.test(path))
+      .concat('backend/template.yaml', 'backend/package.json', 'README.md', 'CONTRIBUTING.md', 'docs/AWS_DEPLOYMENT.md', '.env.example');
+    for (const path of checked) {
+      expect(readFileSync(path, 'utf8'), path).not.toMatch(
+        /dashscope|aliyun|alibaba|bailian|qwen|beijing|mainland china/i
+      );
     }
+  });
+
+  it('takes the key from a hidden parameter that is empty by default', () => {
     const template = readFileSync('backend/template.yaml', 'utf8');
-    expect(template).toMatch(/QwenApiKey:\s+Type: String\s+Default: ''\s+NoEcho: true/);
-    expect(template).toMatch(/QwenBaseUrl:\s+Type: String\s+Default: ''/);
-    expect(template).toMatch(/QwenWorkspaceScope:[\s\S]{0,80}Default: 'unconfirmed'/);
+    expect(template).toMatch(/GeminiApiKey:\s+Type: String\s+Default: ''\s+NoEcho: true/);
+    expect(template).toMatch(/ModelProvider:\s+Type: String\s+AllowedValues: \['gemini', 'bedrock'\]\s+Default: 'gemini'/);
+    expect(template).toContain('GEMINI_API_KEY: !Ref GeminiApiKey');
   });
 });
 
-describe('Qwen request format', () => {
-  it('asks for a schema-checked answer, without thinking, and sends the key only in a header', async () => {
+describe('Gemini request format', () => {
+  it('asks for a schema-checked answer with minimal thinking and room for it', async () => {
     const { client, fetchImpl } = clientWith(() => answer('  {"reply":"Hi"}  '));
     expect(await client.converse(textInput)).toBe('{"reply":"Hi"}');
     const [url, init] = fetchImpl.mock.calls[0];
-    expect(url).not.toContain('test-key');
-    expect(init.body).not.toContain('test-key');
-    expect((init.headers as Record<string, string>).Authorization).toBe('Bearer test-key');
+    expect(url).toBe(GEMINI_URL);
+    expect(init.redirect).toBe('error');
     const body = JSON.parse(init.body as string);
-    expect(body).toMatchObject({
-      model: 'qwen3.8-flash',
-      enable_thinking: false,
-      response_format: {
-        type: 'json_schema',
-        json_schema: { strict: true, schema: textInput.responseSchema },
+    expect(body).toEqual({
+      systemInstruction: { parts: [{ text: 'You are an old camera. Return JSON.' }] },
+      contents: [
+        { role: 'user', parts: [{ text: 'Hi' }] },
+        { role: 'model', parts: [{ text: 'Hello' }] },
+        { role: 'user', parts: [{ text: PRIVATE_TEXT }] },
+      ],
+      store: false,
+      generationConfig: {
+        maxOutputTokens: 450 + THINKING_HEADROOM_TOKENS,
+        thinkingConfig: { thinkingLevel: 'MINIMAL' },
+        responseFormat: {
+          text: { mimeType: 'APPLICATION_JSON', schema: textInput.responseSchema },
+        },
       },
     });
-    expect(body.max_completion_tokens).toBeGreaterThan(450);
-    expect(body.messages.map((m: { role: string }) => m.role)).toEqual([
-      'system',
-      'user',
-      'assistant',
-      'user',
-    ]);
   });
 
-  it('sends the photo as a data URI with a pixel cap', async () => {
+  it('sends the key only in its header', async () => {
+    const { client, fetchImpl } = clientWith(() => answer('{}'));
+    await client.converse(textInput);
+    const [url, init] = fetchImpl.mock.calls[0];
+    expect((init.headers as Record<string, string>)['x-goog-api-key']).toBe('test-key');
+    expect(url).not.toContain('test-key');
+    expect(init.body).not.toContain('test-key');
+  });
+
+  it('sends the photo inline, to the same address, with its own schema', async () => {
     const { client, fetchImpl } = clientWith(() => answer('{"details":[]}'));
-    await client.vision?.describePhoto({
-      modelId: '',
-      systemPrompt: 'Describe as JSON.',
-      userText: 'Look.',
-      image: { mimeType: 'image/jpeg', base64: 'AAAA' },
-      maxTokens: 300,
-      signal: new AbortController().signal,
-    });
-    const body = JSON.parse(fetchImpl.mock.calls[0][1].body as string);
-    expect(body).toMatchObject({
-      model: 'qwen3.8-flash',
-      enable_thinking: false,
-      response_format: { type: 'json_object' },
-    });
-    expect(body.messages[1].content).toEqual([
+    await lookAtPhoto(client);
+    const [url, init] = fetchImpl.mock.calls[0];
+    expect(url).toBe(GEMINI_URL);
+    const body = JSON.parse(init.body as string);
+    expect(body.contents).toEqual([
       {
-        type: 'image_url',
-        image_url: { url: 'data:image/jpeg;base64,AAAA' },
-        max_pixels: 1_048_576,
+        role: 'user',
+        parts: [{ inlineData: { mimeType: 'image/jpeg', data: 'AAAA' } }, { text: 'Look.' }],
       },
-      { type: 'text', text: 'Look.' },
     ]);
+    expect(body.store).toBe(false);
+    expect(body.generationConfig.responseFormat.text.schema.properties).toHaveProperty('details');
+  });
+
+  it('uses a configured model ID', async () => {
+    const fetchImpl = vi.fn(async (_url: string) => answer('{}'));
+    const client = await createModelClient(
+      { GEMINI_API_KEY: 'test-key', GEMINI_MODEL_ID: 'gemini-9-flash' },
+      fetchImpl as unknown as typeof fetch
+    );
+    await client?.converse(textInput);
+    expect(fetchImpl.mock.calls[0][0]).toContain('/models/gemini-9-flash:generateContent');
+  });
+
+  it('never sends a request that ends with the model speaking', async () => {
+    const { client, fetchImpl } = clientWith(() => answer('{}'));
+    await expect(
+      client.converse({ ...textInput, messages: textInput.messages.slice(0, 2) })
+    ).rejects.toMatchObject({ reason: 'request_rejected' });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('ignores thoughts when reading the answer', async () => {
+    const { client } = clientWith(
+      () =>
+        new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                finishReason: 'STOP',
+                content: { parts: [{ text: 'hmm', thought: true }, { text: '{"a":' }, { text: '1}' }] },
+              },
+            ],
+          })
+        )
+    );
+    expect(await client.converse(textInput)).toBe('{"a":1}');
   });
 });
 
 describe('Model failures', () => {
-  const failure = (status: number, code = '') =>
-    new Response(JSON.stringify({ error: { code, message: `quoted: ${PRIVATE_TEXT}` } }), { status });
+  const failure = (status: number) =>
+    new Response(JSON.stringify({ error: { status: 'X', message: `quoted: ${PRIVATE_TEXT}` } }), {
+      status,
+    });
+  const blocked = (blockReason: string) =>
+    new Response(JSON.stringify({ promptFeedback: { blockReason } }));
 
   it.each([
-    ['a cut-off answer', () => answer('{"reply":"My sis', 'length'), 'truncated'],
-    ['a filtered answer', () => answer('', 'content_filter'), 'content_blocked'],
-    ['an unfinished answer', () => answer('{}', null), 'stopped_early'],
-    ['a tool call nobody asked for', () => answer(null, 'tool_calls'), 'stopped_early'],
+    ['a cut-off answer', () => answer('{"reply":"My sis', 'MAX_TOKENS'), 'truncated'],
+    ['a cut-off answer that could continue', () => answer('{', 'CONTINUATION'), 'truncated'],
+    ['a blocked prompt', () => blocked('PROHIBITED_CONTENT'), 'content_blocked'],
+    ['a safety stop', () => answer('{"reply":"', 'SAFETY'), 'content_blocked'],
+    ['a personal-data stop', () => answer(null, 'SPII'), 'content_blocked'],
+    ['a recitation stop', () => answer(null, 'RECITATION'), 'content_blocked'],
+    ['an unknown stop', () => answer('{}', 'OTHER'), 'stopped_early'],
+    ['an answer with no finish reason', () => answer('{}', ''), 'stopped_early'],
     ['an empty answer', () => answer('  '), 'empty_answer'],
-    ['no choices', () => new Response('{"choices":[]}'), 'empty_answer'],
+    ['an answer without parts', () => answer(null), 'empty_answer'],
+    ['no candidates', () => new Response('{}'), 'empty_answer'],
     ['a body that is not JSON', () => new Response('<html>'), 'empty_answer'],
-    ['a blocked prompt', () => failure(400, 'data_inspection_failed'), 'content_blocked'],
-    ['a blocked prompt, other spelling', () => failure(400, 'DataInspectionFailed'), 'content_blocked'],
-    ['an overdue account', () => failure(400, 'Arrearage'), 'key_or_billing'],
-    ['a bad key', () => failure(401, 'invalid_api_key'), 'key_or_billing'],
+    ['a bad key', () => failure(403), 'key_or_billing'],
+    ['empty prepaid credit', () => failure(402), 'key_or_billing'],
     ['a rate limit', () => failure(429), 'rate_limited'],
     ['an outage', () => failure(503), 'provider_unavailable'],
-    ['a rejected request', () => failure(400, 'invalid_parameter_error'), 'request_rejected'],
+    ['a rejected request', () => failure(400), 'request_rejected'],
     ['a network error', () => Promise.reject(new TypeError('fetch failed')), 'network'],
   ])('names %s without quoting anything', async (_name, respond, reason) => {
     const { client } = clientWith(respond);
@@ -217,9 +227,8 @@ describe('Model failures', () => {
           init.signal?.addEventListener('abort', () => reject(init.signal?.reason));
         })
     );
-    const client = createQwenClient({
+    const client = createGeminiClient({
       apiKey: 'test-key',
-      baseUrl: US_URL,
       fetchImpl: fetchImpl as unknown as typeof fetch,
       textTimeoutMs: 15,
     });
@@ -274,11 +283,18 @@ describe('Telling the user who receives their words and photo', () => {
     return parseAiServiceStatus(JSON.parse(res.body));
   };
 
-  it('names Qwen and attributes the US, retention and training claims to Alibaba Cloud', async () => {
-    const service = await status(await createModelClient(US_ENV));
-    expect(describeAiService(service)).toBe('Alibaba Cloud Qwen, an external AI service');
+  it('names Gemini, quotes Google on data use, and says it is for adults', async () => {
+    const service = await status(await createModelClient({ GEMINI_API_KEY: 'test-key' }));
+    expect(describeAiService(service)).toBe('Google Gemini, an external AI service');
     expect(dataNoticeOf(service)).toBe(
-      'Alibaba Cloud says it processes this in the United States, normally keeps it for up to 30 days, and does not train models on it. For adults (18+) only.'
+      'Google says it does not use what is sent on its paid tier to improve its products. For adults (18+) only.'
+    );
+  });
+
+  it('gives no processing location', async () => {
+    const service = await status(await createModelClient({ GEMINI_API_KEY: 'test-key' }));
+    expect(`${describeAiService(service)} ${dataNoticeOf(service)}`).not.toMatch(
+      /\b(?:united states|us|eu|europe|region|country|servers?|located|processed in)\b/i
     );
   });
 

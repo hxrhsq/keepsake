@@ -6,7 +6,7 @@
  * extraction, Stage B synthesis — and checks conversation and story quality.
  *
  * Usage (from backend/):
- *   npm run eval:model                          (Qwen US; needs the QWEN_* variables from template.yaml)
+ *   npm run eval:model                          (Gemini; needs GEMINI_API_KEY in the environment)
  *   MODEL_PROVIDER=bedrock npm run eval:model   (Bedrock; uses the standard AWS SDK credentials)
  *
  * Nothing is logged except to the local report file docs/model-eval-report.md.
@@ -21,8 +21,8 @@ import { verifyStoryAgainstRecord } from '../../src/services/storyVerifier';
 import { containsFabricatedObjectMemoryClaim } from '../../src/services/modelValidation';
 import { CONVERSATION_SCENARIOS } from '../../tests/fixtures/conversationScenarios';
 import { BedrockStoryModelAdapter } from '../src/bedrockAdapter';
+import { DEFAULT_GEMINI_MODEL_ID } from '../src/geminiClient';
 import { createModelClient } from '../src/modelClient';
-import { DEFAULT_QWEN_MODEL_ID } from '../src/qwenClient';
 
 interface CheckResult {
   name: string;
@@ -184,14 +184,14 @@ function renderReport(provider: string, modelId: string, reports: ScenarioReport
 async function main(): Promise<void> {
   const client = await createModelClient(process.env);
   if (!client) {
-    console.error('AI is off: set QWEN_API_KEY, QWEN_BASE_URL and QWEN_WORKSPACE_SCOPE=us, or MODEL_PROVIDER=bedrock. No report written.');
+    console.error('AI is off: set GEMINI_API_KEY, or MODEL_PROVIDER=bedrock. No report written.');
     process.exit(2);
   }
   const provider = client.service?.name ?? 'Unknown provider';
   const modelId =
     process.env.MODEL_PROVIDER === 'bedrock'
       ? process.env.BEDROCK_MODEL_ID || 'us.amazon.nova-pro-v1:0'
-      : process.env.QWEN_MODEL_ID || DEFAULT_QWEN_MODEL_ID;
+      : process.env.GEMINI_MODEL_ID || DEFAULT_GEMINI_MODEL_ID;
   const adapter = new BedrockStoryModelAdapter({ client, modelId });
 
   const reports: ScenarioReport[] = [];

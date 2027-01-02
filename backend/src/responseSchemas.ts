@@ -72,6 +72,10 @@ export const MEMORY_RECORD_SCHEMA: JsonSchema = object({
   ),
 });
 
+export const PHOTO_DETAILS_SCHEMA: JsonSchema = object({
+  details: { ...list(object({ detail: text, certain: { type: 'boolean' } })), maxItems: 4 },
+});
+
 export const STORY_SCHEMA: JsonSchema = object({
   title: text,
   introduction: text,
