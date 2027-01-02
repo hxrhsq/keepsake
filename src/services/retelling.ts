@@ -157,7 +157,7 @@ export function retellForObject(rawText: string, objectName: string): string {
     .trim()
     .replace(/^(?:yes|yeah|yep|well|hmm|uh|oh)[,.!]\s+(?=[A-Za-z])/i, '');
   let previous = '';
-  return splitStorySentences(text, { casualPunctuation: true })
+  return splitStorySentences(text)
     .map((span) => {
       let sentence = rewriteSentence(span.text.replace(/\s+/g, ' '), objectName, state);
       // After "..." a small letter may continue the same thought.
