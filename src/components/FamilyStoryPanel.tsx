@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Users } from 'lucide-react';
 import { EXAMPLE_STORY } from '../data/exampleStory';
+import { hasOnlyKeptSentences } from '../services/archiveSnapshot';
 import {
   findArchivedCopy,
   getAccount,
@@ -24,7 +25,7 @@ import '../family.css';
  * the site has no backend, or when the backend can't be reached. Under the fictional example
  * it points to the example family story instead, which needs neither.
  */
-export function FamilyStoryPanel({ story }: { story: KeepsakeStory }) {
+export function FamilyStoryPanel({ story, isSaved }: { story: KeepsakeStory; isSaved: boolean }) {
   const [account, setAccount] = useState<Account | null>(null);
   const [copy, setCopy] = useState<ArchiveListItem | null>(null);
   const [isReady, setIsReady] = useState(false);
@@ -34,7 +35,7 @@ export function FamilyStoryPanel({ story }: { story: KeepsakeStory }) {
   const isExample = isFictionalExample(story);
 
   useEffect(() => {
-    if (!isFamilyArchiveConfigured || isExample) return;
+    if (!isFamilyArchiveConfigured || isExample || !isSaved) return;
     let cancelled = false;
     (async () => {
       const found = await getAccount();
@@ -47,7 +48,7 @@ export function FamilyStoryPanel({ story }: { story: KeepsakeStory }) {
     return () => {
       cancelled = true;
     };
-  }, [story.id, isExample]);
+  }, [story.id, isExample, isSaved]);
 
   // Cards saved from an earlier example aren't about this bear.
   if (story.id === EXAMPLE_STORY.id) {
@@ -64,7 +65,17 @@ export function FamilyStoryPanel({ story }: { story: KeepsakeStory }) {
       </aside>
     );
   }
-  if (!isReady || isExample) return null;
+  // Says what "Return to Conversation" will show, for a card that came from the archive.
+  const keptNote = hasOnlyKeptSentences(story) && (
+    <p className="family-panel-note" id="kept-sentences-note">
+      This card came from your archive, which has only the sentences you kept. The whole interview stayed in the
+      browser where you gave it.
+    </p>
+  );
+  if (isExample) return null;
+  if (!isReady || !isSaved) {
+    return keptNote && <aside className="family-panel-plain" aria-label="About this copy">{keptNote}</aside>;
+  }
 
   const isBehind = copy !== null && Date.parse(copy.sourceUpdatedAt) < Date.parse(story.updatedAt);
   // Another device may have updated the archive since this browser last did.
@@ -125,6 +136,10 @@ export function FamilyStoryPanel({ story }: { story: KeepsakeStory }) {
       <div>
         <h2>{copy ? 'In your family archive' : 'Who else remembers this?'}</h2>
         <p>{describe()}</p>
+        {(!copy || isBehind) && (
+          <p className="family-panel-note">Sentences you left out never go into the archive.</p>
+        )}
+        {keptNote}
         {copy && (
           <p className="family-panel-note">
             Removing this card from My Keepsakes leaves the archive copy in place.{' '}

@@ -3,7 +3,6 @@ import { EXAMPLE_OBJECT, EXAMPLE_STORY } from '../src/data/exampleStory';
 import {
   asReplacementFor,
   asSeparateCard,
-  buildSnapshot,
   classifyImageUrl,
   compareBrowserCopy,
   countPeople,
@@ -17,6 +16,7 @@ import {
   toArchiveError,
   UNREACHABLE_MESSAGE,
 } from '../src/services/familyArchive';
+import { buildSnapshot } from '../src/services/archiveSnapshot';
 import {
   buildInviteUrl,
   parseFamilyRoute,

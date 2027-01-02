@@ -46,7 +46,7 @@ export function buildExampleStory(visitorMemory: VisitorMemory | null): ArchiveS
   const contributions = visitorMemory
     ? [
         ...EXAMPLE_FAMILY_STORY.contributions,
-        { id: `${EXAMPLE_VISITOR_ID}-memory`, storyId: EXAMPLE_FAMILY_ID, authorId: EXAMPLE_VISITOR_ID, ...visitorMemory },
+        { id: `${EXAMPLE_VISITOR_ID}-memory`, storyId: EXAMPLE_FAMILY_ID, authorId: EXAMPLE_VISITOR_ID, isQuoteWithdrawn: false, ...visitorMemory },
       ]
     : EXAMPLE_FAMILY_STORY.contributions;
   return {

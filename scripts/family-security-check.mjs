@@ -373,6 +373,24 @@ async function main({ owner, mei, jun, stranger }) {
   check('a memory over 8,000 characters is refused',
     breaks(await jun.client.from('story_contributions').update({ body: 'x'.repeat(8001) }).eq('author_id', jun.id), 'story_contributions_body_check'));
 
+  // -------------------------------------------------------- the owner takes a line back
+  const pinned = () => admin(`select author_id, body, quoted_line, quote_withdrawn, updated_at::text as at
+    from public.story_contributions where story_id = '${storyId}' order by author_id`);
+  const beforeEdit = pinned();
+  await owner.client.from('archive_stories').update({ body: `${STORY_BODY}\n\nOne line more.` }).eq('id', storyId);
+  check('editing the story leaves a pinned line that is still in it', JSON.stringify(pinned()) === JSON.stringify(beforeEdit), pinned());
+  await owner.client.from('archive_stories').update({ body: STORY_BODY.replace(quote, '').trim() }).eq('id', storyId);
+  const afterEdit = pinned();
+  check('a line the owner takes out of the story is gone from every memory it was pinned to',
+    afterEdit.length === 2 && !JSON.stringify(afterEdit).includes(quote) && afterEdit.every((c) => c.quoted_line === null), afterEdit);
+  check('the memories themselves stay word for word, and don’t count as edited',
+    JSON.stringify(afterEdit.map((c) => [c.author_id, c.body, c.at])) === JSON.stringify(beforeEdit.map((c) => [c.author_id, c.body, c.at])), afterEdit);
+  check('relative: cannot pin the removed line again',
+    refused(await mei.client.from('story_contributions').update({ quoted_line: quote }).eq('id', memoryId), 'quote_not_in_story'));
+  check('relative: cannot claim or hide that the owner took a line back',
+    refused(await mei.client.from('story_contributions').update({ quote_withdrawn: false }).eq('id', memoryId), '42501'));
+  await owner.client.from('archive_stories').update({ body: STORY_BODY }).eq('id', storyId);
+
   // -------------------------------------------------------- writes that skip the SELECT policies
   const open = await inviteTo(storyId, 'Still open');
   const state = () => admin(`select

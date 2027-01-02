@@ -30,7 +30,7 @@ describes accounts for judges, which are not in use.
 | Story card and photo | read, change, delete | read | the owner's name, the object's name, who the invite is for and when it ends | nothing |
 | Everyone's memories | read | read | nothing | nothing |
 | A memory | not someone else's | only their own: write, edit, delete | nothing | nothing |
-| The interview behind the story | read | nothing | nothing | nothing |
+| What the owner kept from the interview | read | nothing | nothing | nothing |
 | Who is on the story | read, remove | read, leave | nothing | nothing |
 | Invites | create, see, revoke | nothing | use it once | nothing |
 
@@ -39,8 +39,26 @@ In more detail:
 - A relative sees the other members' names and how they describe themselves, never an email address.
   Through the Data API they can also read the story's internal ids.
 - Someone holding an unused link can also tell whether a name they try is already taken on that story.
-- A removed relative keeps their own memory, with the line of the story they pinned to it, and can tell
+- A removed relative keeps their own memory, with the line they pinned to it while that line is in the story, and can tell
   if the story is later deleted, because their memory goes with it.
+
+## What the owner left out
+
+Before a story is written, the owner can leave out or reword their own sentences. A sentence they left out never
+enters the archive, not even the copy that only they can read. That copy is rebuilt from the sentences they kept
+or reworded and a fixed list of card fields (`src/services/archiveSnapshot.ts`). It leaves out the object's replies, which
+can repeat an answer, and the list of what was left out. A field added to a story later stays out until someone
+lists it there. Stories written before this step existed are copied with their whole interview, as before.
+
+- "Update the archive copy" replaces the copy, so a sentence left out since then goes from there too. The archive
+  doesn't change by itself: until the owner presses it, the earlier version stays.
+- A line that a relative pinned goes from their memory when the owner changes or removes it. Their own words stay,
+  with a note that they were about a line that has changed. If a relative repeated the sentence in their own
+  words, only they can take that out.
+- On another device the card opens with the kept sentences. The owner can read it, edit it and write it again from
+  them, and the page says that the whole interview stayed in the browser where they gave it.
+- The database can't tell which sentences were left out: the page removes them before sending. The database's
+  automatic backups (kept for 1 day unless changed) can hold an earlier copy until they expire.
 
 People with access to the AWS account that runs the app can read its database, as with any
 hosted app.

@@ -123,10 +123,10 @@ export function FamilyStoryView({
   const isInvented = (userId: string) => isExample && userId !== viewerId;
   const nameOf = (c: Contribution) => story.members.find((m) => m.userId === c.authorId)?.displayName ?? 'A relative';
   const relationOf = (c: Contribution) => story.members.find((m) => m.userId === c.authorId)?.relation ?? '';
-  const differing = story.contributions.filter((c) => c.quotedLine);
-  const alongside = story.contributions.filter((c) => !c.quotedLine);
   // Only whole lines count as the owner's words; the database checks the same when one is pinned.
   const storyLines = new Set([...splitIntoLines(story.introduction), ...splitIntoLines(story.body)]);
+  const differing = story.contributions.filter((c) => c.quotedLine && storyLines.has(c.quotedLine));
+  const alongside = story.contributions.filter((c) => !differing.includes(c));
   const rememberers = [
     story.ownerName,
     ...story.contributions.map((c) => (isExample && c.authorId === viewerId ? 'you' : nameOf(c))),
@@ -296,7 +296,7 @@ export function FamilyStoryView({
                     name={story.ownerName}
                     isOwner
                     isInvented={isInvented(story.ownerId)}
-                    detail={storyLines.has(c.quotedLine!) ? 'From the story' : 'From an earlier version of the story'}
+                    detail="From the story"
                   />
                   <blockquote className="memory-words">{c.quotedLine}</blockquote>
                 </div>
@@ -335,6 +335,11 @@ export function FamilyStoryView({
                   detail={describe(c, relationOf(c))}
                 />
                 <blockquote className="memory-words memory-verbatim">{c.body}</blockquote>
+                {c.isQuoteWithdrawn && (
+                  <p className="voice-source">
+                    This was about a line of the story that {story.ownerName} has since changed.
+                  </p>
+                )}
                 {myActions(c)}
               </article>
             ))}
@@ -677,8 +682,6 @@ function MemoryForm({
   const [isPicking, setIsPicking] = useState(Boolean(existing?.quotedLine));
   // The database keeps at most 1,000 characters of a quoted line.
   const lines = [...splitIntoLines(story.introduction), ...splitIntoLines(story.body)].filter((l) => l.length <= 1000);
-  // A line pinned before the owner edited the story can stay pinned.
-  if (existing?.quotedLine && !lines.includes(existing.quotedLine)) lines.unshift(existing.quotedLine);
 
   return (
     <form

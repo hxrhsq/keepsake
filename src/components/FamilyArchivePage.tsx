@@ -508,7 +508,8 @@ function ArchiveHome({ account, browserStories }: { account: Account; browserSto
         <section className="family-section" id="family-browser-stories">
           <h2 className="family-section-title">Saved in this browser, not in your archive</h2>
           <p className="family-quiet">
-            Add the ones you want to keep here. The copy in this browser stays.
+            Add the ones you want to keep here. The copy in this browser stays. Sentences you left out never go into
+            the archive.
           </p>
           <ul className="family-people">
             {notYetArchived.map((story) => (

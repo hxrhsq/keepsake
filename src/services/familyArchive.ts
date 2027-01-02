@@ -2,6 +2,7 @@ import type { createClient } from '@aws-amplifygen3/backend-client-js';
 import { EXAMPLE_OBJECT, EXAMPLE_STORY } from '../data/exampleStory';
 import type { Database, Json } from '../types/database';
 import type { KeepsakeStory } from '../types/keepsake';
+import { buildSnapshot, rejoinInterview } from './archiveSnapshot';
 
 /**
  * The family archive: Amplify Gen 3 sign-in and Postgres through the Data API.
@@ -59,6 +60,8 @@ export interface Contribution {
   authorId: string;
   body: string;
   quotedLine: string | null;
+  /** The owner has changed or removed the line this person had pinned. */
+  isQuoteWithdrawn: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -354,6 +357,7 @@ interface ContributionRow {
   author_id: string;
   body: string;
   quoted_line: string | null;
+  quote_withdrawn: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -365,6 +369,7 @@ function toContribution(row: ContributionRow): Contribution {
     authorId: row.author_id,
     body: row.body,
     quotedLine: row.quoted_line,
+    isQuoteWithdrawn: row.quote_withdrawn,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -501,15 +506,6 @@ async function preparePicture(imageUrl: string): Promise<ArchivePicture> {
   return { kind: 'missing' };
 }
 
-/** The owner-only copy, without the picture (stored apart) or this browser's sync details. */
-export function buildSnapshot(story: KeepsakeStory): Json {
-  const copy: Partial<KeepsakeStory> = { ...story };
-  delete copy.imageUrl;
-  delete copy.cloudImageKey;
-  delete copy.cloudSyncedAt;
-  return JSON.parse(JSON.stringify(copy)) as Json;
-}
-
 export function restoreStory(snapshot: unknown, localId: string, imageUrl: string | null): KeepsakeStory {
   return {
     ...(snapshot as KeepsakeStory),
@@ -549,11 +545,12 @@ export function compareBrowserCopy(
 
 /**
  * The archive version, ready to take the place of an older browser card. The browser keeps
- * its own picture and cloud photo: a card's picture never changes, and the archive's is smaller.
+ * its own interview, picture and cloud photo: the archive has only the sentences the owner kept,
+ * and a smaller copy of the picture.
  */
 export function asReplacementFor(browserCopy: KeepsakeStory, archived: KeepsakeStory): KeepsakeStory {
   return {
-    ...archived,
+    ...rejoinInterview(browserCopy, archived),
     imageUrl: browserCopy.imageUrl,
     cloudImageKey: browserCopy.cloudImageKey,
     cloudSyncedAt: browserCopy.cloudSyncedAt,
@@ -623,7 +620,7 @@ export async function saveStoryToArchive(
       // The generated types can't say that a function argument may be null.
       p_stock_image_path: (picture.kind === 'stock' ? picture.path : null) as string,
       p_photo: (picture.kind === 'photo' ? picture.dataUrl : null) as string,
-      p_snapshot: buildSnapshot(story),
+      p_snapshot: buildSnapshot(story) as Json,
       p_base_version: replaces as string,
     })
   );

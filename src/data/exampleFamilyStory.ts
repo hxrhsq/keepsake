@@ -43,6 +43,7 @@ function memory(author: Member, writtenAt: string, body: string, quotedLine: str
     authorId: author.userId,
     body,
     quotedLine,
+    isQuoteWithdrawn: false,
     createdAt: writtenAt,
     updatedAt: writtenAt,
   };

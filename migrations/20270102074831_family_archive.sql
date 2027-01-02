@@ -49,7 +49,9 @@ create table public.archive_story_photos (
   )
 );
 
--- The interview and its evidence. Only the owner can read it: relatives see the card.
+-- What the owner needs to open the card again. Only the owner can read it: relatives see the
+-- card. Sentences the owner left out are removed before this is sent (src/services/archiveSnapshot.ts);
+-- the database can't tell which those were.
 create table public.archive_story_snapshots (
   story_id uuid primary key references public.archive_stories(id) on delete cascade,
   snapshot jsonb not null check (octet_length(snapshot::text) <= 400000)
@@ -90,6 +92,8 @@ create table public.story_contributions (
   body        text not null check (body ~ '\S' and char_length(body) <= 8000),
   -- A line copied from the owner's story that this person remembers differently.
   quoted_line text check (char_length(btrim(quoted_line)) between 1 and 1000),
+  -- The owner has since changed or removed that line, so it is no longer kept here.
+  quote_withdrawn boolean not null default false,
   created_at  timestamptz not null default now(),
   updated_at  timestamptz not null default now(),
   unique (story_id, author_id)
@@ -152,23 +156,28 @@ create function private.story_lines(p_text text) returns setof text
   $$;
 
 -- The quoted line must be a whole line of the owner's story when it is pinned: a fragment
--- ("I lost it" from "I never said I lost it") could put words in the owner's mouth. It
--- stays as it was if the owner edits later.
+-- ("I lost it" from "I never said I lost it") could put words in the owner's mouth.
 create function private.check_contribution() returns trigger
   language plpgsql set search_path = ''
   as $$
   begin
-    if new.quoted_line is not null
-       and (tg_op = 'INSERT' or new.quoted_line is distinct from old.quoted_line)
-       and not exists (
-         select 1 from public.archive_stories s
-         where s.id = new.story_id
-           and (new.quoted_line in (select private.story_lines(s.body))
-             or new.quoted_line in (select private.story_lines(s.introduction)))
-       ) then
-      raise exception 'quote_not_in_story' using errcode = 'P0001';
+    if new.quoted_line is not null and (tg_op = 'INSERT' or new.quoted_line is distinct from old.quoted_line) then
+      -- Takes turns with withdraw_old_quotes, so a line can't be pinned while the owner removes it.
+      perform pg_advisory_xact_lock(hashtextextended(new.story_id::text, 1));
+      if not exists (
+        select 1 from public.archive_stories s
+        where s.id = new.story_id
+          and (new.quoted_line in (select private.story_lines(s.body))
+            or new.quoted_line in (select private.story_lines(s.introduction)))
+      ) then
+        raise exception 'quote_not_in_story' using errcode = 'P0001';
+      end if;
     end if;
-    if tg_op = 'UPDATE' then
+    if new.quoted_line is not null then
+      new.quote_withdrawn := false;
+    end if;
+    -- Withdrawing a quote is the owner's doing, so the memory doesn't count as edited.
+    if tg_op = 'UPDATE' and (old.quote_withdrawn or not new.quote_withdrawn) then
       new.updated_at := now();
     end if;
     return new;
@@ -176,6 +185,27 @@ create function private.check_contribution() returns trigger
 
 create trigger story_contributions_check before insert or update on public.story_contributions
   for each row execute function private.check_contribution();
+
+-- When the owner changes their story, pinned lines that are no longer in it go: they are the
+-- owner's words, and the owner may have taken them back. The relative's own words stay.
+-- SECURITY DEFINER because an owner can't otherwise touch a relative's row. Nobody can call
+-- it: it runs only after an update that the policies on archive_stories allowed.
+create function private.withdraw_old_quotes() returns trigger
+  language plpgsql security definer set search_path = ''
+  as $$
+  begin
+    perform pg_advisory_xact_lock(hashtextextended(new.id::text, 1));
+    update public.story_contributions c
+      set quoted_line = null, quote_withdrawn = true
+      where c.story_id = new.id and c.quoted_line is not null
+        and c.quoted_line not in (
+          select private.story_lines(new.body) union all select private.story_lines(new.introduction)
+        );
+    return null;
+  end $$;
+
+create trigger archive_stories_withdraw_quotes after update of body, introduction on public.archive_stories
+  for each row execute function private.withdraw_old_quotes();
 
 -- When the owner removes someone, the story's open links close too: that person may hold one.
 -- Runs as the caller, so it does nothing when a member leaves.
