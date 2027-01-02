@@ -9,7 +9,7 @@ import { StoryCardPage } from './components/StoryCardPage';
 import { EXAMPLE_OBJECT, EXAMPLE_STORY } from './data/exampleStory';
 import { inferArchetypeFromName, SAMPLE_OBJECTS } from './data/sampleObjects';
 import { CALM_FALLBACK_NOTICE, storyEngine } from './services/aiEngine';
-import { writeReviewedStory } from './services/beforeWeWrite';
+import { interviewKey, takeStoryChoices, writeReviewedStory } from './services/beforeWeWrite';
 import { cloudStorySync } from './services/cloudSync';
 import { buildConversationMemoryState } from './services/memoryExtractor';
 import {
@@ -51,8 +51,8 @@ export function App() {
 
   // The owner's choices on "Before we write", by interview, so they survive going back.
   const [choicesByInterview, setChoicesByInterview] = useState<Record<string, OwnerChoice[]>>({});
-  const interviewKey = messages[0]?.id ?? '';
-  const ownerChoices = choicesByInterview[interviewKey] ?? activeStory?.ownerChoices ?? [];
+  const choicesKey = interviewKey(messages);
+  const ownerChoices = choicesByInterview[choicesKey] ?? activeStory?.ownerChoices ?? [];
 
   // Prevents accidental duplicate message submissions or overlapping async requests
   const requestInFlightRef = useRef(false);
@@ -129,6 +129,7 @@ export function App() {
     setActiveObject(EXAMPLE_OBJECT);
     setActiveStory(EXAMPLE_STORY);
     setMessages(EXAMPLE_STORY.conversation);
+    setChoicesByInterview((prev) => takeStoryChoices(prev, EXAMPLE_STORY));
     setCalmNotice(null);
     setStorageError(null);
     setView('story-card');
@@ -297,6 +298,7 @@ export function App() {
 
   const handleOpenSavedStory = (story: KeepsakeStory) => {
     setActiveStory(story);
+    setChoicesByInterview((prev) => takeStoryChoices(prev, story));
     setStorageError(null);
 
     const matchedSample = SAMPLE_OBJECTS.find((s) => s.id === story.objectId);
@@ -401,7 +403,7 @@ export function App() {
             isWriting={isSynthesizing}
             notice={calmNotice}
             onChangeChoices={(choices) =>
-              setChoicesByInterview((prev) => ({ ...prev, [interviewKey]: choices }))
+              setChoicesByInterview((prev) => ({ ...prev, [choicesKey]: choices }))
             }
             onWriteStory={handleGenerateStory}
             onBack={() => setView('conversation')}

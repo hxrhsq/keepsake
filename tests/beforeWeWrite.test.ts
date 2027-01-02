@@ -13,7 +13,9 @@ import {
   listReviewSentences,
   messagesForStory,
   roomForEdit,
+  interviewKey,
   settleStatements,
+  takeStoryChoices,
   writeReviewedStory,
 } from '../src/services/beforeWeWrite';
 import type { ConversationMessage, KeepsakeStory, OwnerChoice } from '../src/types/keepsake';
@@ -253,7 +255,7 @@ describe('Before we write: the owner\u2019s choices', () => {
 
     const reviewed = listReviewSentences({ messages: later }, choices, asSaved(data));
     expect(reviewed.map((s) => s.action)).toEqual([undefined, 'leave-out', undefined, undefined]);
-    expect(reviewed.map((s) => s.notes.includes('New since your last card.'))).toEqual([false, false, false, true]);
+    expect(reviewed.map((s) => s.isNew)).toEqual([false, false, false, true]);
   });
 
   it('asks again when the answer behind a choice changed, and keeps it out until then', () => {
@@ -262,11 +264,11 @@ describe('Before we write: the owner\u2019s choices', () => {
       m.id === 'u1' ? { ...m, text: 'My dad bought you in Chicago. He hid a zeppelin ticket in my coat.' } : m
     );
     const [, sentence] = listReviewSentences({ messages: changed }, choices);
-    expect(sentence.notes[0]).toBe('This answer changed after you last looked.');
+    expect(sentence.reason).toBe('This answer changed after you last looked.');
     expect(textsOf(changed, choices).join(' ')).not.toContain('zeppelin');
 
     const kept = choose(choices, 'zeppelin', 'keep', undefined, changed);
-    expect(listReviewSentences({ messages: changed }, kept)[1].notes).not.toContain('This answer changed after you last looked.');
+    expect(listReviewSentences({ messages: changed }, kept)[1].reason).toBeUndefined();
     expect(textsOf(changed, kept).join(' ')).toContain('zeppelin');
   });
 
@@ -277,12 +279,48 @@ describe('Before we write: the owner\u2019s choices', () => {
     expect(settleStatements({ messages: twice }, choices).map((s) => s.id)).toEqual(['u1:0', 'u1:1']);
   });
 
-  it('only says "You sounded unsure" about a sentence that does', () => {
-    const unsure = [msg('u1', 'person', 'Mom kept it in Portland. Maybe it was Salem.')];
-    const [sure, doubtful] = listReviewSentences({ messages: unsure }, []);
-    expect(doubtful.notes).toContain('You sounded unsure.');
-    expect(sure.notes).not.toContain('You sounded unsure.');
-    expect(sure.notes.length).toBeGreaterThan(0);
+  describe('points out few sentences, each with one reason the owner will recognise', () => {
+    const reasonsFor = (...answers: string[]) =>
+      listReviewSentences({ messages: answers.map((text, i) => msg(`u${i}`, 'person', text)) }, []).map((s) => s.reason);
+
+    it('finds two in an ordinary interview', () => {
+      expect(
+        reasonsFor(
+          'My uncle Ray gave you to me when I was nineteen. You were far too big. I rolled the sleeves up twice.',
+          'I think it was winter, maybe around 1998. We stopped at a diner called the Blue Comet.',
+          'Aunt June never liked you. I wore you every day anyway.'
+        )
+      ).toEqual([
+        undefined,
+        undefined,
+        undefined,
+        'You sounded unsure here.',
+        undefined,
+        'You said “never” here. We want to get that right.',
+        undefined,
+      ]);
+    });
+
+    it('puts a doubt that stands alone with the sentence it is about', () => {
+      expect(reasonsFor('Mom bought it in Portland. I’m not sure, though.')).toEqual([
+        'Right after this you said “I’m not sure, though.”',
+        undefined,
+      ]);
+      expect(reasonsFor('Mom bought it in Portland. My dad may have wrapped it.')[0]).toBeUndefined();
+      expect(reasonsFor('Mom bought it in Portland.', "I don't remember.")).toEqual([undefined, undefined]);
+    });
+
+    it('links a correction to the sentence it replaces, and to no other', () => {
+      expect(reasonsFor('Mom loved it. She found it in Portland.', 'Actually, Seattle not Portland.')).toEqual([
+        undefined,
+        'You corrected this later.',
+        'You corrected something here.',
+      ]);
+    });
+
+    it('shows the word the owner used for "not"', () => {
+      expect(reasonsFor('We didn’t sell it.')).toEqual(['You said “didn’t” here. We want to get that right.']);
+    });
   });
 
   it('leaves room so an edited answer still fits in one message', () => {
@@ -378,8 +416,27 @@ describe('Before we write: saved stories', () => {
     const old = asSaved({ ...EXAMPLE_STORY, conversation: MESSAGES, isDemo: undefined });
     for (const sentence of listReviewSentences({ messages: MESSAGES }, [], old)) {
       expect(sentence.action).toBeUndefined();
-      expect(sentence.notes.join()).not.toMatch(/last card|last looked/);
+      expect(sentence.isNew).toBe(false);
+      expect(sentence.reason ?? '').not.toMatch(/last looked/);
     }
+  });
+
+  it('uses the choices of the saved card, not older ones from this session', async () => {
+    const engine = new ResilientStoryEngine({ simulatorDelayMs: 0 });
+    const saved = asSaved((await write(engine, choose([], 'zeppelin', 'leave-out'))).data);
+    const key = interviewKey(MESSAGES);
+    const session = { [key]: choose([], 'zeppelin', 'keep'), other: [] };
+
+    const opened = takeStoryChoices(session, saved);
+    expect(Object.keys(opened)).toEqual([key, 'other']);
+    const { data } = await write(engine, opened[key], saved);
+    expect(storyWithoutTranscript(data)).not.toContain('zeppelin');
+  });
+
+  it('drops session choices when an older card without choices is opened', () => {
+    const key = interviewKey(MESSAGES);
+    const session = { [key]: choose([], 'zeppelin', 'leave-out') };
+    expect(takeStoryChoices(session, { conversation: MESSAGES })[key]).toEqual([]);
   });
 
   it('keeps a recompiled example labelled as a fictional demo', async () => {

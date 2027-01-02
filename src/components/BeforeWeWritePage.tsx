@@ -35,6 +35,9 @@ interface OpenEditor {
 
 const sentences = (count: number) => `${count} ${count === 1 ? 'sentence' : 'sentences'}`;
 
+const inWords = (count: number) =>
+  ['two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'][count - 2] ?? String(count);
+
 const STATUS: Record<OwnerChoice['action'], string> = {
   keep: 'We’ll use this as you said it.',
   edit: 'We’ll use your new wording.',
@@ -56,15 +59,27 @@ export function BeforeWeWritePage({
   // The folded list stays plain reading, so each sentence shows its buttons on request.
   const [openRowId, setOpenRowId] = useState<string | null>(null);
   const headingRef = useRef<HTMLHeadingElement | null>(null);
+  const editedIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     headingRef.current?.focus({ preventScroll: true });
   }, []);
 
+  // The text field is gone once the editor closes, so focus returns to the button that opened it.
+  useEffect(() => {
+    if (editor || !editedIdRef.current) return;
+    document.getElementById(`edit-${editedIdRef.current}`)?.focus();
+    editedIdRef.current = null;
+  }, [editor]);
+
   const words = { messages, note: object.userDescription };
   const all = listReviewSentences(words, choices, previousStory);
-  const toCheck = all.filter((s) => s.notes.length > 0);
-  const rest = all.filter((s) => s.notes.length === 0);
+  // Decided once, so a sentence does not jump to the other list when the owner chooses.
+  const [toCheckIds] = useState(
+    () => new Set(all.filter((s) => s.reason || s.isNew).map((s) => s.statement.id))
+  );
+  const toCheck = all.filter((s) => toCheckIds.has(s.statement.id));
+  const rest = all.filter((s) => !toCheckIds.has(s.statement.id));
   const leftOutCount = all.filter((s) => s.action === 'leave-out').length;
   const usedCount = all.length - leftOutCount;
 
@@ -79,13 +94,12 @@ export function BeforeWeWritePage({
   ) => onChangeChoices(chooseForSentence(words, choices, sentence.statement, action, edited));
 
   const closeEditor = (id: string) => {
+    editedIdRef.current = id;
     setEditor(null);
-    // The textarea is about to disappear, so hand focus back to the button that opened it.
-    document.getElementById(`edit-${id}`)?.focus();
   };
 
   const renderSentence = (sentence: ReviewSentence, isRow = false) => {
-    const { statement, action, edited, notes } = sentence;
+    const { statement, action, edited, reason, isNew } = sentence;
     const isEditing = editor?.id === statement.id;
     const shown = action === 'edit' && edited ? edited : statement.text;
     const showsActions = !isRow || openRowId === statement.id;
@@ -95,13 +109,12 @@ export function BeforeWeWritePage({
         key={statement.id}
         className={`owner-sentence ${isRow ? 'is-row' : ''} ${action === 'leave-out' ? 'is-left-out' : ''}`}
       >
-        {isNote && <p className="owner-sentence-source">From your note</p>}
-        {notes.length > 0 && (
-          <ul className="owner-sentence-notes" aria-label="Why look at this one">
-            {notes.map((note) => (
-              <li key={note}>{note}</li>
-            ))}
-          </ul>
+        {(isNote || isNew) && (
+          <p className="owner-sentence-source">{isNote ? 'From your note' : 'New since your last card'}</p>
+        )}
+        {/* Once the owner rewords it or leaves it out, the question is settled. */}
+        {reason && !isEditing && action !== 'edit' && action !== 'leave-out' && (
+          <p className="owner-sentence-reason">{reason}</p>
         )}
 
         {isEditing ? (
@@ -115,7 +128,11 @@ export function BeforeWeWritePage({
               value={editor.draft}
               maxLength={roomForEdit(all, statement)}
               disabled={isWriting}
-              onFocus={(e) => e.target.setSelectionRange(e.target.value.length, e.target.value.length)}
+              onFocus={(e) => {
+                e.target.setSelectionRange(e.target.value.length, e.target.value.length);
+                // Plain focus can leave the field under the sticky header.
+                e.target.scrollIntoView({ block: 'nearest' });
+              }}
               onChange={(e) => {
                 setEditor({ ...editor, draft: e.target.value });
                 choose(sentence, 'edit', e.target.value);
@@ -237,17 +254,17 @@ export function BeforeWeWritePage({
 
       <header className="before-write-header">
         <img src={object.imageUrl} alt="" className="before-write-photo" />
-        <div>
+        <div className="before-write-heading">
           <p className="eyebrow">Before we write</p>
           <h1 ref={headingRef} tabIndex={-1} className="before-write-title">
             You have the last word
           </h1>
-          <p className="before-write-lead">
-            {toCheck.length > 0
-              ? `Your story is written from the sentences you keep. Take a look at ${toCheck.length === 1 ? 'this one' : `these ${toCheck.length}`}, or leave ${toCheck.length === 1 ? 'it' : 'them'} just as you said ${toCheck.length === 1 ? 'it' : 'them'}.`
-              : 'Your story is written from the sentences you keep. Nothing stood out to us, so you can go ahead or look through them first.'}
-          </p>
         </div>
+        <p className="before-write-lead">
+          {toCheck.length > 0
+            ? `Your story is written from the sentences you keep. Take a look at ${toCheck.length === 1 ? 'this one' : `these ${inWords(toCheck.length)}`}, or leave ${toCheck.length === 1 ? 'it' : 'them'} just as you said ${toCheck.length === 1 ? 'it' : 'them'}.`
+            : 'Your story is written from the sentences you keep. Nothing stood out to us, so you can go ahead or look through them first.'}
+        </p>
       </header>
 
       {toCheck.length > 0 && (
@@ -285,7 +302,9 @@ export function BeforeWeWritePage({
         <p id="before-write-tally" role="status">
           {usedCount === 0
             ? 'Everything is left out. Keep at least one sentence to write a story.'
-            : `${sentences(usedCount)} for your story${leftOutCount > 0 ? `, ${leftOutCount} left out` : ''}`}
+            : leftOutCount > 0
+              ? `${sentences(usedCount)} for your story, ${leftOutCount} left out`
+              : 'Ready when you are.'}
         </p>
         <button
           id="write-story-btn"

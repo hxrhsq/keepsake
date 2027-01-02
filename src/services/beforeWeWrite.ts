@@ -14,7 +14,8 @@ import type {
   OwnerChoice,
   StoryEngineProvider,
 } from '../types/keepsake';
-import { hasHedge } from './evidence';
+import { contentTokens, hasHedge, textContainsPhrase } from './evidence';
+import { extractCorrectionsFromMessage, isNonAnswerOrDecline } from './memoryExtractor';
 import { listOwnerStatements, rewordStatement, type OwnerStatement } from './ownerWords';
 
 /** The backend rejects longer messages (MAX_MESSAGE_CHARS in backend/src/validation.ts). */
@@ -29,6 +30,9 @@ export interface OwnerWords {
   note?: string;
 }
 
+/** Names an interview by its first message, which stays the same as more answers follow. */
+export const interviewKey = (messages: ConversationMessage[]) => messages[0]?.id ?? '';
+
 const listSentences = (words: OwnerWords) => listOwnerStatements(words.messages, words.note);
 
 export interface ReviewSentence {
@@ -37,8 +41,10 @@ export interface ReviewSentence {
   action?: OwnerChoice['action'];
   /** The owner's new wording, when they edited it. */
   edited?: string;
-  /** Short reasons to look at it. Empty means nothing was noticed, not that it is right. */
-  notes: string[];
+  /** Why it is worth a look. Missing means nothing was noticed, not that it is right. */
+  reason?: string;
+  /** Said after the previous card was written. */
+  isNew: boolean;
 }
 
 interface Settled {
@@ -68,28 +74,44 @@ function matchChoices(statements: OwnerStatement[], choices: OwnerChoice[]): Map
   return matched;
 }
 
-function describeReasons(statement: OwnerStatement): string[] {
-  // A later sentence can also mark this one. Say so, instead of calling a sure sentence unsure.
-  const own = rewordStatement(statement, statement.text).reasons;
-  const notes: string[] = [];
-  if (own.includes('doubt')) {
-    notes.push(
-      hasHedge(statement.text)
-        ? 'You sounded unsure.'
-        : 'This may be a guess, a wish or something you heard.'
-    );
-  }
-  if (own.includes('correction')) notes.push('You may be correcting something here.');
-  if (own.includes('negation')) notes.push('This may say that something did not happen.');
-  if (own.includes('several')) notes.push('More than one person, place or date here.');
+const NOT = /\b(?:not|never|nobody|none|nothing|neither|nor|cannot)\b|\p{L}+n['\u2019]t\b/iu;
+const FILLER = new Set(['though', 'exactly', 'anymore', 'certain']);
 
-  const later = statement.reasons.filter((r) => !own.includes(r));
-  if (later.includes('correction')) notes.push('You may have corrected this later.');
-  else if (later.length > 0) notes.push('Something you said later may change this.');
-  return notes;
+/** "I'm not sure, though." says nothing by itself; it is about the sentence before it. */
+const isOnlyDoubt = (text: string) =>
+  (hasHedge(text) || isNonAnswerOrDecline(text)) && contentTokens(text).every((t) => FILLER.has(t));
+
+/**
+ * The one most useful reason to look at each sentence. Every reason must make sense to the person
+ * reading it, so this points out few sentences. The owner sees all of them anyway.
+ */
+function findReasons(statements: OwnerStatement[]): Array<string | undefined> {
+  const reasons = statements.map(({ text, messageId }, i) => {
+    if (isOnlyDoubt(text)) return undefined;
+    if (hasHedge(text)) return 'You sounded unsure here.';
+    const next = statements[i + 1];
+    if (next && next.messageId === messageId && isOnlyDoubt(next.text)) {
+      return `Right after this you said “${next.text}”`;
+    }
+    const not = text.match(NOT)?.[0].toLowerCase();
+    return not && `You said “${not}” here. We want to get that right.`;
+  });
+  // "Actually, Seattle not Portland" is about the earlier sentence that says Portland.
+  statements.forEach((statement, i) => {
+    const message = { id: statement.id, sender: 'person' as const, text: statement.text, timestamp: '' };
+    for (const { replacedValue } of extractCorrectionsFromMessage(message)) {
+      const replaced = replacedValue?.replace(/^(?:my|our|the|an?)\s+/i, '') ?? '';
+      statements.slice(0, i).forEach((earlier, j) => {
+        if (!textContainsPhrase(earlier.text, replaced)) return;
+        reasons[j] = 'You corrected this later.';
+        reasons[i] = 'You corrected something here.';
+      });
+    }
+  });
+  return reasons;
 }
 
-/** Every sentence the owner said, in order, with their choice so far and the reasons to look. */
+/** Every sentence the owner said, in order, with their choice so far and a reason to look. */
 export function listReviewSentences(
   words: OwnerWords,
   choices: OwnerChoice[],
@@ -101,12 +123,16 @@ export function listReviewSentences(
     ...previousStory.ownerStatements.map((s) => s.id),
     ...(previousStory.ownerChoices ?? []).map((c) => c.statementId),
   ]);
-  return statements.map((statement) => {
+  const reasons = findReasons(statements);
+  return statements.map((statement, i) => {
     const { choice, isStale = false } = matched.get(statement.id) ?? {};
-    const notes = describeReasons(statement);
-    if (isStale) notes.unshift('This answer changed after you last looked.');
-    else if (seen && !seen.has(statement.id)) notes.unshift('New since your last card.');
-    return { statement, action: choice?.action, edited: choice?.edited, notes };
+    return {
+      statement,
+      action: choice?.action,
+      edited: choice?.edited,
+      reason: isStale ? 'This answer changed after you last looked.' : reasons[i],
+      isNew: Boolean(seen && !seen.has(statement.id)),
+    };
   });
 }
 
@@ -137,6 +163,18 @@ export function chooseForSentence(
       ...(isEdit ? { edited } : {}),
     },
   ];
+}
+
+/**
+ * Session choices after the owner opens a saved story: that card's own choices replace any made
+ * earlier for the same interview, so an older choice cannot bring a left-out sentence back.
+ */
+export function takeStoryChoices(
+  session: Record<string, OwnerChoice[]>,
+  story: Pick<KeepsakeStory, 'conversation' | 'ownerChoices'>
+): Record<string, OwnerChoice[]> {
+  const key = interviewKey(story.conversation ?? []);
+  return key ? { ...session, [key]: story.ownerChoices ?? [] } : session;
 }
 
 /** The sentences the story may use, in order, as the owner settled them. */
