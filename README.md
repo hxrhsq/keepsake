@@ -91,7 +91,7 @@ Without AI, the app runs in local simulation, as the public demo does now.
 - **"Worth a look" is a hint.** It finds only some signs, such as "I think", "never" or a correction. A sentence it doesn't point out can still be wrong.
 - **Local simulation is simple.** Its questions are fixed and only partly follow what you say. It turns "I wore you" into "I wore this jacket" only where a short list of patterns applies. Other sentences stay as you said them.
 - **The card's lists of people and places can be incomplete.** They leave out names from sentences that sound unsure, deny something or were corrected.
-- **The family archive hasn't been deployed.** It has run only on a local copy of the backend. More limits are listed in [its documentation](docs/FAMILY_ARCHIVE.md#known-limits).
+- **The family archive hasn't been deployed.** The public site runs the built-in fictional family demo (`#family/example`) without a cloud database for now. On the Amplify Gen 3 local stack, 135 direct Data API RLS/access tests and 37 two-person browser walkthrough checks passed; a follow-up migration (`20270102122606`) fixing user-delete cascades and `--mutate` rule mutations were not re-run in Docker. More limits are listed in [its documentation](docs/FAMILY_ARCHIVE.md#known-limits).
 - **English only.**
 
 ## Run it
