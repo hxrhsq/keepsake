@@ -27,8 +27,8 @@ export function LandingPage({
             Let an old object ask the questions.
           </h1>
           <p className="landing-subheadline">
-            Upload a photo of a keepsake or pick a sample. Answer a few grounded questions from its
-            point of view, and save an archival story card—with zero invented details.
+            Upload a photo of a keepsake or pick a sample. Answer a few questions from its point of
+            view, and save an archival story card built from what you said.
           </p>
 
           <div className="landing-cta-group">
@@ -51,7 +51,7 @@ export function LandingPage({
               <span>See an Example Card</span>
             </button>
             <p className="landing-reassurance">
-              No account needed · Confirmed by you, never fabricated.
+              No account needed · You have the last word on every card.
             </p>
           </div>
         </div>
@@ -137,8 +137,9 @@ export function LandingPage({
         <div className="demo-card-thumb-wrap">
           <img
             src={EXAMPLE_OBJECT.imageUrl}
-            alt="Illustration photo standing in for a black cast-iron Singer sewing machine"
+            alt="A golden teddy bear with stitched feet on a wooden windowsill beside a linen curtain"
             className="demo-card-thumb"
+            loading="lazy"
           />
         </div>
         <div className="demo-card-copy">
@@ -147,9 +148,9 @@ export function LandingPage({
             {EXAMPLE_STORY.title}
           </h2>
           <p className="demo-card-desc">
-            Grandmother Rose&apos;s Singer sewing machine, already compiled into a story
-            card with three source-labelled lines. Open it to see the finished format
-            before answering a single question yourself.
+            The teddy bear Grandmother Rose bought with her first paycheck, already compiled
+            into a story card with three source-labelled lines. Open it to see the finished
+            format before answering a single question yourself.
           </p>
           <p className="demo-card-disclosure" id="landing-demo-disclosure">
             {DEMO_STORY_DISCLOSURE}
@@ -181,16 +182,16 @@ export function LandingPage({
             <span className="journey-step-num">02</span>
             <h2 className="journey-step-title">Have a low-pressure interview</h2>
             <p className="journey-step-desc">
-              The object asks one grounded question at a time in the first person—whether the
+              The object asks one question at a time in the first person—whether the
               memory is funny, ordinary, or complicated.
             </p>
           </article>
           <article className="journey-step-item">
             <span className="journey-step-num">03</span>
-            <h2 className="journey-step-title">Keep a verified archival card</h2>
+            <h2 className="journey-step-title">Check it, then keep it</h2>
             <p className="journey-step-desc">
-              Compiled strictly from details you confirm—zero invented names, places, or dates,
-              and ready to edit, copy, or print.
+              Keepsake compares the words in your card with your answers and flags what it can’t
+              match. It can miss things, so read it through, fix any line, then save or print it.
             </p>
           </article>
         </div>
@@ -201,11 +202,12 @@ export function LandingPage({
           src="/images/objects/leather-jacket.jpg"
           alt="Well-worn brown leather jacket draped over a wooden chair"
           className="whisper-thumb"
+          loading="lazy"
         />
         <div>
           <p className="whisper-quote">
-            “My elbows are creased and the collar’s worn thin. Where did you pick me up—thrift
-            rack, hand-me-down, or bought new?”
+            “My sleeves are creased. Where did you pick me up—thrift rack, hand-me-down, or
+            bought new?”
           </p>
           <p className="whisper-attribution">— Leather Jacket (sample object)</p>
         </div>
