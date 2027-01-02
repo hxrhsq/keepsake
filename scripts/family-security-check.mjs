@@ -22,7 +22,13 @@ function check(name, ok, detail = '') {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${ok || !detail ? '' : `\n      ${JSON.stringify(detail)}`}`);
 }
 const empty = (r) => !r.error && Array.isArray(r.data) && r.data.length === 0;
-const refused = (r) => Boolean(r.error);
+/** Refused for the reason we expect: an error code, or the message of a function's own error. */
+function refused(r, expected) {
+  const got = r.error ? [r.error.code, r.error.message] : ['allowed'];
+  if (got.includes(expected)) return true;
+  console.log(`      expected ${expected}, got ${got.join(' ')}`);
+  return false;
+}
 
 function cli(...args) {
   const run = spawnSync('aws', ['amplifygen3', 'local', ...args], { encoding: 'utf8' });
@@ -121,7 +127,7 @@ async function main() {
   check('only the SHA-256 of the token is stored',
     stored.hash === createHash('sha256').update(invite.token).digest('hex') && !stored.row.includes(invite.token));
   check('not even the owner can read the token hash',
-    refused(await owner.client.from('story_invites').select('token_hash')));
+    refused(await owner.client.from('story_invites').select('token_hash'), '42501'));
 
   // ------------------------------------------------------------ signed out
   for (const table of TABLES) {
@@ -138,7 +144,7 @@ async function main() {
     ['create_story_invite', { p_story_id: storyId, p_label: 'X' }],
     ['save_archive_story', storyArgs('story-1')],
   ]) {
-    check(`signed out: ${fn} is refused`, refused(await anon.rpc(fn, args)));
+    check(`signed out: ${fn} is refused`, refused(await anon.rpc(fn, args), '42501'));
   }
 
   // ------------------------------------------------------------ stranger, knowing every id
@@ -152,25 +158,25 @@ async function main() {
   check('stranger: cannot reach the photo by embedding it',
     rawEmptyOrRefused(await raw('GET', `/rest/archive_stories?select=id,archive_story_photos(data_url)&id=eq.${storyId}`, { jwt: stranger.jwt })));
   check('stranger: cannot invite themselves',
-    refused(await stranger.client.rpc('create_story_invite', { p_story_id: storyId, p_label: 'me' })));
+    refused(await stranger.client.rpc('create_story_invite', { p_story_id: storyId, p_label: 'me' }), 'story_not_found'));
   check('stranger: cannot insert a membership row',
-    refused(await stranger.client.from('story_members').insert({ story_id: storyId, user_id: stranger.id, display_name: 'me' })));
+    refused(await stranger.client.from('story_members').insert({ story_id: storyId, user_id: stranger.id, display_name: 'me' }), '42501'));
   check('stranger: cannot insert an invite row with a token of their own',
-    refused(await stranger.client.from('story_invites').insert({ story_id: storyId, token_hash: '\\x00', expires_at: '2099-01-01' })));
+    refused(await stranger.client.from('story_invites').insert({ story_id: storyId, token_hash: '\\x00', expires_at: '2099-01-01' }), '42501'));
   check('stranger: cannot add a memory',
-    refused(await stranger.client.from('story_contributions').insert({ story_id: storyId, body: 'hi' })));
+    refused(await stranger.client.from('story_contributions').insert({ story_id: storyId, body: 'hi' }), 'WRITE_CONFLICT'));
   check('stranger: cannot change the story',
     empty(await stranger.client.from('archive_stories').update({ title: 'hacked' }).eq('id', storyId).select('id')));
   check('stranger: cannot delete the story',
     empty(await stranger.client.from('archive_stories').delete().eq('id', storyId).select('id')));
   check('stranger: cannot attach a photo or an interview',
-    refused(await stranger.client.from('archive_story_photos').insert({ story_id: storyId, data_url: JPEG })) &&
-    refused(await stranger.client.from('archive_story_snapshots').insert({ story_id: storyId, snapshot: {} })));
+    refused(await stranger.client.from('archive_story_photos').insert({ story_id: storyId, data_url: JPEG }), 'WRITE_CONFLICT') &&
+    refused(await stranger.client.from('archive_story_snapshots').insert({ story_id: storyId, snapshot: {} }), 'WRITE_CONFLICT'));
   check('stranger: cannot create a story in the owner’s name',
     refused(await stranger.client.from('archive_stories').insert({
       owner_id: owner.id, local_id: 'x', owner_name: 'Dad', object_name: 'x', title: 'x', body: 'x',
       told_at: '2027-01-01', source_updated_at: '2027-01-01',
-    })));
+    }), '42501'));
   const sameLocalId = await stranger.client.rpc('save_archive_story', storyArgs('story-1', { p_owner_name: 'Stranger' }));
   check('stranger: reusing the owner’s browser id makes their own story, not a change to the owner’s',
     Boolean(sameLocalId.data) && sameLocalId.data !== storyId, sameLocalId);
@@ -197,13 +203,13 @@ async function main() {
   check('relative: sees its photo', (await mei.client.from('archive_story_photos').select('story_id')).data?.length === 1);
   check('relative: cannot read the interview', empty(await mei.client.from('archive_story_snapshots').select('*')));
   check('relative: cannot list invites', empty(await mei.client.from('story_invites').select('id')));
-  check('relative: cannot invite others', refused(await mei.client.rpc('create_story_invite', { p_story_id: storyId, p_label: 'x' })));
+  check('relative: cannot invite others', refused(await mei.client.rpc('create_story_invite', { p_story_id: storyId, p_label: 'x' }), 'story_not_found'));
   check('relative: cannot edit the story, its photo, or delete it',
     empty(await mei.client.from('archive_stories').update({ body: 'mine now' }).eq('id', storyId).select('id')) &&
     empty(await mei.client.from('archive_story_photos').update({ data_url: JPEG }).eq('story_id', storyId).select('story_id')) &&
     empty(await mei.client.from('archive_stories').delete().eq('id', storyId).select('id')));
   check('relative: cannot rename themselves past the checks',
-    refused(await mei.client.from('story_members').update({ display_name: 'Dad' }).eq('user_id', mei.id).select('user_id')));
+    refused(await mei.client.from('story_members').update({ display_name: 'Dad' }).eq('user_id', mei.id).select('user_id'), '42501'));
 
   // ------------------------------------------------------------ memories
   const words = '  No.  It was ’86 — and it never rained!\n\n\tI have the sunburn to prove it 🌞 <b>really</b>  ';
@@ -216,16 +222,16 @@ async function main() {
   const original = await owner.client.from('archive_stories').select('body').eq('id', storyId).single();
   check('the owner’s story is unchanged beside it', original.data?.body === storyArgs('').p_body);
   check('a made-up quote can’t be pinned on the owner',
-    refused(await mei.client.from('story_contributions').update({ quoted_line: 'I was wrong about everything.' }).eq('id', added.data.id)));
+    refused(await mei.client.from('story_contributions').update({ quoted_line: 'I was wrong about everything.' }).eq('id', added.data.id), 'quote_not_in_story'));
   check('relative: cannot sign a memory as the owner',
-    refused(await mei.client.from('story_contributions').insert({ story_id: storyId, body: 'x', author_id: owner.id })));
+    refused(await mei.client.from('story_contributions').insert({ story_id: storyId, body: 'x', author_id: owner.id }), '42501'));
   check('relative: cannot hand their memory to someone else or backdate it',
-    refused(await mei.client.from('story_contributions').update({ author_id: owner.id }).eq('id', added.data.id)) &&
-    refused(await mei.client.from('story_contributions').update({ created_at: '1990-01-01' }).eq('id', added.data.id)));
+    refused(await mei.client.from('story_contributions').update({ author_id: owner.id }).eq('id', added.data.id), '42501') &&
+    refused(await mei.client.from('story_contributions').update({ created_at: '1990-01-01' }).eq('id', added.data.id), '42501'));
   check('relative: cannot move it to another story',
-    refused(await mei.client.from('story_contributions').update({ story_id: otherId }).eq('id', added.data.id)));
+    refused(await mei.client.from('story_contributions').update({ story_id: otherId }).eq('id', added.data.id), '42501'));
   check('relative: cannot add a memory to the owner’s other story',
-    refused(await mei.client.from('story_contributions').insert({ story_id: otherId, body: 'x' })));
+    refused(await mei.client.from('story_contributions').insert({ story_id: otherId, body: 'x' }), 'WRITE_CONFLICT'));
   check('owner: cannot edit a relative’s memory',
     empty(await owner.client.from('story_contributions').update({ body: 'It did rain.' }).eq('id', added.data.id).select('id')));
   check('owner: cannot delete a relative’s memory',
@@ -253,7 +259,7 @@ async function main() {
   check('a revoked link shows nothing', empty(await anon.rpc('peek_story_invite', { p_token: revoked.token })));
 
   const late = (await owner.client.rpc('create_story_invite', { p_story_id: storyId, p_label: 'Late' })).data[0];
-  check('owner: cannot extend an invite', refused(await owner.client.from('story_invites').update({ expires_at: '2099-01-01' }).eq('id', late.invite_id)));
+  check('owner: cannot extend an invite', refused(await owner.client.from('story_invites').update({ expires_at: '2099-01-01' }).eq('id', late.invite_id), '42501'));
   admin(`update public.story_invites set expires_at = now() - interval '1 second' where id = '${late.invite_id}' returning id`);
   check('an expired link is refused', (await join(stranger, late.token, 'Late')) === 'invalid');
 
@@ -277,16 +283,16 @@ async function main() {
 
   // ------------------------------------------------------------ limits
   check('a photo over the size limit is refused',
-    refused(await owner.client.rpc('save_archive_story', storyArgs('big', { p_photo: `data:image/jpeg;base64,${'A'.repeat(300_000)}` }))));
+    refused(await owner.client.rpc('save_archive_story', storyArgs('big', { p_photo: `data:image/jpeg;base64,${'A'.repeat(300_000)}` })), '23514'));
   check('a picture that isn’t a JPEG data URL is refused',
-    refused(await owner.client.rpc('save_archive_story', storyArgs('svg', { p_photo: 'data:image/svg+xml;base64,PHN2Zz4=' }))) &&
-    refused(await owner.client.rpc('save_archive_story', storyArgs('url', { p_photo: null, p_stock_image_path: 'https://evil.example/x.jpg' }))));
+    refused(await owner.client.rpc('save_archive_story', storyArgs('svg', { p_photo: 'data:image/svg+xml;base64,PHN2Zz4=' })), '23514') &&
+    refused(await owner.client.rpc('save_archive_story', storyArgs('url', { p_photo: null, p_stock_image_path: 'https://evil.example/x.jpg' })), '23514'));
   check('a refused save leaves nothing behind',
     empty(await owner.client.from('archive_stories').select('id').in('local_id', ['big', 'svg', 'url'])));
   const rows = Array.from({ length: 49 }, (_, i) => ({
     local_id: `fill-${i}`, owner_name: 'Dad', object_name: 'x', title: 'x', body: 'x', told_at: '2027-01-01', source_updated_at: '2027-01-01',
   }));
-  check('one account can’t keep more than 50 stories', refused(await owner.client.from('archive_stories').insert(rows)));
+  check('one account can’t keep more than 50 stories', refused(await owner.client.from('archive_stories').insert(rows), 'archive_full'));
 
   // ------------------------------------------------------------ what ships to the browser
   if (existsSync('dist/assets')) {

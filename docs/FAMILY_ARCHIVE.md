@@ -1,0 +1,115 @@
+# Family archive
+
+One object, remembered by several people. The owner keeps a story in an archive that follows
+them across devices, and invites relatives to add their own memory of the same object. Every
+memory stays under its author's name, word for word. When two people remember something
+differently, both versions stay, side by side. No AI touches them.
+
+It is built with [AWS Amplify Gen 3](AMPLIFY_SKILL_LOG.md): email and password sign-in, Postgres
+with row level security, and the Data API. There is no server code: the browser calls the
+Data API as the signed-in person, and the database decides what that person may do.
+
+Without an account, everything else works as before. A site deployed without a backend doesn't
+show the archive at all.
+
+## Who can see what
+
+| | Owner | Invited relative | Someone holding an unused link | Anyone else |
+|---|---|---|---|---|
+| Story card and photo | read, change, delete | read | the owner's name and the object's name | nothing |
+| Everyone's memories | read | read | nothing | nothing |
+| A memory | not someone else's | only their own: write, edit, delete | nothing | nothing |
+| The interview behind the story | read | nothing | nothing | nothing |
+| Who is on the story | read, remove | read, leave | nothing | nothing |
+| Invites | create, see, revoke | nothing | use it once | nothing |
+
+People with access to the AWS account that runs the app can read its database, as with any
+hosted app.
+
+Removing someone ends their access at once and takes their memory off the story. The memory isn't
+deleted: it still belongs to the person who wrote it, who can delete it, and it returns if they are
+invited again. Deleting a story from the archive deletes its photo, invites and memories for
+everyone. Copies saved in a browser stay there.
+
+## Invite links
+
+- The token is 244 random bits, made in the database. It is returned once; the database keeps only
+  its SHA-256, which no one can read through the Data API, the owner included.
+- A link opens one story, admits one person, and ends after 7 days. Revoking deletes its row.
+- The token sits after `#` in the URL, which browsers don't send to the web server, and the page
+  moves it out of the address bar on arrival.
+- Whoever opens the link first can use it. The owner sees the new name in the list and can remove
+  that person.
+
+## Photos
+
+Photos of shared stories are stored in Postgres, in `archive_story_photos`, as a JPEG the browser
+has reduced to at most 280,000 characters (about 210 KB). Site pictures are stored as a path.
+
+The existing S3 route was not used. It identifies people by an anonymous browser id, so it has no
+way to check that a relative was invited; sharing through it would need a new Lambda that verifies
+Amplify sign-ins, or links that work for anyone who has them. In Postgres, the photo follows the
+same rule as the story, in the same place, and is never on a public URL. Re-encoding also drops
+the file's metadata, such as where it was taken.
+
+The cost is space. At every limit at once, a story takes about 1 MB (photo, text, interview and 30
+long memories), so the Basic plan's 1 GB database holds roughly 1,000 stories of the largest size.
+One account can keep 50. If the archive outgrows that, photos are the part to move to S3.
+
+## Existing stories
+
+Browser storage and the optional DynamoDB and S3 sync are unchanged. Nothing is copied to the archive until
+the person presses "Add to archive" on a story. The browser copy stays, and later edits reach the
+archive only when they press "Update the archive copy".
+
+A relative's words live only in `story_contributions`. They never enter a story's `conversation`,
+which the rest of the app treats as the owner's own words.
+
+## Run it locally
+
+Needs Docker and AWS CLI v2. No AWS account is used.
+
+```bash
+npm ci
+aws amplifygen3 local run      # backend on :3001, site on the port it prints, test mail on :8025
+npm run test:family            # in another terminal: access rules, tested as four real users
+aws amplifygen3 local db lint --schema public,private
+```
+
+`npm run test:family` signs up four throwaway users on the local stack and deletes them at the end.
+It refuses to run against anything but localhost.
+
+Change the schema with a new file (`aws amplifygen3 local migration create --description "..."`),
+then run `aws amplifygen3 local gen-types --output-file src/types/database.ts`.
+
+## Deploying it
+
+Not done yet: this has run only on the local stack. Each step needs the account owner.
+
+1. Sign in, then run `aws amplifygen3 app list` and check that `name` in `amplify.jsonc` is the name of the
+   existing app. Another name would create a second app. Check with `app get` that the install
+   command, build command and output folder there match `amplify.jsonc`, which takes precedence.
+2. A backend can't be added while `preview` deploys pull requests from forks. Turn that off:
+   `aws amplifygen3 env edit --env preview --deploy-on-fork-pull-request disable`.
+3. Create the backend with `aws amplifygen3 app edit --app <name> --backend add`, or with one
+   `aws amplifygen3 deploy` from this branch. A push or a pull request does not create it.
+4. Deploy to `preview` and wait: the first deployment can stay `Queued` for up to an hour while the
+   database is created. Then run `aws amplifygen3 db lint --env preview` and walk through an invite
+   with two accounts.
+5. Production comes last, and only with the owner's approval.
+
+Once the backend exists, each git branch that deploys to `preview` gets a database of its own,
+empty, which counts against the account's branch limit and stays after the branch or its pull
+request is closed. Narrow the branches `preview` tracks, or delete unused ones with
+`aws amplifygen3 branch delete`, which deletes their data.
+
+On the Basic plan the service pauses a backend after 7 days without use, and when its monthly compute hours
+run out. Open the site shortly before judging, and check `aws amplifygen3 app get`.
+
+## Known limits
+
+- Email addresses aren't verified (`requireEmailVerification` is off), so a mistyped address can't
+  reset its password. Access never depends on the address: only on holding an invite.
+- The owner can't rename themselves on a story already in the archive, and a relative who wants
+  another name has to leave and be invited again.
+- There is no "delete my account" button yet.
