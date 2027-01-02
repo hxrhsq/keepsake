@@ -123,6 +123,9 @@ address could reset the password and read the archive. According to the Amplify 
   isn't told. An address gets one link a minute.
 - A link works for 1 hour. Addresses such as `name@example.com` get no email at all.
 - The app's own SMTP server, set in `platform.customEmail.smtp`, removes the daily limit.
+- Resetting a password signs out other devices (confirmed on the local stack during the walkthrough).
+- Clicking a confirmation link confirms the address and asks the person to sign in; a pending invite link
+  survives that step.
 
 ## Photos
 
@@ -209,6 +212,22 @@ starts two deployments. Keep one of them.
 On the Basic plan the service pauses a backend after 7 days without use, and when its monthly compute hours
 run out. Open the site shortly before judging, and check `aws amplifygen3 app get`.
 
+## Local verification status
+
+Tested on the local Amplify Gen 3 stack only (Docker 29.2.1, local backend image 1.2.1, Mailpit); no cloud
+backend has been created or tested.
+
+- **Verified on real local Postgres (`c87563d` / `bbf1bab`):**
+  - Clean reset (`drop schema if exists private cascade`, then `local reset --yes`) applied `20270102074831_family_archive.sql` with `drift: null` and `0` pending migrations.
+  - `local db lint --schema public,private --level info --fail-on error` and `--level performance` both returned `[]` (0 findings).
+  - `local gen-types --output-file src/types/database.ts` regenerated matching types (`bbf1bab`).
+  - Direct Data API access tests (`npm run test:family`): **135 passed, 0 failed** (including `quote_withdrawn`, `private.story_lines` parity with JS on all 6 samples, `Prefer: count=planned` / `count=estimated` returning 400/null to a stranger, parallel 50-story lock, multi-byte limits, and bundle secret check).
+  - Live-backend two-person Chrome walkthrough (desktop, 390 px, 320 px, real Mailpit emails, left-out `"zeppelin"` sentences, `quote_withdrawn` trigger, drafts and unsaved-work dialog): **37 passed, 0 failed**.
+  - Demo account script (`scripts/family-demo-accounts.mjs`): `create --pairs 1 --local --no-passwords` succeeded (`exit 0`).
+- **Not re-run against Docker after the last edit:**
+  - A second migration (`migrations/20270102122606_allow_user_delete_cascade_on_close_open_invites.sql`) changes `private.close_open_invites()` to `security definer` (with `set search_path = ''`, execute revoked from `public, anon, authenticated`, and an early `if (select auth.uid()) is null then return null; end if;` guard) after the run uncovered an HTTP 500 in BetterAuth `remove-user` when deleting a user whose cascade deleted a `story_members` row (which failed `test:family` user cleanup after 135/135 checks passed, and demo `reset`/`delete`). Adding it as a new migration avoids `checksum_mismatch` on databases that already applied `20270102074831_family_archive.sql`. That migration — and demo `reset`/`delete` after it — has **not** been re-run against Docker yet.
+  - Rule mutations (`npm run test:family -- --mutate`) were skipped on the final schema because `test:family` exited 1 during `finally` user cleanup.
+
 ## Known limits
 
 - If a relative repeated a sentence that the owner later left out, it stays in the relative's memory until they
@@ -216,8 +235,6 @@ run out. Open the site shortly before judging, and check `aws amplifygen3 app ge
 - Stories written before "Before we write" existed are copied with their whole interview.
 - When a card reworded on another device replaces the older one here, a new wording that shares no longer word
   with the old one may be paired with the wrong sentence. "Before we write" shows both wordings.
-- Whether a password reset signs out other devices is not known yet. The sign-in settings have no option
-  for it.
 - Accounts are free, so many accounts together could still fill the database. Each is held to 50 stories.
 - The owner can't rename themselves on a story already in the archive, and a relative who wants
   another name has to leave and be invited again.
