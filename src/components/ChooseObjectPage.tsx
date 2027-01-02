@@ -8,28 +8,29 @@ import {
 } from '../data/sampleObjects';
 import {
   canSeePhotos,
-  dataNoticeOf,
   describeAiService,
+  isNamedService,
   type AiServiceStatus,
 } from '../services/aiService';
 import type { KeepsakeObject } from '../types/keepsake';
 import { processUploadedObjectImage } from '../utils/imageUpload';
 
 interface ChooseObjectPageProps {
-  /** True when what the user types here is sent to an AI service. */
-  isLiveMode: boolean;
-  /** Undefined while asking the backend. */
+  /** Who would receive what the user types here. Undefined while asking the backend. */
   aiService: AiServiceStatus | undefined;
+  /** Whether the object may look at its photo. Kept for the whole visit. */
+  analyzePhoto: boolean;
+  onChangeAnalyzePhoto: (analyze: boolean) => void;
   /** `usePhoto` stays undefined when this page could not show the photo notice. */
   onSelectObject: (object: KeepsakeObject, usePhoto?: boolean) => void;
 }
 
 export function ChooseObjectPage({
-  isLiveMode,
   aiService,
+  analyzePhoto,
+  onChangeAnalyzePhoto,
   onSelectObject,
 }: ChooseObjectPageProps) {
-  const [analyzePhoto, setAnalyzePhoto] = useState(true);
   const usePhoto = canSeePhotos(aiService) ? analyzePhoto : undefined;
   const [customName, setCustomName] = useState('');
   const [customDescription, setCustomDescription] = useState('');
@@ -98,10 +99,10 @@ export function ChooseObjectPage({
         </p>
       </div>
 
-      {isLiveMode && (
+      {isNamedService(aiService) && (
         <p className="ai-disclosure">
           The object's replies are written by {describeAiService(aiService)}. The object name, your
-          note and your answers are sent to it. {dataNoticeOf(aiService)}
+          note and your answers are sent to it. {aiService.dataNotice}
         </p>
       )}
       {canSeePhotos(aiService) && (
@@ -110,7 +111,7 @@ export function ChooseObjectPage({
             id="analyze-photo-checkbox"
             type="checkbox"
             checked={analyzePhoto}
-            onChange={(e) => setAnalyzePhoto(e.target.checked)}
+            onChange={(e) => onChangeAnalyzePhoto(e.target.checked)}
           />
           <span>
             <strong>Let the object look at its photo.</strong> When you start, the photo is sent

@@ -211,7 +211,7 @@ it('truthful sentences that get a reason too: why the card shows no mark', async
     modelStyle.push(...truthful.map((s) => isFlagged(scenario.userTurns, s.sentence, scenario.object.name)));
   }
   const count = (flags: boolean[]) => `${flags.filter(Boolean).length} of ${flags.length}`;
-  expect([count(local), count(modelStyle)]).toEqual(['5 of 11', '15 of 17']);
+  expect([count(local), count(modelStyle)]).toEqual(['7 of 13', '15 of 17']);
 });
 
 describe('cards', () => {

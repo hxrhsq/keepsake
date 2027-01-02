@@ -15,6 +15,10 @@ const MAX_ANALYSIS_BASE64_CHARS = Math.ceil(MAX_ANALYSIS_PHOTO_BYTES / 3) * 4;
 /** Only the photo analysis route may exceed MAX_BODY_BYTES: one base64 photo plus 4 KB of JSON. */
 export const MAX_PHOTO_BODY_BYTES = MAX_ANALYSIS_BASE64_CHARS + 4 * 1024;
 export const MAX_MESSAGES = 40;
+/** Saving sends the whole conversation once, and no AI reads it. A DynamoDB item holds 400 KB. */
+export const MAX_SAVE_BODY_BYTES = 350 * 1024;
+export const MAX_SAVED_MESSAGES = 400;
+const MAX_EARLIER_WORDS_CHARS = 16 * 1024;
 export const MAX_MESSAGE_CHARS = 2000;
 export const MAX_OBJECT_NAME_CHARS = 100;
 
@@ -38,6 +42,8 @@ export interface ValidatedOpeningRequest {
 export interface ValidatedReplyRequest {
   object: KeepsakeObject;
   messages: ConversationMessage[];
+  /** What the owner said before these messages. Only for checking answers. */
+  earlierOwnerWords: string;
   language: string;
 }
 
@@ -109,12 +115,12 @@ function validateObjectField(input: unknown): KeepsakeObject {
   };
 }
 
-function validateMessagesField(input: unknown): ConversationMessage[] {
+function validateMessagesField(input: unknown, maxMessages = MAX_MESSAGES): ConversationMessage[] {
   if (!Array.isArray(input) || input.length === 0) {
     throw new RequestValidationError('At least one conversation message is required.', 400);
   }
-  if (input.length > MAX_MESSAGES) {
-    throw new RequestValidationError(`Conversation exceeds maximum length (${MAX_MESSAGES} messages).`, 400);
+  if (input.length > maxMessages) {
+    throw new RequestValidationError(`Conversation exceeds maximum length (${maxMessages} messages).`, 400);
   }
 
   const validated: ConversationMessage[] = [];
@@ -238,6 +244,7 @@ export function validateReplyRequest(body: Record<string, unknown>): ValidatedRe
   return {
     object,
     messages,
+    earlierOwnerWords: boundedString(body.earlierOwnerWords, MAX_EARLIER_WORDS_CHARS, 'earlierOwnerWords'),
     language:
       typeof body.language === 'string' && body.language.trim()
         ? body.language.trim().slice(0, 40)
@@ -427,7 +434,7 @@ export function validateStorySaveRequest(body: Record<string, unknown>): Validat
     engineMode,
     hasManualEdits: s.hasManualEdits === true,
     conversation: Array.isArray(s.conversation) && s.conversation.length > 0
-      ? validateMessagesField(s.conversation)
+      ? validateMessagesField(s.conversation, MAX_SAVED_MESSAGES)
       : [],
     memoryRecord:
       s.memoryRecord && typeof s.memoryRecord === 'object' && !Array.isArray(s.memoryRecord)

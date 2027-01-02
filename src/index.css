@@ -1875,6 +1875,12 @@ textarea {
   border-radius: var(--radius-sm);
 }
 
+/* The card is a button, so the pill keeps to its own line. */
+.archive-card-demo {
+  align-self: flex-start;
+  margin-bottom: 0.7rem;
+}
+
 .story-demo-disclosure {
   display: flex;
   align-items: flex-start;
@@ -1954,5 +1960,18 @@ textarea {
 @media print {
   .not-ai-card-note {
     margin-top: 0;
+  }
+}
+
+.app-notice {
+  max-width: 720px;
+  margin: 16px auto 0;
+}
+
+/* Side by side, the reply box would be too narrow for its own hint. */
+@media (max-width: 480px) {
+  .composer-row {
+    flex-direction: column;
+    align-items: stretch;
   }
 }

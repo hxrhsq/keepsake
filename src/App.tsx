@@ -11,14 +11,20 @@ import { EXAMPLE_OBJECT, EXAMPLE_STORY } from './data/exampleStory';
 import { inferArchetypeFromName, SAMPLE_OBJECTS } from './data/sampleObjects';
 import { CALM_FALLBACK_NOTICE, hasAnalyzablePhoto, storyEngine } from './services/aiEngine';
 import {
-  canSeePhotos,
-  dataNoticeOf,
   describeAiService,
+  isNamedService,
+  type AiServiceInfo,
   type AiServiceStatus,
 } from './services/aiService';
-import { interviewKey, takeStoryChoices, writeReviewedStory } from './services/beforeWeWrite';
+import {
+  interviewKey,
+  takeStoryChoices,
+  wordsForReply,
+  writeReviewedStory,
+} from './services/beforeWeWrite';
 import { cloudStorySync } from './services/cloudSync';
-import { OWN_SENTENCES_NOTICE } from './services/ownerStory';
+import { demoDisclosureOf } from './services/demoLabel';
+import { OWN_SENTENCES_NOTICE, STANDARD_OPENING } from './services/ownerStory';
 import {
   removeDetailFromStory,
   usablePhotoObservations,
@@ -28,11 +34,12 @@ import { createSessionGuard } from './services/interviewSession';
 import { createStorySyncQueue, mergeCloudList, mergeSyncFields } from './services/storySyncQueue';
 import {
   deleteStoryFromCollection,
-  hasUnsavedChanges,
   loadSavedStories,
+  pendingDeletes,
   persistSavedStories,
   upsertStoryInCollection,
 } from './services/storage';
+import { findUnsavedWork, type UnsavedWork } from './services/unsavedWork';
 import type {
   AppView,
   ConversationMessage,
@@ -43,8 +50,12 @@ import type {
   OwnerChoice,
 } from './types/keepsake';
 
-/** How long to wait to learn whether photos are analysed before opening without. */
+/** How long to wait to learn who receives the words before starting without AI. */
 const AI_SERVICE_WAIT_MS = 2500;
+
+/** Pages that are not about the current object or card. */
+const isOtherPage = (view: AppView) =>
+  view === 'landing' || view === 'choose-object' || view === 'collection';
 
 function makeId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -52,6 +63,10 @@ function makeId(prefix: string): string {
 
 export function App() {
   const [view, setView] = useState<AppView>('landing');
+  const viewRef = useRef(view);
+  // A finished story that the owner has not seen yet, because they left while it was written.
+  // It holds its own conversation, so it can be opened even after another interview began.
+  const [waitingStory, setWaitingStory] = useState<KeepsakeStory | null>(null);
   const [savedStories, setSavedStories] = useState<KeepsakeStory[]>(() =>
     loadSavedStories()
   );
@@ -68,13 +83,19 @@ export function App() {
   const [storageError, setStorageError] = useState<string | null>(null);
   const [cloudSyncActive, setCloudSyncActive] = useState(false);
 
-  // Who receives the user's words and photo. Undefined while asking the backend.
+  // Who would receive the user's words and photo. Undefined while asking the backend.
   const [aiService, setAiService] = useState<AiServiceStatus | undefined>(
-    storyEngine.configuredMode === 'live-llm' ? undefined : 'off'
+    storyEngine.hasBackend ? undefined : 'off'
   );
-  const aiServiceRef = useRef<Promise<AiServiceStatus>>(Promise.resolve(null));
-  const isLiveMode = aiService !== 'off';
-  const [photoNoticeObject, setPhotoNoticeObject] = useState<KeepsakeObject | null>(null);
+  // Who receives them in this interview. Null: nobody, it is simulated locally.
+  const [interviewService, setInterviewService] = useState<AiServiceInfo | null>(null);
+  const wasToldRef = useRef(false);
+  const [openNotice, setOpenNotice] = useState<{
+    object: KeepsakeObject;
+    about: 'photo' | 'words';
+    service: AiServiceInfo;
+  } | null>(null);
+  const [analyzePhoto, setAnalyzePhoto] = useState(true);
   const [isLookingAtPhoto, setIsLookingAtPhoto] = useState(false);
   // One analysis per photo, including ones still running and ones that failed.
   const photoAttemptsRef = useRef(new Map<string, Promise<PhotoObservation[] | undefined>>());
@@ -95,16 +116,22 @@ export function App() {
       setActiveStory((current) =>
         current?.id === storyId ? { ...current, ...fields } : current
       );
-    })
+    }, pendingDeletes)
   );
 
   // The owner's choices on "Before we write", by interview, so they survive going back.
   const [choicesByInterview, setChoicesByInterview] = useState<Record<string, OwnerChoice[]>>({});
+  // How long each interview was when the owner last settled something in it.
+  const [reviewedCounts, setReviewedCounts] = useState<Record<string, number>>({});
   const choicesKey = interviewKey(messages);
   const ownerChoices = choicesByInterview[choicesKey] ?? activeStory?.ownerChoices ?? [];
 
-  // Where the owner wants to go while the card has changes that are not saved yet.
-  const [leavingFor, setLeavingFor] = useState<AppView | null>(null);
+  // What the owner wanted to do when the app asked about unsaved work first.
+  const [leaving, setLeaving] = useState<{
+    work: UnsavedWork;
+    go: () => void;
+    toOtherPage: boolean;
+  } | null>(null);
 
   // Prevents accidental duplicate message submissions or overlapping async requests
   const requestInFlightRef = useRef(false);
@@ -113,6 +140,7 @@ export function App() {
     if (!cloudStorySync.isEnabled) return;
     let cancelled = false;
 
+    void syncQueue.retryDeletes();
     cloudStorySync.listStories().then((remoteStories) => {
       if (cancelled || !remoteStories) return;
       setCloudSyncActive(true);
@@ -131,15 +159,34 @@ export function App() {
     };
   }, [syncQueue]);
 
-  useEffect(() => {
-    aiServiceRef.current = storyEngine.getAiService();
-    void aiServiceRef.current.then((status) => {
+  /** Who receives the words, or null when nobody has been named in time. */
+  const askAiService = async (): Promise<AiServiceInfo | null> => {
+    const answer = storyEngine.getAiService().then((status) => {
       setAiService(status);
-      if (status === 'off') setActiveEngineMode('contextual-simulation');
+      return isNamedService(status) ? status : null;
     });
-  }, []);
+    const tooLate = new Promise<null>((resolve) => {
+      setTimeout(() => resolve(null), AI_SERVICE_WAIT_MS);
+    });
+    return Promise.race([answer, tooLate]);
+  };
+
+  /** From here on the interview's words go to this service, whose notice has been shown. */
+  const talkTo = (service: AiServiceInfo | null) => {
+    storyEngine.startInterview(service);
+    setInterviewService(service);
+  };
 
   useEffect(() => {
+    if (view === 'landing' || view === 'choose-object') void askAiService();
+  }, [view]);
+
+  useEffect(() => {
+    if (view === 'choose-object' && isNamedService(aiService)) wasToldRef.current = true;
+  }, [view, aiService]);
+
+  useEffect(() => {
+    viewRef.current = view;
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, [view]);
 
@@ -180,10 +227,19 @@ export function App() {
     setIsObjectThinking(false);
     setIsSynthesizing(false);
     setIsLookingAtPhoto(false);
-    setPhotoNoticeObject(null);
+    setOpenNotice(null);
     setCalmNotice(null);
     setStorageError(null);
+    talkTo(null);
     return session.begin();
+  };
+
+  /** Forgets the current interview and card. What is saved stays saved. */
+  const closeInterview = () => {
+    beginSession();
+    setActiveObject(null);
+    setActiveStory(null);
+    setMessages([]);
   };
 
   /** Opens the static example card: one click, no login, no AI call. */
@@ -194,7 +250,7 @@ export function App() {
       handleOpenSavedStory(savedCopy);
       return;
     }
-    beginSession();
+    void resumeInterview(beginSession());
     setActiveObject(EXAMPLE_OBJECT);
     setActiveStory(EXAMPLE_STORY);
     setMessages(EXAMPLE_STORY.conversation);
@@ -202,26 +258,14 @@ export function App() {
     setView('story-card');
   };
 
-  /**
-   * Photo details for a new interview. Returns 'ask' when the user has not yet been
-   * told that the photo would be sent, and undefined when it is not analysed.
-   */
+  /** Photo details for a new interview, from the one analysis of this photo. */
   const lookAtPhoto = async (
     object: KeepsakeObject,
-    usePhoto: boolean | undefined,
     isCurrent: () => boolean
-  ): Promise<PhotoObservation[] | undefined | 'ask'> => {
-    if (usePhoto === false || !hasAnalyzablePhoto(object)) return undefined;
+  ): Promise<PhotoObservation[] | undefined> => {
+    if (!hasAnalyzablePhoto(object)) return undefined;
     const key = object.imageUrl;
     let attempt = photoAttemptsRef.current.get(key);
-    if (!attempt && usePhoto === undefined) {
-      const service = await Promise.race([
-        aiServiceRef.current,
-        new Promise<null>((resolve) => setTimeout(() => resolve(null), AI_SERVICE_WAIT_MS)),
-      ]);
-      return canSeePhotos(service) ? 'ask' : undefined;
-    }
-
     if (!attempt) {
       attempt = storyEngine.observePhoto(object);
       photoAttemptsRef.current.set(key, attempt);
@@ -235,13 +279,25 @@ export function App() {
   /** Once AI stops for the visit, the app must not say that answers still go to it. */
   const noteEngineMode = (mode: EngineExecutionMode) => {
     setActiveEngineMode(mode);
-    if (storyEngine.configuredMode === 'live-llm') return;
+    if (storyEngine.hasBackend) return;
     setAiService('off');
-    aiServiceRef.current = Promise.resolve('off');
+    setInterviewService(null);
+  };
+
+  /** A reopened card: the notice appears by the reply box, before the next answer. */
+  const resumeInterview = async (isCurrent: () => boolean) => {
+    setActiveEngineMode('contextual-simulation');
+    const service = await askAiService();
+    if (!service || !isCurrent()) return;
+    talkTo(service);
+    setActiveEngineMode('live-llm');
   };
 
   /** `usePhoto` is the user's choice after seeing the photo notice; undefined means not shown yet. */
-  const handleStartWithObject = async (object: KeepsakeObject, usePhoto?: boolean) => {
+  const handleStartWithObject = async (
+    object: KeepsakeObject,
+    { usePhoto, withoutAi = false }: { usePhoto?: boolean; withoutAi?: boolean } = {}
+  ) => {
     // A second click on the same card while it opens is ignored.
     if (openingObjectIdRef.current === object.id) return;
     const isCurrent = beginSession();
@@ -256,14 +312,22 @@ export function App() {
     setView('conversation');
 
     try {
-      const observations = await lookAtPhoto(object, usePhoto, isCurrent);
+      const service = withoutAi ? null : await askAiService();
       if (!isCurrent()) return;
-      if (observations === 'ask') {
-        setPhotoNoticeObject(object);
-        return;
-      }
-      if (observations) {
-        selected = { ...object, photoObservations: observations };
+      if (service) {
+        const isNewPhoto =
+          service.seesPhotos &&
+          hasAnalyzablePhoto(object) &&
+          !photoAttemptsRef.current.has(object.imageUrl);
+        if (usePhoto === undefined && (isNewPhoto || !wasToldRef.current)) {
+          setOpenNotice({ object, about: isNewPhoto ? 'photo' : 'words', service });
+          return;
+        }
+        wasToldRef.current = true;
+        talkTo(service);
+        const observations = usePhoto === false ? undefined : await lookAtPhoto(object, isCurrent);
+        if (!isCurrent()) return;
+        if (observations) selected = { ...object, photoObservations: observations };
       }
 
       const result = await storyEngine.getOpeningGreeting(selected);
@@ -352,9 +416,18 @@ export function App() {
     setIsObjectThinking(true);
 
     try {
+      const words = wordsForReply(
+        { messages: updatedHistory, note: activeObject.userDescription },
+        ownerChoices,
+        Math.max(
+          reviewedCounts[choicesKey] ?? 0,
+          activeStory?.ownerChoices ? activeStory.conversation.length : 0
+        )
+      );
       const result = await storyEngine.generateNextReply({
-        object: activeObject,
-        messages: updatedHistory,
+        object: { ...activeObject, userDescription: words.note },
+        messages: words.messages,
+        unsentIds: words.unsentIds,
       });
       if (!isCurrent()) return;
 
@@ -395,13 +468,6 @@ export function App() {
         choices: ownerChoices,
         previousStory: activeStory,
       });
-      if (!isCurrent()) return;
-
-      noteEngineMode(result.activeMode);
-      if (result.fallbackNotice) {
-        setCalmNotice(result.fallbackNotice);
-      }
-
       const nowIso = new Date().toISOString();
       const nextStory: KeepsakeStory = {
         ...result.data,
@@ -409,8 +475,19 @@ export function App() {
         createdAt: activeStory ? activeStory.createdAt : nowIso,
         updatedAt: nowIso,
       };
+      // Someone who went to look at something else is told, not pulled back, and the finished
+      // story is kept even if they have begun another interview.
+      if (viewRef.current !== 'before-we-write' || !isCurrent()) {
+        if (!syncQueue.isRemoved(nextStory.id)) setWaitingStory(nextStory);
+      }
+      if (!isCurrent()) return;
+
+      noteEngineMode(result.activeMode);
+      if (result.fallbackNotice) {
+        setCalmNotice(result.fallbackNotice);
+      }
       setActiveStory(nextStory);
-      setView('story-card');
+      if (viewRef.current === 'before-we-write') setView('story-card');
     } catch {
       if (isCurrent()) setCalmNotice(CALM_FALLBACK_NOTICE);
     } finally {
@@ -438,23 +515,24 @@ export function App() {
     setActiveStory(mutation.stories.find((s) => s.id === storyToSave.id) ?? storyToSave);
     setStorageError(mutation.persisted ? null : mutation.error ?? null);
 
-    if (cloudStorySync.isEnabled) void syncQueue.save(storyToSave);
+    if (cloudStorySync.isConfigured) void syncQueue.save(storyToSave);
     return mutation.persisted;
   };
 
   const handleDeleteStoryFromCollection = (storyId: string) => {
-    beginSession();
+    closeInterview();
+    setWaitingStory((waiting) => (waiting?.id === storyId ? null : waiting));
     const mutation = deleteStoryFromCollection(savedStories, storyId);
     setSavedStories(mutation.stories);
     setStorageError(mutation.persisted ? null : mutation.error ?? null);
-    setActiveStory(null);
     setView('collection');
 
-    if (cloudStorySync.isEnabled) void syncQueue.remove(storyId);
+    // Also when the cloud could not be reached: the queue remembers it for the next visit.
+    if (cloudStorySync.isConfigured) void syncQueue.remove(storyId);
   };
 
   const handleOpenSavedStory = (story: KeepsakeStory) => {
-    const isCurrent = beginSession();
+    void resumeInterview(beginSession());
     setActiveStory(story);
     setChoicesByInterview((prev) => takeStoryChoices(prev, story));
 
@@ -480,38 +558,62 @@ export function App() {
     if (story.conversation && story.conversation.length > 0) {
       setMessages(story.conversation);
     } else {
-      setMessages([]);
-      storyEngine.getOpeningGreeting(restoredObject).then((res) => {
-        if (!isCurrent()) return;
-        setMessages([
-          {
-            id: makeId('msg'),
-            sender: 'object',
-            text: res.data.reply,
-            timestamp: story.createdAt,
-            photoObservationIds: res.data.photo_detail_ids ?? [],
-          },
-        ]);
-      });
+      // A fixed greeting: looking at a card must not send anything to the AI.
+      setMessages([
+        {
+          id: makeId('msg'),
+          sender: 'object',
+          text: STANDARD_OPENING,
+          timestamp: story.createdAt,
+          photoObservationIds: [],
+        },
+      ]);
     }
 
     setView('story-card');
   };
 
-  const hasUnsavedCard = hasUnsavedChanges(activeStory, savedStories);
+  const openWaitingStory = () => {
+    if (!waitingStory) return;
+    if (waitingStory === activeStory) {
+      setWaitingStory(null);
+      setView('story-card');
+      return;
+    }
+    leaveFor(() => {
+      setWaitingStory(null);
+      handleOpenSavedStory(waitingStory);
+    });
+  };
+
+  const hasUnsavedCard = findUnsavedWork(activeStory, [], savedStories) === 'changes';
+  // A waiting story stays open to the owner whatever they do next, as if it were saved.
+  const unsavedWork = findUnsavedWork(
+    activeStory,
+    messages,
+    waitingStory && waitingStory === activeStory ? [waitingStory] : savedStories
+  );
+  const wouldLoseSomething = unsavedWork !== null || waitingStory !== null;
+
+  /** Does something that gives up the current card or interview. Asks first when that loses work. */
+  const leaveFor = (go: () => void) => {
+    // Answers that are being written into a story are not lost: the finished story waits.
+    if (!unsavedWork || (unsavedWork === 'answers' && isSynthesizing)) go();
+    else setLeaving({ work: unsavedWork, go, toOtherPage: false });
+  };
 
   // Closing the tab, reloading, and the browser's back button all leave the page.
   useEffect(() => {
-    if (!hasUnsavedCard) return;
+    if (!wouldLoseSomething) return;
     const askFirst = (event: BeforeUnloadEvent) => event.preventDefault();
     window.addEventListener('beforeunload', askFirst);
     return () => window.removeEventListener('beforeunload', askFirst);
-  }, [hasUnsavedCard]);
+  }, [wouldLoseSomething]);
 
   const handleNavigate = (target: AppView) => {
-    // These pages lead to another card, and then the changes on this one would be gone.
-    if (hasUnsavedCard && (target === 'landing' || target === 'choose-object' || target === 'collection')) {
-      setLeavingFor(target);
+    // An unsaved card is asked about when it is left. An interview is not: the page leads back to it.
+    if (isOtherPage(target) && !isOtherPage(view) && unsavedWork && unsavedWork !== 'answers') {
+      setLeaving({ work: unsavedWork, go: () => setView(target), toOtherPage: true });
       return;
     }
     if (target === 'conversation' && !activeObject) {
@@ -526,26 +628,31 @@ export function App() {
   };
 
   const handleSaveAndLeave = () => {
-    const target = leavingFor;
-    setLeavingFor(null);
-    if (!activeStory || !target) return;
-    // When the browser storage is full, the card page says so.
-    setView(handleSaveStoryToCollection(activeStory) ? target : 'story-card');
+    if (!activeStory || !leaving) return;
+    setLeaving(null);
+    if (!handleSaveStoryToCollection(activeStory)) {
+      // The browser storage is full, and the card page says so.
+      setView('story-card');
+      return;
+    }
+    // The card is safe now. Answers given after it was written may not be.
+    const left = findUnsavedWork(activeStory, messages, [activeStory]);
+    if (left && !leaving.toOtherPage) setLeaving({ ...leaving, work: left });
+    else leaving.go();
   };
 
   const handleLeaveWithoutSaving = () => {
-    const target = leavingFor;
-    setLeavingFor(null);
-    const savedVersion = savedStories.find((s) => s.id === activeStory?.id);
-    if (!savedVersion || !target) return;
-    setActiveStory(savedVersion);
-    setChoicesByInterview((prev) => takeStoryChoices(prev, savedVersion));
-    setView(target);
+    if (!leaving) return;
+    setLeaving(null);
+    closeInterview();
+    leaving.go();
   };
 
   const isCurrentStorySaved = Boolean(
     activeStory && savedStories.some((s) => s.id === activeStory.id)
   );
+
+  const namedService = openNotice?.service ?? interviewService;
 
   return (
     <div className="app-shell">
@@ -556,19 +663,46 @@ export function App() {
       />
 
       <div className="main-stage">
+        {waitingStory && (
+          <div className="calm-notice-banner app-notice" id="story-ready-notice" role="status">
+            <span>Your story about “{waitingStory.objectName}” is ready.</span>
+            <button type="button" className="btn-ghost" onClick={openWaitingStory}>
+              Open it
+            </button>
+          </div>
+        )}
+        {unsavedWork && activeObject && isOtherPage(view) && (
+          <div className="calm-notice-banner app-notice" id="unfinished-notice" role="status">
+            <span>
+              {unsavedWork === 'answers'
+                ? `Your answers about “${activeObject.name}” aren’t in a card yet.`
+                : `Your card about “${activeObject.name}” isn’t saved yet.`}
+            </span>
+            <button
+              type="button"
+              className="btn-ghost"
+              onClick={() => setView(unsavedWork === 'answers' ? 'conversation' : 'story-card')}
+            >
+              {unsavedWork === 'answers' ? 'Back to the interview' : 'Back to the card'}
+            </button>
+          </div>
+        )}
         {view === 'landing' && (
           <LandingPage
             onStartStory={() => setView('choose-object')}
-            onQuickSelectObject={(object) => handleStartWithObject(object)}
-            onOpenExampleStory={handleOpenExampleStory}
+            onQuickSelectObject={(object) => leaveFor(() => void handleStartWithObject(object))}
+            onOpenExampleStory={() => leaveFor(handleOpenExampleStory)}
           />
         )}
 
         {view === 'choose-object' && (
           <ChooseObjectPage
-            isLiveMode={isLiveMode}
             aiService={aiService}
-            onSelectObject={handleStartWithObject}
+            analyzePhoto={analyzePhoto}
+            onChangeAnalyzePhoto={setAnalyzePhoto}
+            onSelectObject={(object, usePhoto) =>
+              leaveFor(() => void handleStartWithObject(object, { usePhoto }))
+            }
           />
         )}
 
@@ -578,11 +712,16 @@ export function App() {
             messages={messages}
             isObjectThinking={isObjectThinking}
             isLookingAtPhoto={isLookingAtPhoto}
-            aiRecipient={isLiveMode ? describeAiService(aiService) : null}
-            dataNotice={dataNoticeOf(aiService)}
-            isPhotoNoticeOpen={photoNoticeObject !== null}
-            onAnswerPhotoNotice={(usePhoto) => {
-              if (photoNoticeObject) void handleStartWithObject(photoNoticeObject, usePhoto);
+            aiRecipient={namedService && describeAiService(namedService)}
+            dataNotice={namedService?.dataNotice ?? ''}
+            demoDisclosure={demoDisclosureOf(activeStory)}
+            openNotice={openNotice?.about ?? null}
+            onAnswerNotice={(answer) => {
+              if (!openNotice) return;
+              void handleStartWithObject(openNotice.object, {
+                usePhoto: answer === 'with-photo',
+                withoutAi: answer === 'without-ai',
+              });
             }}
             onReviewPhotoDetail={handleReviewPhotoDetail}
             isSynthesizing={isSynthesizing}
@@ -597,7 +736,9 @@ export function App() {
               setView('before-we-write');
             }}
             onViewExistingDraft={() => {
-              if (activeStory) setView('story-card');
+              if (!activeStory) return;
+              setWaitingStory((waiting) => (waiting === activeStory ? null : waiting));
+              setView('story-card');
             }}
             onChangeObject={() => handleNavigate('choose-object')}
           />
@@ -611,6 +752,15 @@ export function App() {
               {OWN_SENTENCES_NOTICE}
             </p>
           )}
+        {view === 'story-card' &&
+          cloudSyncActive &&
+          isCurrentStorySaved &&
+          !hasUnsavedCard &&
+          !activeStory?.cloudSyncedAt && (
+            <p className="not-ai-card-note" id="not-synced-note" role="status">
+              This version is saved on this device only, not in your cloud archive.
+            </p>
+          )}
         {view === 'before-we-write' && activeObject && (
           <BeforeWeWritePage
             object={activeObject}
@@ -619,9 +769,10 @@ export function App() {
             previousStory={activeStory}
             isWriting={isSynthesizing}
             notice={calmNotice}
-            onChangeChoices={(choices) =>
-              setChoicesByInterview((prev) => ({ ...prev, [choicesKey]: choices }))
-            }
+            onChangeChoices={(choices) => {
+              setChoicesByInterview((prev) => ({ ...prev, [choicesKey]: choices }));
+              setReviewedCounts((prev) => ({ ...prev, [choicesKey]: messages.length }));
+            }}
             onWriteStory={handleGenerateStory}
             onBack={() => setView('conversation')}
           />
@@ -646,17 +797,19 @@ export function App() {
           <CollectionPage
             stories={savedStories}
             cloudSynced={cloudSyncActive && savedStories.every((s) => s.cloudSyncedAt)}
-            onOpenStory={handleOpenSavedStory}
+            onOpenStory={(story) => leaveFor(() => handleOpenSavedStory(story))}
             onStartNewStory={() => setView('choose-object')}
           />
         )}
       </div>
 
-      {leavingFor && (
+      {leaving && (
         <UnsavedChangesDialog
+          key={leaving.work}
+          work={leaving.work}
           onSave={handleSaveAndLeave}
           onLeave={handleLeaveWithoutSaving}
-          onStay={() => setLeavingFor(null)}
+          onStay={() => setLeaving(null)}
         />
       )}
 

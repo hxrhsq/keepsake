@@ -10,6 +10,6 @@ labels: bug
 
 **Steps to reproduce**
 
-**Mode**: Local simulation / AI mode (backend URL configured?)
+**Mode**, as shown next to the conversation: AI mode / Local simulation / Local simulation (fallback)
 **Browser & device**:
 **Screenshots** (redact personal details):

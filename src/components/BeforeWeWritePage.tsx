@@ -13,6 +13,8 @@ import type {
   KeepsakeStory,
   OwnerChoice,
 } from '../types/keepsake';
+import { demoDisclosureOf } from '../services/demoLabel';
+import { DemoDisclosure } from './DemoDisclosure';
 import './BeforeWeWritePage.css';
 
 interface BeforeWeWritePageProps {
@@ -278,6 +280,8 @@ export function BeforeWeWritePage({
             : 'Your story is written from the sentences you keep. Nothing stood out to us, so you can go ahead or look through them first.'}
         </p>
       </header>
+
+      <DemoDisclosure text={demoDisclosureOf(previousStory)} />
 
       {toCheck.length > 0 && (
         <section aria-labelledby="sentences-to-check-heading">

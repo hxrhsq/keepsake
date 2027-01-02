@@ -12,7 +12,7 @@ import type {
 } from '../types/keepsake';
 import {
   ContextualSimulatedEngine,
-  synthesizeGroundedStoryFromRecord,
+  simulateStory,
 } from './contextualSimulator';
 import { extractConfirmedMemoryRecord } from './memoryExtractor';
 import { checkInterviewReply, checkStory } from './modelValidation';
@@ -34,7 +34,7 @@ import {
   parsePhotoObservations,
   usablePhotoObservations,
 } from './photoObservations';
-import { parseAiServiceStatus, type AiServiceStatus } from './aiService';
+import { parseAiServiceStatus, type AiServiceInfo, type AiServiceStatus } from './aiService';
 import { preparePhotoForAnalysis, type AnalysisPhoto } from '../utils/imageUpload';
 
 export const CALM_FALLBACK_NOTICE =
@@ -97,6 +97,45 @@ function throwIfFallback(raw: unknown): void {
   if (!Array.isArray(reasons)) return;
   throwIfStopped(reasons);
   throw new NoUsableAnswerError(reasons);
+}
+
+/** The backend accepts 40 messages and 64 KB for /reply; this stays well below both. */
+const MAX_RECENT_MESSAGES = 30;
+const MAX_RECENT_BYTES = 36 * 1024;
+const MAX_EARLIER_BYTES = 14 * 1024;
+
+const bytesOf = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
+
+/** The newest items that fit, oldest first. */
+function newestWithin<T>(items: T[], maxCount: number, maxBytes: number): T[] {
+  let bytes = 0;
+  let start = items.length;
+  while (start > 0 && items.length - start < maxCount) {
+    bytes += bytesOf(items[start - 1]);
+    if (bytes > maxBytes) break;
+    start -= 1;
+  }
+  return items.slice(start);
+}
+
+/**
+ * A long interview is sent from its most recent messages. What the owner said before goes
+ * along separately: the AI does not read it, but a name from the first answer is still a name
+ * they mentioned.
+ */
+export function splitForReply(messages: ConversationMessage[]): {
+  recent: ConversationMessage[];
+  earlierOwnerWords?: string;
+} {
+  const recent = newestWithin(messages, MAX_RECENT_MESSAGES, MAX_RECENT_BYTES);
+  const isShortened = recent.length < messages.length;
+  while (isShortened && recent[0]?.sender === 'object') recent.shift();
+  const earlier = messages
+    .slice(0, messages.length - recent.length)
+    .filter((m) => m.sender === 'person')
+    .map((m) => m.text);
+  const kept = newestWithin(earlier, Infinity, MAX_EARLIER_BYTES);
+  return { recent, ...(kept.length > 0 ? { earlierOwnerWords: kept.join('\n') } : {}) };
 }
 
 export interface BackendAdapterOptions {
@@ -206,7 +245,6 @@ export class BackendStoryAdapter {
     return {
       id: object.id,
       name: object.name,
-      subtitle: object.subtitle,
       archetype: object.archetype,
       categoryLabel: personality.categoryLabel,
       personalityTraits: personality.traits,
@@ -225,10 +263,15 @@ export class BackendStoryAdapter {
   async requestReply(params: {
     object: KeepsakeObject;
     messages: ConversationMessage[];
+    unsentIds?: ReadonlySet<string>;
   }): Promise<StructuredConversationResponse> {
+    const { recent, earlierOwnerWords } = splitForReply(
+      params.messages.filter((m) => !params.unsentIds?.has(m.id))
+    );
     const raw = await this.postJson<unknown>('/reply', {
       object: this.buildInterviewObjectPayload(params.object),
-      messages: params.messages,
+      messages: recent,
+      earlierOwnerWords,
       language: 'en',
     });
     return this.readReply(raw, params.object, ownerTextOf(params.messages));
@@ -282,7 +325,12 @@ export class BackendStoryAdapter {
 export class ResilientStoryEngine implements StoryEngineProvider {
   readonly providerLabel: string;
   /** Cleared for the rest of the visit once the backend has no AI, or none left. */
-  private backendAdapter: BackendStoryAdapter | null;
+  private backend: BackendStoryAdapter | null;
+  /** Who the backend says receives the words. Null until it has named the expected service. */
+  private service: AiServiceInfo | null = null;
+  private asking: Promise<AiServiceStatus> | null = null;
+  /** The service the user was told about before this interview. Null: simulate locally. */
+  private disclosed: AiServiceInfo | null = null;
   /** Why AI stopped during photo analysis. Told with the next answer. */
   private untoldNotice: string | undefined;
   private readonly fallbackSimulator: ContextualSimulatedEngine;
@@ -296,21 +344,24 @@ export class ResilientStoryEngine implements StoryEngineProvider {
     simulatorDelayMs?: number;
     photoTimeoutMs?: number;
     preparePhoto?: (imageUrl: string) => Promise<AnalysisPhoto | null>;
+    /** Starts as if the user had already been told about this service. */
+    disclosedService?: AiServiceInfo;
   }) {
+    this.service = this.disclosed = options?.disclosedService ?? null;
     this.preparePhoto = options?.preparePhoto ?? preparePhotoForAnalysis;
     this.photoTimeoutMs = options?.photoTimeoutMs ?? PHOTO_ANALYSIS_TIMEOUT_MS;
     const cleanBaseUrl = options?.apiBaseUrl?.trim() || '';
     this.fallbackSimulator = new ContextualSimulatedEngine(options?.simulatorDelayMs ?? 450);
 
     if (cleanBaseUrl) {
-      this.backendAdapter = new BackendStoryAdapter({
+      this.backend = new BackendStoryAdapter({
         apiBaseUrl: cleanBaseUrl,
         timeoutMs: options?.timeoutMs,
         fetchImpl: options?.fetchImpl,
       });
       this.providerLabel = 'AI Storytelling Backend';
     } else {
-      this.backendAdapter = null;
+      this.backend = null;
       this.providerLabel = 'Local Simulation Mode';
     }
   }
@@ -319,12 +370,45 @@ export class ResilientStoryEngine implements StoryEngineProvider {
     return this.backendAdapter ? 'live-llm' : 'contextual-simulation';
   }
 
-  /** Asks who receives the user's words and photo, so the app can say so first. */
+  /** False when there is nobody to ask, or no AI left for this visit. */
+  get hasBackend(): boolean {
+    return this.backend !== null;
+  }
+
+  /**
+   * The only way to the AI. No word, note, name or photo may leave the browser before the
+   * backend has named who receives it and the user has been told, so every request for the
+   * AI goes through here.
+   */
+  private get backendAdapter(): BackendStoryAdapter | null {
+    return this.disclosed ? this.backend : null;
+  }
+
+  /**
+   * Who receives the user's words and photo. Asks again as long as nobody has been named:
+   * one failed request must not decide the whole visit.
+   */
   async getAiService(): Promise<AiServiceStatus> {
-    if (!this.backendAdapter) return 'off';
-    const status = await this.backendAdapter.requestAiService().catch(() => null);
-    if (status === 'off') this.backendAdapter = null;
+    if (!this.backend) return 'off';
+    if (this.service) return this.service;
+    this.asking ??= this.backend
+      .requestAiService()
+      .catch(() => null)
+      .finally(() => {
+        this.asking = null;
+      });
+    const status = await this.asking;
+    if (status === 'off') this.backend = null;
+    else this.service = status;
     return status;
+  }
+
+  /**
+   * Call at the start of every interview, with the service whose notice the user has seen,
+   * or null to simulate this interview locally.
+   */
+  startInterview(disclosed: AiServiceInfo | null): void {
+    this.disclosed = disclosed;
   }
 
   /**
@@ -336,11 +420,11 @@ export class ResilientStoryEngine implements StoryEngineProvider {
     fallbackNotice?: string;
   } {
     if (err instanceof AiOffError) {
-      this.backendAdapter = null;
+      this.backend = null;
       return { activeMode: 'contextual-simulation' };
     }
     if (err instanceof AiStoppedError) {
-      this.backendAdapter = null;
+      this.backend = null;
       return { activeMode: 'contextual-simulation', fallbackNotice: err.notice };
     }
     return { activeMode: 'fallback-simulation', fallbackNotice: CALM_FALLBACK_NOTICE };
@@ -403,16 +487,15 @@ export class ResilientStoryEngine implements StoryEngineProvider {
     object: KeepsakeObject;
     messages: ConversationMessage[];
     memoryState?: ConversationMemoryState;
+    /** Messages that must not leave this device. */
+    unsentIds?: ReadonlySet<string>;
   }): Promise<EngineActionResult<StructuredConversationResponse>> {
     if (!this.backendAdapter) {
       return this.fallbackSimulator.generateNextReply(params);
     }
 
     try {
-      const data = await this.backendAdapter.requestReply({
-        object: params.object,
-        messages: params.messages,
-      });
+      const data = await this.backendAdapter.requestReply(params);
       return { data, activeMode: 'live-llm' };
     } catch (err) {
       if (err instanceof NoUsableAnswerError) {
@@ -484,13 +567,7 @@ export class ResilientStoryEngine implements StoryEngineProvider {
     } catch (err) {
       const label = this.labelSimulated(err);
       if (err instanceof AiOffError) {
-        const data = synthesizeGroundedStoryFromRecord(
-          object,
-          params.messages,
-          memoryRecord,
-          'contextual-simulation'
-        );
-        return { data, ...label };
+        return { data: simulateStory(object, params.messages), ...label };
       }
       return {
         data: {

@@ -1,12 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { SAMPLE_OBJECTS } from '../src/data/sampleObjects';
 import { ResilientStoryEngine } from '../src/services/aiEngine';
-import {
-  ContextualSimulatedEngine,
-  transformStatementPreservingMeaning,
-} from '../src/services/contextualSimulator';
+import { ContextualSimulatedEngine } from '../src/services/contextualSimulator';
 import { extractConfirmedMemoryRecord } from '../src/services/memoryExtractor';
 import { checkStory } from '../src/services/modelValidation';
+import { retellForObject } from '../src/services/retelling';
 import type { ConversationMessage, KeepsakeStory } from '../src/types/keepsake';
 
 const oldCamera = SAMPLE_OBJECTS[0];
@@ -41,7 +39,7 @@ describe('Story Truthfulness', () => {
     expect(checked).toMatchObject({ value: { people: ['My sister'], places: ['Boston'] } });
   });
 
-  it('gives user corrections priority over earlier statements', async () => {
+  it('reads a correction, and keeps both of the owner\u2019s sentences in a simulated story', async () => {
     const simulator = new ContextualSimulatedEngine(0);
     const messages: ConversationMessage[] = [
       { id: 'm1', sender: 'object', text: 'How did I come to be yours?', timestamp: '2026-12-22T01:00:00Z' },
@@ -70,10 +68,13 @@ describe('Story Truthfulness', () => {
       object: oldCamera,
       messages,
     });
-    expect(story.body.toLowerCase()).toContain('my uncle');
-    expect(story.body.toLowerCase()).toContain('seattle');
-    expect(story.body.toLowerCase()).not.toContain('my dad');
-    expect(story.body.toLowerCase()).not.toContain('portland');
+    // The owner settled these sentences on "Before we write". Nothing decides for them here.
+    expect(story.body).toBe(
+      'My dad bought this old camera in Portland.\n\nActually it was my uncle, not my dad. Sorry, Seattle not Portland.'
+    );
+    expect(story.title).toBe('Old Camera');
+    expect(story.people).toEqual([]);
+    expect(story.places).toEqual([]);
   });
 
   it('does not treat ambiguous or uncertain details as confirmed facts', () => {
@@ -135,28 +136,114 @@ describe('Story Truthfulness', () => {
       existingStory: manuallyEditedStory,
       allowOverwriteManualEdits: true,
     });
-    expect(rebuilt.data.title).toBe('The Old Camera & Maine');
+    expect(rebuilt.data.title).toBe('Old Camera');
+    expect(rebuilt.data.body).toBe('We went to Maine.');
+    expect(rebuilt.data.places).toEqual(['Maine']);
   });
 
   it('preserves meaning during perspective transformation without corrupting quotes or generic "you"', () => {
-    const state = { mentionedObjectAlready: false };
-
-    const quoted = transformStatementPreservingMeaning(
+    const quoted = retellForObject(
       'My dad gave you to me and said, "You should keep your own memories."',
-      'Old Camera',
-      state
+      'Old Camera'
     );
     expect(quoted).toContain('gave this old camera to me');
     expect(quoted).toContain('"You should keep your own memories."');
 
-    const genericYou = transformStatementPreservingMeaning(
+    const genericYou = retellForObject(
       "You never know what stays in a drawer when you're young, you know?",
-      'Old Camera',
-      state
+      'Old Camera'
     );
     expect(genericYou).toContain('You never know');
     expect(genericYou).toContain("when you're young");
     expect(genericYou).toContain('you know');
     expect(genericYou.toLowerCase()).not.toContain('this old camera never know');
+  });
+
+  describe('tells the owner\u2019s words about the object instead of to it', () => {
+    const tell = (text: string, name = 'Leather Jacket') => retellForObject(text, name);
+
+    it.each([
+      [
+        'My uncle Ray gave you to me when I was nineteen. You were far too big. I rolled the sleeves up twice.',
+        'My uncle Ray gave this leather jacket to me when I was nineteen. It was far too big. I rolled the sleeves up twice.',
+      ],
+      [
+        'Aunt June never liked you. I wore you every day anyway.',
+        'Aunt June never liked this leather jacket. I wore it every day anyway.',
+      ],
+      ['i found you in Reno. you were torn', 'I found this leather jacket in Reno. It was torn.'],
+      ['Your collar tore when I dropped you.', "This leather jacket's collar tore when I dropped it."],
+      ['My grandmother wrote you to me.', 'My grandmother wrote this leather jacket to me.'],
+      ['You still hang by my front door.', 'This leather jacket still hangs by my front door.'],
+      // "It" would be the rain, or the car.
+      ['I bought you in Reno and it rained.', 'I bought this leather jacket in Reno and it rained.'],
+      ['I wore you to prom. The car broke down. I left you there.', 'I wore this leather jacket to prom. The car broke down. I left this leather jacket there.'],
+    ])('%s', (said, told) => {
+      expect(tell(said)).toBe(told);
+    });
+
+    it('uses the plural, and does not repeat whose object it is', () => {
+      expect(tell('I wore you to school. You were muddy.', 'Hiking Boots')).toBe('I wore these hiking boots to school. They were muddy.');
+      expect(tell('He wore you to work.', "Grandfather's Wristwatch")).toBe('He wore this wristwatch to work.');
+    });
+
+    it.each([
+      'It made you feel safe.',
+      'Songs like that stay with you.',
+      'He said you should never throw things away.',
+      'You sit in traffic for hours.',
+      'Mom gave you a name.',
+      'You never know what you will keep.',
+      'I dropped you and you rolled away.',
+      'It was... nice.',
+    ])('leaves the sentence exactly as it was said: %s', (said) => {
+      expect(tell(said)).toBe(said);
+    });
+  });
+
+  describe('a simulated story is the owner\u2019s sentences', () => {
+    const simulate = async (...answers: string[]) => {
+      const messages = answers.map((text, i) => ({ id: `u${i}`, sender: 'person' as const, text, timestamp: '' }));
+      const { data } = await new ContextualSimulatedEngine(0).synthesizeStory({
+        object: { ...oldCamera, name: 'Camera' },
+        messages,
+      });
+      return data;
+    };
+
+    it('keeps an answer that is partly unsure', async () => {
+      const story = await simulate("Mom gave it to me. I'm not sure when.");
+      expect(story.body).toBe("Mom gave it to me. I'm not sure when.");
+    });
+
+    it('keeps a correction readable, and lists neither place', async () => {
+      const story = await simulate('I bought it in Portland. Actually, Seattle not Portland.');
+      expect(story.body).toBe('I bought it in Portland. Actually, Seattle not Portland.');
+      expect(story.places).toEqual([]);
+    });
+
+    it('does not put a place on the card that the owner denied', async () => {
+      const story = await simulate('I never went to Paris. I took it to Boston.');
+      expect(story.title).toBe('Camera');
+      expect(story.body).toBe('I never went to Paris. I took it to Boston.');
+      expect(story.places).toEqual(['Boston']);
+    });
+
+    it('lists no place that the next sentence puts in doubt', async () => {
+      const story = await simulate("Mom bought it in Boston. I'm not sure, though.");
+      expect(story.body).toBe("Mom bought it in Boston. I'm not sure, though.");
+      expect(story.places).toEqual([]);
+    });
+
+    it('lists people only where the owner named them plainly', async () => {
+      const story = await simulate('My uncle Ray gave it to me.', 'My aunt June never liked it.', 'I think my sister wore it once.');
+      expect(story.people).toEqual(['My uncle Ray']);
+      const corrected = await simulate('My dad bought it.', 'Actually it was my uncle Ray.');
+      expect(corrected.people).toEqual(['My uncle Ray']);
+    });
+
+    it('keeps an answer that is nothing but "I don\u2019t know"', async () => {
+      expect((await simulate("I don't remember.", 'It sits by the door.')).body).toBe("I don't remember.\n\nIt sits by the door.");
+    });
   });
 });

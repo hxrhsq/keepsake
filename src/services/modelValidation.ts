@@ -7,15 +7,17 @@ import type {
 import {
   findInventionsInReply,
   findInventionsInStory,
+  findSentencesUnlikeOwner,
   isTitleFromOwner,
   type Invention,
+  type UnlikeOwner,
 } from './answerCheck';
 import { introductionFor, ownerTextOf, peopleAndPlacesIn } from './ownerStory';
 import { claimsHistoryFromPhoto, parsePhotoObservations, photoSourcesOf } from './photoObservations';
 
 /** Why an answer was not used. `value` is for the correction sent to the model only. */
 export interface AnswerProblem {
-  kind: Invention['kind'] | 'malformed' | 'photo_claim';
+  kind: Invention['kind'] | UnlikeOwner['kind'] | 'malformed' | 'photo_claim';
   value?: string;
 }
 
@@ -131,7 +133,7 @@ export function checkInterviewReply(
 
 /**
  * Checks a story written from the owner's messages. A clear invention in the body is a
- * rejection. A title is not worth another try: one with new words becomes the object's name.
+ * rejection, and so is a sentence that is too far from theirs. A title is not worth another try: one with new words becomes the object's name.
  */
 export function checkStory(
   raw: unknown,
@@ -144,7 +146,10 @@ export function checkStory(
 
   const ownerText = ownerTextOf(messages);
   const known = `${objectName}\n${ownerNote}`;
-  const problems = findInventionsInStory(body, ownerText, known);
+  const problems: AnswerProblem[] = [
+    ...findInventionsInStory(body, ownerText, known),
+    ...findSentencesUnlikeOwner(body, messages, objectName),
+  ];
   if (problems.length > 0) return { problems };
 
   const title = typeof obj?.title === 'string' ? obj.title.trim() : '';

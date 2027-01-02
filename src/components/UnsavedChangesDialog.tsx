@@ -11,7 +11,7 @@ interface UnsavedChangesDialogProps {
 const TEXTS: Record<UnsavedWork, { title: string; text: string }> = {
   changes: {
     title: 'Save your changes?',
-    text: 'This card is different from the one in My Keepsakes. If you leave without saving, the saved version stays as it was.',
+    text: 'This card is different from the one in My Keepsakes. If you leave without saving, the saved version stays as it was and everything since then is gone.',
   },
   'new-card': {
     title: 'Save this card?',

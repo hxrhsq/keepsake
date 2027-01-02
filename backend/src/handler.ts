@@ -5,6 +5,7 @@ import { createSpendStoreFromEnv } from './spendLimit';
 import { createCloudStorageFromEnv, type CloudStorage } from './storage';
 import {
   MAX_PHOTO_BODY_BYTES,
+  MAX_SAVE_BODY_BYTES,
   parseAndCheckBodySize,
   RequestValidationError,
   validateOpeningRequest,
@@ -172,7 +173,10 @@ export function createLambdaHandler(deps?: {
         return jsonResponse(200, { available: true, observations });
       }
 
-      const body = parseAndCheckBodySize(event.body);
+      const body = parseAndCheckBodySize(
+        event.body,
+        normalizedPath === '/stories/save' ? MAX_SAVE_BODY_BYTES : undefined
+      );
 
       if (normalizedPath === '/opening') {
         const req = validateOpeningRequest(body);

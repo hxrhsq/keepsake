@@ -19,6 +19,7 @@ import {
   writeReviewedStory,
 } from '../src/services/beforeWeWrite';
 import type { ConversationMessage, KeepsakeStory, OwnerChoice } from '../src/types/keepsake';
+import { GEMINI } from './fixtures/aiService';
 
 const msg = (id: string, sender: 'person' | 'object', text: string): ConversationMessage => ({
   id,
@@ -123,13 +124,13 @@ describe('Before we write: what the story step receives', () => {
     expect(storyWithoutTranscript(after.data)).not.toContain('zeppelin');
     expect(after.data.body).toContain('Chicago');
     expect(after.data.memoryRecord).toBeDefined();
-    expect(after.data.verification).toBeDefined();
     expect(after.data.conversation).toEqual(MESSAGES);
   });
 
   it('never sends a left-out sentence or the object\u2019s replies to the backend', async () => {
     const requests: Array<{ path: string; body: string }> = [];
     const engine = new ResilientStoryEngine({
+      disclosedService: GEMINI,
       apiBaseUrl: 'https://api.test',
       simulatorDelayMs: 0,
       fetchImpl: (async (url: string, init: RequestInit) => {
@@ -151,6 +152,7 @@ describe('Before we write: what the story step receives', () => {
 
   it('keeps a left-out sentence out of the local story used after a failed request', async () => {
     const engine = new ResilientStoryEngine({
+      disclosedService: GEMINI,
       apiBaseUrl: 'https://api.test',
       simulatorDelayMs: 0,
       fetchImpl: (async () => new Response('{}', { status: 502 })) as unknown as typeof fetch,
@@ -349,13 +351,13 @@ describe('Before we write: the note about the object', () => {
     expect(data.body).toContain('marigold');
     expect(data.ownerNote).toBe(NOTE);
     expect(data.conversation).toEqual(MESSAGES);
-    expect(data.verification?.issues).toEqual([]);
   });
 
   it('never sends a left-out note sentence anywhere', async () => {
     const choices = pick([], 'marigold', 'leave-out');
     const bodies: string[] = [];
     const live = new ResilientStoryEngine({
+      disclosedService: GEMINI,
       apiBaseUrl: 'https://api.test',
       simulatorDelayMs: 0,
       fetchImpl: (async (_url: string, init: RequestInit) => {

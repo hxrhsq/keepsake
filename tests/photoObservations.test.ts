@@ -21,6 +21,7 @@ import type {
   KeepsakeObject,
   PhotoObservation,
 } from '../src/types/keepsake';
+import { GEMINI } from './fixtures/aiService';
 
 const camera = SAMPLE_OBJECTS[0];
 const DENT: PhotoObservation = {
@@ -123,10 +124,10 @@ describe('Photo analysis route', () => {
     expect(describePhoto).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps the 64 KB cap on every other route', async () => {
+  it('keeps the 64 KB cap on the other routes', async () => {
     const { client } = visionClient(async () => visionJson());
     const handler = createLambdaHandler({ getClient: async () => client, enableRateLimit: false });
-    for (const path of ['/opening', '/reply', '/story/synthesize', '/stories/save']) {
+    for (const path of ['/opening', '/reply', '/story/synthesize', '/stories/list']) {
       const res = await handler({
         requestContext: { http: { method: 'POST', path } },
         body: JSON.stringify(photoBody({ mimeType: 'image/jpeg', data: jpeg(70_000) })),
@@ -481,6 +482,7 @@ describe('Interview engine with photos', () => {
       return new Response(JSON.stringify(await route(body ? JSON.parse(body) : {})));
     });
     const engine = new ResilientStoryEngine({
+      disclosedService: GEMINI,
       apiBaseUrl: 'https://api.example.test',
       fetchImpl: fetchImpl as unknown as typeof fetch,
       simulatorDelayMs: 0,
@@ -510,7 +512,7 @@ describe('Interview engine with photos', () => {
     });
     vi.stubGlobal('fetch', strictFetch);
     try {
-      const engine = new ResilientStoryEngine({ apiBaseUrl: 'https://api.example.test' });
+      const engine = new ResilientStoryEngine({ disclosedService: GEMINI, apiBaseUrl: 'https://api.example.test' });
       expect((await engine.getOpeningGreeting(camera)).activeMode).toBe('live-llm');
     } finally {
       vi.unstubAllGlobals();

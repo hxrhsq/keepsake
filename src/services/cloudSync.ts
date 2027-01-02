@@ -1,4 +1,5 @@
 import type { KeepsakeStory } from '../types/keepsake';
+import { labelKnownDemo } from './demoLabel';
 
 const CLIENT_ID_STORAGE_KEY = 'keepsake.client_id.v1';
 
@@ -190,7 +191,7 @@ export class CloudStorySync {
     if (!response || !Array.isArray(response.stories)) {
       return null;
     }
-    return response.stories;
+    return response.stories.map(labelKnownDemo);
   }
 
   async deleteStory(storyId: string): Promise<boolean> {

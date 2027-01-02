@@ -5,6 +5,7 @@ import { ContextualSimulatedEngine } from '../src/services/contextualSimulator';
 import { buildConversationMemoryState } from '../src/services/memoryExtractor';
 import { buildObjectCharacterSystemPrompt } from '../src/services/promptArchitecture';
 import type { ConversationMessage } from '../src/types/keepsake';
+import { GEMINI } from './fixtures/aiService';
 
 const oldCamera = SAMPLE_OBJECTS[0];
 const leatherJacket = SAMPLE_OBJECTS[1];
@@ -116,6 +117,7 @@ describe('Conversation Memory & Context Continuity', () => {
     });
 
     const engine = new ResilientStoryEngine({
+      disclosedService: GEMINI,
       apiBaseUrl: 'https://api.example.com/prod',
       fetchImpl: mockFetch as unknown as typeof fetch,
       simulatorDelayMs: 0,
@@ -135,6 +137,7 @@ describe('Conversation Memory & Context Continuity', () => {
   it('triggers graceful fallback with calm notice when remote AI fails, times out, or returns malformed JSON', async () => {
     const failingFetch = vi.fn(async () => new Response('Internal Server Error', { status: 500 }));
     const engine = new ResilientStoryEngine({
+      disclosedService: GEMINI,
       apiBaseUrl: 'https://api.example.com/prod',
       fetchImpl: failingFetch as unknown as typeof fetch,
       simulatorDelayMs: 0,
@@ -153,6 +156,7 @@ describe('Conversation Memory & Context Continuity', () => {
     // Also test malformed JSON response triggers fallback
     const malformedFetch = vi.fn(async () => new Response('not-json {{{', { status: 200 }));
     const engine2 = new ResilientStoryEngine({
+      disclosedService: GEMINI,
       apiBaseUrl: 'https://api.example.com/prod',
       fetchImpl: malformedFetch as unknown as typeof fetch,
       simulatorDelayMs: 0,
@@ -171,6 +175,7 @@ describe('Conversation Memory & Context Continuity', () => {
         })
     );
     const timeoutEngine = new ResilientStoryEngine({
+      disclosedService: GEMINI,
       apiBaseUrl: 'https://api.example.com/prod',
       timeoutMs: 25,
       fetchImpl: hangingFetch as unknown as typeof fetch,
