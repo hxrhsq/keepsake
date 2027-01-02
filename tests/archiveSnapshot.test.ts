@@ -171,6 +171,33 @@ describe('a card that comes back from the archive', () => {
     expect(textOf(buildSnapshot(replaced))).not.toContain('zeppelin');
   });
 
+  it('brings along answers given on the other device', () => {
+    const more = [...MESSAGES, msg('o3', 'object', 'And now?'), msg('u3', 'person', 'You sit on my desk.')];
+    const elsewhere = storyWith([], {
+      conversation: more,
+      ownerStatements: settleStatements({ messages: more, note: NOTE }, []),
+    });
+    const replaced = asReplacementFor(storyWith([]), restoreStory(buildSnapshot(elsewhere), 'story-1', null));
+    expect(replaced.conversation.map((m) => m.id)).toEqual(['o1', 'u1', 'o2', 'u2', 'u3']);
+    expect(replaced.ownerStatements).toEqual(elsewhere.ownerStatements);
+  });
+
+  it('puts a rewording that became two sentences back on the one it came from', () => {
+    const elsewhere = storyWith(choose(LEFT_OUT, 'It rained', 'edit', 'It rained a little. Then the sun came out.'));
+    const replaced = asReplacementFor(storyWith([]), restoreStory(buildSnapshot(elsewhere), 'story-1', null));
+    expect(replaced.ownerChoices?.map((c) => [c.original, c.action, c.edited])).toEqual([
+      ['It smells of zeppelin oil.', 'leave-out', undefined],
+      ['He hid a zeppelin ticket in the case.', 'leave-out', undefined],
+      ['It rained all day.', 'edit', 'It rained a little. Then the sun came out.'],
+    ]);
+  });
+
+  it('never drops a rewording that shares no word with the original', () => {
+    const elsewhere = storyWith(choose([], 'It rained', 'edit', 'The sun shone.'));
+    const replaced = asReplacementFor(storyWith([]), restoreStory(buildSnapshot(elsewhere), 'story-1', null));
+    expect(replaced.ownerStatements?.map((x) => x.text)).toEqual(elsewhere.ownerStatements?.map((x) => x.text));
+  });
+
   it('keeps the archive version as it is when this browser has no interview either', () => {
     const back = restoreStory(buildSnapshot(storyWith(LEFT_OUT)), 'story-1', null);
     expect(rejoinInterview(back, back)).toBe(back);

@@ -24,6 +24,13 @@ export function keptStatements(story: KeepsakeStory): OwnerStatement[] | null {
 
 const squash = (text: string) => text.replace(/\s+/g, ' ').trim();
 
+/** How many words of four letters or more two sentences share. */
+function sharedWords(a: string, b: string): number {
+  const words = (text: string) => new Set(text.toLowerCase().match(/[\p{L}\p{N}]{4,}/gu) ?? []);
+  const other = words(b);
+  return [...words(a)].filter((word) => other.has(word)).length;
+}
+
 /** Joins sentences so that reading them again finds the same ones. */
 function joinSentences(statements: OwnerStatement[]): string {
   return statements.reduce((all, { text }) => {
@@ -134,45 +141,55 @@ export function hasOnlyKeptSentences(story: KeepsakeStory): boolean {
  * no longer has becomes a left-out choice here: another device took it out on purpose.
  */
 export function rejoinInterview(browserCopy: KeepsakeStory, archived: KeepsakeStory): KeepsakeStory {
-  const interview = browserCopy.conversation ?? [];
-  if (!archived.ownerStatements || !interview.some((m) => m.sender === 'object')) return archived;
+  const here = browserCopy.conversation ?? [];
+  if (!archived.ownerStatements || !here.some((m) => m.sender === 'object')) return archived;
 
-  const waiting = [...archived.ownerStatements];
-  const takeAll = (test: (s: OwnerStatement) => boolean): OwnerStatement[] => {
-    const taken = waiting.filter(test);
-    for (const s of taken) waiting.splice(waiting.indexOf(s), 1);
-    return taken;
-  };
+  // Answers given on the other device come after the ones given here.
+  const interview = [...here, ...archived.conversation.filter((m) => !here.some((h) => h.id === m.id))];
   const ownerNote = browserCopy.ownerNote ?? archived.ownerNote;
   const said = listOwnerStatements(interview, ownerNote);
-  const sameHere = new Map(
-    said.flatMap((s) => {
-      const at = waiting.findIndex((w) => w.source !== 'edited' && w.messageId === s.messageId && w.text === s.text);
-      return at < 0 ? [] : [[s, waiting.splice(at, 1)[0]] as const];
-    })
-  );
+  const waiting = [...archived.ownerStatements];
+  const sameHere = new Map<OwnerStatement, OwnerStatement>();
+  for (const s of said) {
+    const at = waiting.findIndex((w) => w.source !== 'edited' && w.messageId === s.messageId && w.text === s.text);
+    if (at >= 0) sameHere.set(s, waiting.splice(at, 1)[0]);
+  }
+
+  // The archive doesn't say which sentence was reworded, since the old wording isn't there. So
+  // look for the same change made here, then for shared words. Otherwise it goes with the
+  // reworded sentence before it. The owner sees both wordings side by side on "Before we write".
+  const rewordedHere = new Map<OwnerStatement, OwnerStatement[]>();
+  let last: OwnerStatement | undefined;
+  for (const w of waiting.filter((s) => s.source === 'edited')) {
+    const open = said.filter((s) => s.messageId === w.messageId && !sameHere.has(s));
+    const sameChange = open.find((s) => {
+      const choice = browserCopy.ownerChoices?.find((c) => c.messageId === s.messageId && c.original === s.text);
+      return squash(choice?.edited ?? '').includes(squash(w.text));
+    });
+    const score = (s: OwnerStatement) => sharedWords(s.text, w.text);
+    const closest = open.reduce<OwnerStatement | undefined>((best, s) => (score(s) > (best ? score(best) : 0) ? s : best), undefined);
+    const target = sameChange ?? closest ?? (last && open.includes(last) ? last : open.find((s) => !rewordedHere.has(s)));
+    if (!target) continue;
+    rewordedHere.set(target, [...(rewordedHere.get(target) ?? []), w]);
+    waiting.splice(waiting.indexOf(w), 1);
+    last = target;
+  }
 
   const settled: OwnerStatement[] = [];
   const choices: OwnerChoice[] = [];
   for (const s of said) {
     const same = sameHere.get(s);
+    const reworded = rewordedHere.get(s);
+    const choice = { statementId: s.id, messageId: s.messageId, original: s.text };
     if (same) {
       settled.push({ ...same, id: s.id });
-      continue;
-    }
-    const choice = { statementId: s.id, messageId: s.messageId, original: s.text };
-    const wording = browserCopy.ownerChoices?.find((c) => c.messageId === s.messageId && c.original === s.text)?.edited;
-    // The same new wording as here, or else whatever was reworded in this answer on the other device.
-    const reworded =
-      (wording && takeAll((w) => w.messageId === s.messageId && w.source === 'edited' && squash(wording).includes(squash(w.text)))) || [];
-    if (reworded.length === 0) reworded.push(...takeAll((w) => w.messageId === s.messageId && w.source === 'edited'));
-    if (reworded.length === 0) {
+    } else if (reworded) {
+      const edited = joinSentences(reworded);
+      settled.push({ ...reworded[0], id: s.id, text: edited });
+      choices.push({ ...choice, action: 'edit', edited });
+    } else {
       choices.push({ ...choice, action: 'leave-out' });
-      continue;
     }
-    const edited = joinSentences(reworded);
-    settled.push({ ...reworded[0], id: s.id, text: edited });
-    choices.push({ ...choice, action: 'edit', edited });
   }
 
   return {
