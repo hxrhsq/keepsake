@@ -1,7 +1,7 @@
 /**
  * Puts the owner's own words next to each sentence of a story card.
  *
- * It shows what to compare and never decides that a sentence is right (see ownerWords.ts).
+ * It shows what to compare and never judges whether a sentence is right (see ownerWords.ts).
  * Worked out again each time a card is shown, so stories saved earlier work unchanged.
  */
 
@@ -10,8 +10,6 @@ import { STOPWORDS, normalizeForEvidence } from './evidence';
 import {
   closestStatement,
   listOwnerStatements,
-  namesSeveralPeople,
-  type CheckReason,
   type ClosestStatement,
   type OwnerStatement,
 } from './ownerWords';
@@ -22,8 +20,6 @@ export interface TracedSentence {
   /** The quote to show: the owner's words, or the photo detail when `photo` is set. */
   closest: ClosestStatement | null;
   photo?: PhotoObservation;
-  /** True when the owner should be asked to check this sentence. */
-  needsCheck: boolean;
   /** The line only names the object, so there is nothing to compare. */
   isObjectName: boolean;
 }
@@ -35,40 +31,23 @@ export interface TracedBlock {
 
 export interface TracedStory {
   blocks: TracedBlock[];
-  checkCount: number;
-  editedCount: number;
   hasConversation: boolean;
   /** The card was edited before Keepsake kept the earlier text, so those edits cannot be told apart. */
   hasUnknownEdits: boolean;
 }
 
-interface TraceOptions {
-  /** Compare with this message only. Used by the example card, whose lines name their message. */
-  messageId?: string;
-  /** What the sentence before this one was compared with; null if it was edited or had no quote. */
-  previous?: ClosestStatement | null;
-}
-
-const PRONOUN = /\b(?:he|him|his|she|her|hers|they|them|their)\b/i;
-
-/** Returns a function that compares one sentence at a time. */
-export function createSentenceTracer(story: KeepsakeStory): (sentence: string, options?: TraceOptions) => TracedSentence {
+/**
+ * Returns a function that compares one sentence at a time, with every statement or only with
+ * those of one message. The example card names a message for each line.
+ */
+export function createSentenceTracer(story: KeepsakeStory): (sentence: string, messageId?: string) => TracedSentence {
   const objectName = story.textBeforeEdits?.objectName || story.objectName || '';
-  const everySentence = listOwnerStatements(story.conversation ?? []);
-  const isSettled = story.ownerStatements !== undefined;
-  const statements = story.ownerStatements ?? everySentence;
-  const hasSeveralPeople = namesSeveralPeople([...everySentence, ...statements]);
-  const position = new Map(everySentence.map((s, i) => [s.id, i]));
-  /** The story goes from one quote to the next as the owner did, so "she" is still the same person. */
-  const follows = (current: ClosestStatement, previous: ClosestStatement | null) => {
-    const [now, before] = [position.get(current.statement.id), position.get(previous?.statement.id ?? '')];
-    return now !== undefined && before !== undefined && (now === before || now === before + 1);
-  };
+  const statements = story.ownerStatements ?? listOwnerStatements(story.conversation ?? []);
   const photos = (story.photoObservations ?? []).filter((p) => p.status !== 'dismissed' && p.detail?.trim());
   const photoStatements = photos.map((p): OwnerStatement => ({ id: p.id, source: 'note', text: p.detail, reasons: [] }));
   const nameOnly = (text: string) => normalizeForEvidence(text).replace(/^(?:a|an|the|my|this)\s+/, '');
 
-  return (sentence, { messageId, previous = null } = {}) => {
+  return (sentence, messageId) => {
     const make = (
       kind: StorySentenceTrace['kind'],
       closest: ClosestStatement | null,
@@ -81,19 +60,17 @@ export function createSentenceTracer(story: KeepsakeStory): (sentence: string, o
         kind,
       },
       closest,
-      needsCheck: !closest || closest.reasons.length > 0,
       isObjectName: false,
       ...rest,
     });
 
     if (nameOnly(sentence) && nameOnly(sentence) === nameOnly(objectName)) {
-      return make('unsupported', null, { needsCheck: false, isObjectName: true });
+      return make('unsupported', null, { isObjectName: true });
     }
     const own = closestStatement(
       sentence,
       messageId ? statements.filter((s) => s.messageId === messageId) : statements,
-      objectName,
-      { isSettled }
+      objectName
     );
     if (!own || own.newWords.length > 0) {
       const seen = closestStatement(sentence, photoStatements, objectName);
@@ -101,9 +78,6 @@ export function createSentenceTracer(story: KeepsakeStory): (sentence: string, o
       if (seen && seen.newWords.every((word) => STOPWORDS.has(word))) {
         return make('photo', seen, { photo: photos.find((p) => p.id === seen.statement.id) });
       }
-    }
-    if (own && hasSeveralPeople && PRONOUN.test(sentence) && !own.reasons.includes('several') && !follows(own, previous)) {
-      return make('said', { ...own, reasons: [...own.reasons, 'several' satisfies CheckReason] });
     }
     return make(own ? 'said' : 'unsupported', own);
   };
@@ -154,33 +128,23 @@ export function traceStory(story: KeepsakeStory): TracedStory {
     : new Set<number>();
 
   let index = -1;
-  let previous: ClosestStatement | null = null;
   const blocks = texts
     .map(({ kind, text, messageId }): TracedBlock => ({
       kind,
       sentences: allSentences(text).map((sentence) => {
         index++;
-        if (!edited.has(index)) {
-          const traced = trace(sentence, { messageId, previous });
-          previous = traced.closest;
-          return traced;
-        }
-        previous = null;
+        if (!edited.has(index)) return trace(sentence, messageId);
         return {
           trace: { sentence, sourceMessageIds: [], photoObservationIds: [], kind: 'edited' },
           closest: null,
-          needsCheck: false,
           isObjectName: false,
         };
       }),
     }))
     .filter((block) => block.sentences.length > 0);
 
-  const all = blocks.flatMap((block) => block.sentences);
   return {
     blocks,
-    checkCount: all.filter((s) => s.needsCheck).length,
-    editedCount: edited.size,
     hasConversation: Boolean(story.ownerStatements?.length) || (story.conversation ?? []).some((m) => m.sender === 'person'),
     hasUnknownEdits: Boolean(story.hasManualEdits && (!before || before.hadEarlierEdits)),
   };

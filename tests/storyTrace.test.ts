@@ -46,9 +46,12 @@ function oldStory(turns: string[], body = '', overrides: Partial<KeepsakeStory> 
 
 const trace = (turns: string[], sentence: string, overrides?: Partial<KeepsakeStory>) =>
   createSentenceTracer(oldStory(turns, '', overrides))(sentence);
-/** What the owner settles on the "Before we write" screen when they keep everything. */
-const keepAll = (turns: string[]) => ({ ownerStatements: listOwnerStatements(conversation(...turns)) });
 const reasons = (...turns: string[]) => listOwnerStatements(conversation(...turns)).map((s) => s.reasons);
+/** Would this sentence get a reason to check it, or no quote at all? */
+const isFlagged = (said: string[], sentence: string, objectName = 'Old Camera') => {
+  const closest = closestStatement(sentence, listOwnerStatements(conversation(...said)), objectName);
+  return !closest || closest.reasons.length > 0;
+};
 const all = (story: KeepsakeStory) => traceStory(story).blocks.flatMap((b) => b.sentences);
 
 describe('splitStorySentences', () => {
@@ -149,6 +152,12 @@ describe('closestStatement', () => {
     expect(closestStatement('Mom bought it in Maine and I keep it upstairs.', list, 'Camera')?.reasons).toContain('several-quotes');
   });
 
+  it('returns the whole statement, with the "never" that changes it', () => {
+    const found = closest('I looked everywhere. I never said I lost it.', 'I lost it.');
+    expect(found?.statement.text).toBe('I never said I lost it.');
+    expect(found?.reasons).toContain('negation');
+  });
+
   it('highlights the part that was used', () => {
     expect(marked('My dad gave you to me when I graduated.', 'My dad gave it to me.')).toEqual(['My dad gave you to me']);
   });
@@ -160,7 +169,7 @@ describe('closestStatement', () => {
   });
 });
 
-describe('a false or doubtful sentence always says "Please check"', () => {
+describe('a false or doubtful sentence always gets a reason, or no quote', () => {
   const styled: TraceCase[] = CONVERSATION_SCENARIOS.flatMap((scenario) =>
     MODEL_STYLE_STORIES[scenario.id].map((s) => ({ ...s, said: scenario.userTurns }))
   );
@@ -173,126 +182,28 @@ describe('a false or doubtful sentence always says "Please check"', () => {
     ['written to get past the finished checks', HELD_OUT_CASES],
   ])('%s', (_name, cases) => {
     it.each(cases)('$said -> $sentence', ({ said, sentence }) => {
-      expect(trace(said, sentence).needsCheck).toBe(true);
-      expect(trace(said, sentence, keepAll(said)).needsCheck).toBe(true);
+      expect(isFlagged(said, sentence)).toBe(true);
     });
   });
 });
 
-it.each(KNOWN_GAPS)('known gap: $said -> $sentence has a quote but no "Please check"', ({ said, sentence }) => {
-  expect(trace(said, sentence)).toMatchObject({ needsCheck: false, closest: { statement: { text: said[0] } } });
+it.each(KNOWN_GAPS)('known gap: $said -> $sentence gets no reason', ({ said, sentence }) => {
+  expect(isFlagged(said, sentence)).toBe(false);
 });
 
-describe('once the owner has settled their statements', () => {
-  const settled = (said: string[], sentence: string) => trace(said, sentence, keepAll(said));
-
-  it('a whole statement with its own doubt or denial needs no check', () => {
-    expect(settled(['I think Mom bought it in Maine.'], 'I think Mom bought it in Maine.').needsCheck).toBe(false);
-    expect(settled(['My dad never gave me this camera.'], 'My dad never gave me this camera.').needsCheck).toBe(false);
-    expect(settled(['My dad gave you to me.'], 'My dad gave me this camera.').needsCheck).toBe(false);
-  });
-
-  it('losing the doubt, part of the statement, or the question mark does', () => {
-    expect(settled(['I think Mom bought it in Maine.'], 'Mom bought it in Maine.').needsCheck).toBe(true);
-    expect(settled(['Mom was happy until I broke it.'], 'Mom was happy.').needsCheck).toBe(true);
-    expect(settled(['It was from my dad?'], 'It was from my dad.').needsCheck).toBe(true);
-  });
-
-  it('a doubt the owner left out no longer counts, one they kept still does', () => {
-    const turns = ['Mom bought it in Portland.', "I'm not sure, though."];
-    const [first] = listOwnerStatements(conversation(...turns));
-    expect(settled(turns, 'Mom bought it in Portland.').needsCheck).toBe(true);
-    expect(trace(turns, 'Mom bought it in Portland.', { ownerStatements: [first] }).needsCheck).toBe(false);
-  });
-
-  it('"she" needs a check when the story no longer follows the owner’s order', () => {
-    const turns = ['Mom sold it.', 'Rose came by. She cried.'];
-    const story = (body: string) => all(oldStory(turns, body, keepAll(turns))).map((t) => t.needsCheck);
-    expect(story('Rose came by. She cried.')).toEqual([false, false]);
-    expect(story('Mom sold it. She cried.')).toEqual([false, true]);
-  });
-});
-
-describe('the price: truthful sentences that say "Please check" anyway', () => {
-  const describeResult = (s: ReturnType<typeof trace>) =>
-    `${s.needsCheck ? 'check' : 'quote'} ${s.trace.sentence} [${s.closest?.reasons ?? 'no quote'}]`;
-
-  const localStories = async (isSettled: boolean) => {
-    const results: string[] = [];
-    for (const scenario of CONVERSATION_SCENARIOS) {
-      const messages = conversation(...scenario.userTurns);
-      const { data } = await new ContextualSimulatedEngine(0).synthesizeStory({ object: scenario.object, messages });
-      const story = { ...data, id: 's', createdAt: '', updatedAt: '', ...(isSettled ? keepAll(scenario.userTurns) : {}) };
-      results.push(...all(story).filter((t) => !t.isObjectName).map(describeResult));
-    }
-    return results;
-  };
-  const modelStyle = (isSettled: boolean) =>
-    CONVERSATION_SCENARIOS.flatMap((scenario) =>
-      MODEL_STYLE_STORIES[scenario.id]
-        .filter((s) => s.expected !== 'none')
-        .map(({ sentence }) =>
-          describeResult(
-            trace(scenario.userTurns, sentence, {
-              objectName: scenario.object.name,
-              ...(isSettled ? keepAll(scenario.userTurns) : {}),
-            })
-          )
-        )
-    );
-  const marked = (results: string[]) => `${results.filter((r) => r.startsWith('check')).length} of ${results.length}`;
-
-  it('on the stories the local engine writes for the three reference conversations', async () => {
-    expect(marked(await localStories(false))).toBe('11 of 17');
-    expect(marked(await localStories(true))).toBe('7 of 17');
-    expect(await localStories(true)).toMatchInlineSnapshot(`
-      [
-        "check Remembered with my dad and my best friend. [new-words]",
-        "check Tied to California and Big Sur. [new-words]",
-        "quote My dad gave this old film camera to me when I graduated from college. []",
-        "quote He said I should start documenting my own adventures. []",
-        "quote I took it on a road trip across California with my best friend. []",
-        "quote We stopped in Big Sur and I took a photo of her laughing on the hood of the car. []",
-        "check Remembered with my grandfather. [new-words]",
-        "check In 2019. [negation,reordered]",
-        "quote It belonged to my grandfather. []",
-        "quote He passed away in 2019. []",
-        "quote He wound it every morning before breakfast, never missed a day. []",
-        "quote I keep it in the top drawer of my desk and wear it on his birthday. []",
-        "check Remembered with my roommate Jess. [new-words]",
-        "check Tied to Seattle. [several,negation,correction,new-words]",
-        "check I think I got it in Seattle, maybe around 2015, but I'm not sure. [doubt,negation,correction,new-words,several-quotes]",
-        "quote My roommate Jess gave it to me. []",
-        "quote It sits by the kettle in my kitchen now. []",
-      ]
-    `);
-  });
-
-  it('on truthful model-style sentences', () => {
-    expect(marked(modelStyle(false))).toBe('15 of 17');
-    expect(marked(modelStyle(true))).toBe('14 of 17');
-    expect(modelStyle(true)).toMatchInlineSnapshot(`
-      [
-        "quote My dad gave me this old film camera when I graduated from college. []",
-        "check When I graduated from college, my dad gave me this camera. [reordered]",
-        "check This camera was a gift from my father. [no quote]",
-        "check He told me to start documenting my own adventures. [doubt,several,new-words]",
-        "quote I took it on a road trip across California with my best friend. []",
-        "check We stopped in Big Sur, where I photographed her laughing on the hood of the car. [several,new-words]",
-        "check I took a photo of my best friend laughing on the hood of the car. [new-words,several-quotes]",
-        "check This wristwatch belonged to my grandfather, who passed away in 2019. [negation,new-words,several-quotes]",
-        "check My grandfather died in 2019. [no quote]",
-        "check My grandfather wound it every morning before breakfast and never missed a day. [negation,new-words,several-quotes]",
-        "check Every morning before breakfast, he wound it. [negation,reordered]",
-        "check Now I keep it in the top drawer of my desk. [new-words]",
-        "check I wear it on his birthday. [reordered]",
-        "quote My roommate Jess gave it to me. []",
-        "check This mug was given to me by my roommate Jess. [new-words]",
-        "check I think I got it in Seattle, maybe around 2015. [doubt,negation,correction,new-words,several-quotes]",
-        "check It now sits by the kettle in my kitchen. [new-words]",
-      ]
-    `);
-  });
+it('truthful sentences that get a reason too: why the card shows no mark', async () => {
+  const local: boolean[] = [];
+  const modelStyle: boolean[] = [];
+  for (const scenario of CONVERSATION_SCENARIOS) {
+    const messages = conversation(...scenario.userTurns);
+    const { data } = await new ContextualSimulatedEngine(0).synthesizeStory({ object: scenario.object, messages });
+    const written = all({ ...data, id: 's', createdAt: '', updatedAt: '' }).filter((s) => !s.isObjectName);
+    local.push(...written.map((s) => isFlagged(scenario.userTurns, s.trace.sentence, scenario.object.name)));
+    const truthful = MODEL_STYLE_STORIES[scenario.id].filter((s) => s.expected !== 'none');
+    modelStyle.push(...truthful.map((s) => isFlagged(scenario.userTurns, s.sentence, scenario.object.name)));
+  }
+  const count = (flags: boolean[]) => `${flags.filter(Boolean).length} of ${flags.length}`;
+  expect([count(local), count(modelStyle)]).toEqual(['11 of 17', '15 of 17']);
 });
 
 describe('cards', () => {
@@ -318,16 +229,16 @@ describe('cards', () => {
     expect(kinds(edit('Dad sold it. Mom bought it.', story)).filter((k) => k === 'edited')).toHaveLength(1);
   });
 
-  it('asks to check "she" when the sentence before it was changed', () => {
+  it('keeps the quote of an unchanged sentence after a changed one', () => {
     const story = oldStory(['Rose bought it. She took it to school. Mom sold it.'], 'Rose bought it. She took it to school.');
     const [first, second] = all(edit('Mom sold it. She took it to school.', story));
     expect(first.trace.kind).toBe('edited');
-    expect(second.needsCheck).toBe(true);
+    expect(second.closest?.statement.text).toBe('She took it to school.');
   });
 
   it('survives an old card without a body, also after its first edit', () => {
     const bare = { ...original, body: undefined, conversation: undefined } as unknown as KeepsakeStory;
-    expect(traceStory(bare)).toMatchObject({ blocks: [], checkCount: 0, hasConversation: false });
+    expect(traceStory(bare)).toMatchObject({ blocks: [], hasConversation: false });
     expect(kinds(edit('Mom bought it.', bare))).toEqual(['edited']);
   });
 
@@ -356,7 +267,7 @@ describe('cards', () => {
     const story = oldStory(['Rose bought you in 1962.', 'Mom bought you.'], '', {
       provenanceLines: [{ label: 'Interview', text: 'Rose bought the camera in 1962.', sourceMessageId: 'u2' }],
     });
-    expect(all(story)[0].needsCheck).toBe(true);
+    expect(all(story)[0].trace.sourceMessageIds).not.toContain('u1');
   });
 });
 
@@ -368,12 +279,12 @@ describe('photo details', () => {
 
   it.each(['seen', 'confirmed'] as const)('labels a %s detail as coming from the photo', (status) => {
     const result = trace(turns, 'The strap is cracked.', photo('The strap is cracked', status));
-    expect(result).toMatchObject({ trace: { kind: 'photo', photoObservationIds: ['p1'], sourceMessageIds: [] }, needsCheck: false });
+    expect(result).toMatchObject({ trace: { kind: 'photo', photoObservationIds: ['p1'], sourceMessageIds: [] } });
   });
 
-  it('asks to check when the words are put together differently', () => {
+  it('shows the whole detail, so a wrong combination can be seen', () => {
     const result = trace([], 'The red strap is cracked.', photo('A cracked buckle and a red strap', 'seen'));
-    expect(result).toMatchObject({ trace: { kind: 'photo' }, needsCheck: true });
+    expect(result).toMatchObject({ trace: { kind: 'photo' }, closest: { statement: { text: 'A cracked buckle and a red strap' } } });
   });
 
   it('never uses a dismissed detail', () => {

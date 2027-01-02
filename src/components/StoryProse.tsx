@@ -1,7 +1,6 @@
 import { Fragment, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Quote, X } from 'lucide-react';
-import { STOPWORDS } from '../services/evidence';
-import type { CheckReason, ClosestStatement } from '../services/ownerWords';
+import type { ClosestStatement } from '../services/ownerWords';
 import type { TracedSentence, TracedStory } from '../services/storyTrace';
 import './StoryProse.css';
 
@@ -47,12 +46,6 @@ export function StoryProse({ traced, isDemo, onEditCard }: StoryProseProps) {
   const renderSentence = (sentence: TracedSentence, key: string) => {
     const isOpen = openKey === key;
     const { kind } = sentence.trace;
-    const look = sentence.needsCheck ? 'check' : kind === 'edited' || sentence.isObjectName ? 'quiet' : 'quoted';
-    const hints = [
-      sentence.needsCheck && `${baseId}-check`,
-      kind === 'edited' && `${baseId}-edited`,
-      kind === 'photo' && `${baseId}-photo`,
-    ].filter(Boolean);
     return (
       <Fragment key={key}>
         <span
@@ -62,10 +55,10 @@ export function StoryProse({ traced, isDemo, onEditCard }: StoryProseProps) {
           }}
           role="button"
           tabIndex={0}
-          className={`story-sentence story-sentence-${look}`}
+          className="story-sentence"
           aria-expanded={isOpen}
           aria-controls={isOpen ? `${baseId}-note` : undefined}
-          aria-describedby={hints.join(' ') || undefined}
+          aria-describedby={kind === 'edited' || kind === 'photo' ? `${baseId}-${kind}` : undefined}
           onClick={() => {
             // Selecting text with the mouse is not a request to open the note.
             if (window.getSelection()?.isCollapsed === false) return;
@@ -112,9 +105,6 @@ export function StoryProse({ traced, isDemo, onEditCard }: StoryProseProps) {
           </span>
         </p>
       )}
-      <span id={`${baseId}-check`} hidden>
-        Please check
-      </span>
       <span id={`${baseId}-edited`} hidden>
         Edited by you
       </span>
@@ -132,29 +122,6 @@ export function StoryProse({ traced, isDemo, onEditCard }: StoryProseProps) {
       ))}
     </div>
   );
-}
-
-/** Most useful explanation first. */
-const EXPLANATIONS: Array<[CheckReason, string]> = [
-  ['correction', 'You corrected something here or later on.'],
-  ['doubt', 'You may have been unsure, or repeating what someone else said or thought.'],
-  ['negation', 'A word such as “not” or “only” nearby may change the meaning.'],
-  ['several-quotes', 'This sentence joins things you said separately.'],
-  ['new-words', 'It is worded differently from the quote.'],
-  ['reordered', 'The words are in a different order, or some are left out.'],
-  ['several', 'More than one person, place or number could be meant.'],
-];
-
-function explainCheck(closest: ClosestStatement): string {
-  const newWords = closest.newWords.filter((word) => !STOPWORDS.has(word)).slice(0, 4);
-  return EXPLANATIONS.filter(([reason]) => closest.reasons.includes(reason))
-    .slice(0, 2)
-    .map(([reason, text]) =>
-      reason === 'new-words' && newWords.length > 0
-        ? `The quote doesn’t have ${newWords.map((word) => `“${word}”`).join(', ')}.`
-        : text
-    )
-    .join(' ');
 }
 
 interface SourceNoteProps {
@@ -178,27 +145,28 @@ function SourceNote({
   onClose,
   onEditCard,
 }: SourceNoteProps) {
-  const { closest, photo, needsCheck, isObjectName } = sentence;
+  const { closest, photo, isObjectName } = sentence;
   const isEdited = sentence.trace.kind === 'edited';
   const source = closest?.statement.source;
+  const isMissing = !closest && !isEdited && !isObjectName;
   const heading = photo
     ? 'Seen in the photo'
     : closest
       ? isDemo
-        ? 'From the sample conversation'
+        ? 'The closest thing in the sample conversation'
         : source === 'edited'
-          ? 'You said, edited by you'
+          ? 'The closest thing you said, edited by you'
           : source === 'note'
-            ? 'From your note'
-            : 'You said'
+            ? 'The closest thing in your note'
+            : 'The closest thing you said'
       : isEdited
         ? 'Edited by you'
         : isObjectName
           ? 'The object’s name'
-          : 'Please check';
+          : 'Nothing found';
 
   return (
-    <aside ref={noteRef} id={id} className={`source-note${needsCheck ? ' source-note-check' : ''}`} aria-label={heading}>
+    <aside ref={noteRef} id={id} className={`source-note${isMissing ? ' source-note-missing' : ''}`} aria-label={heading}>
       <div className="source-note-heading">{heading}</div>
 
       {closest && (
@@ -214,23 +182,17 @@ function SourceNote({
       {isEdited && <p>You changed this sentence, so there is no quote to compare it with.</p>}
       {isObjectName && <p>This line only names the object, so there is nothing to compare.</p>}
 
-      {needsCheck && (
+      {isMissing && (
         <p>
-          {closest ? (
-            <>
-              <strong>Please check.</strong> {explainCheck(closest)}
-            </>
-          ) : hasConversation ? (
-            'We couldn’t find this in what you said. Please check it.'
-          ) : (
-            'This card has no saved conversation to compare with.'
-          )}
+          {hasConversation
+            ? 'We couldn’t find this in what you said.'
+            : 'This card has no saved conversation to compare with.'}
         </p>
       )}
       {mayBeEarlierEdit && !isEdited && !isObjectName && (
         <p className="source-note-remark">You edited this card before, so these may be your own words.</p>
       )}
-      {needsCheck && !isDemo && (
+      {isMissing && !isDemo && (
         <button type="button" className="source-note-edit" onClick={onEditCard}>
           Edit this card
         </button>
@@ -243,8 +205,11 @@ function SourceNote({
   );
 }
 
+/** The whole statement, with the words the sentence shares with it marked. */
 function HighlightedText({ closest }: { closest: ClosestStatement }) {
   const { text } = closest.statement;
+  // Marking "I lost it" in "I never said I lost it" would draw the eye away from the "never".
+  if (closest.reasons.some((reason) => /^(?:doubt|negation|correction)$/.test(reason))) return text;
   let position = 0;
   return (
     <>

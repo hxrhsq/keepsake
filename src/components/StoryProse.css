@@ -32,14 +32,6 @@
   transition: background-color var(--transition-soft);
 }
 
-.story-sentence-check {
-  text-decoration: underline dashed 1.5px var(--accent-terracotta);
-}
-
-.story-sentence-quiet {
-  text-decoration-color: rgba(56, 46, 37, 0.2);
-}
-
 @media (hover: hover) {
   .story-sentence:hover {
     background-color: var(--bg-linen);
@@ -73,7 +65,7 @@
   animation: source-note-in 200ms ease-out;
 }
 
-.source-note-check {
+.source-note-missing {
   border-left-color: var(--accent-terracotta);
 }
 
@@ -103,8 +95,7 @@
   color: var(--accent-olive);
 }
 
-.source-note-check .source-note-heading,
-.source-note strong {
+.source-note-missing .source-note-heading {
   color: var(--accent-terracotta);
 }
 
@@ -113,7 +104,7 @@
   font-family: var(--font-serif);
   font-size: 1.05rem;
   line-height: 1.6;
-  color: var(--ink-secondary);
+  color: var(--ink-primary);
   overflow-wrap: anywhere;
 }
 
