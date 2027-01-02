@@ -140,7 +140,7 @@ export function ConversationPage({
             title={
               userTurnCount === 0
                 ? 'Share at least one answer before compiling your story card'
-                : 'Compile confirmed details into an archival story card'
+                : 'Compile your answers into an archival story card'
             }
           >
             <Feather size={15} />
@@ -203,8 +203,8 @@ export function ConversationPage({
 
         <p className="rail-truth-note">
           {photoDetails.length > 0
-            ? 'Your story uses only what you say here. Photo details stay separate and labelled.'
-            : 'Only details you confirm here will be included—nothing is invented.'}
+            ? 'Your card is built from what you say here, with photo details kept separate. You can check every line before you keep it.'
+            : 'Your card is built from what you say here. You can check every line before you keep it.'}
         </p>
 
         <div className="mode-indicator-row" aria-label="Story engine status">
@@ -258,7 +258,7 @@ export function ConversationPage({
               </h2>
               <p className="photo-panel-text">
                 An AI noticed these. They are not your words. Mark anything
-                it got wrong and it will not be used.
+                it got wrong to remove it.
               </p>
               <ul className="photo-detail-list">
                 {photoDetails.map((o) => (
