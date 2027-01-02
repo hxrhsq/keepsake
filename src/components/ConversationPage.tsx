@@ -1,16 +1,22 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, BookOpen, Feather, Send } from 'lucide-react';
+import { ArrowLeft, BookOpen, Eye, Feather, Send } from 'lucide-react';
 import type {
   ConversationMessage,
   EngineExecutionMode,
   KeepsakeObject,
 } from '../types/keepsake';
+import { usablePhotoObservations } from '../services/photoObservations';
 
 interface ConversationPageProps {
   object: KeepsakeObject;
   messages: ConversationMessage[];
   isObjectThinking: boolean;
   isSynthesizing: boolean;
+  isLookingAtPhoto: boolean;
+  /** Set while the user must first be told who receives the photo. */
+  photoNoticeProcessor: string | null;
+  onAnswerPhotoNotice: (usePhoto: boolean) => void;
+  onReviewPhotoDetail: (id: string, status: 'confirmed' | 'dismissed') => void;
   activeEngineMode: EngineExecutionMode;
   calmNotice: string | null;
   hasExistingDraft: boolean;
@@ -38,6 +44,10 @@ export function ConversationPage({
   messages,
   isObjectThinking,
   isSynthesizing,
+  isLookingAtPhoto,
+  photoNoticeProcessor,
+  onAnswerPhotoNotice,
+  onReviewPhotoDetail,
   activeEngineMode,
   calmNotice,
   hasExistingDraft,
@@ -54,6 +64,9 @@ export function ConversationPage({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const userTurnCount = messages.filter((m) => m.sender === 'person').length;
+  const photoDetails = usablePhotoObservations(object.photoObservations);
+  const isComposerDisabled =
+    isObjectThinking || isSynthesizing || photoNoticeProcessor !== null;
   const canGenerateStory = userTurnCount >= 1 && !isObjectThinking && !isSynthesizing;
 
   useEffect(() => {
@@ -63,7 +76,7 @@ export function ConversationPage({
   const handleSend = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     const trimmed = draftInput.trim();
-    if (!trimmed || isObjectThinking || isSynthesizing) return;
+    if (!trimmed || isComposerDisabled) return;
     setDraftInput('');
     onSendMessage(trimmed);
     setTimeout(() => textareaRef.current?.focus(), 20);
@@ -186,7 +199,9 @@ export function ConversationPage({
         )}
 
         <p className="rail-truth-note">
-          Only details you confirm here will be included—nothing is invented.
+          {photoDetails.length > 0
+            ? 'Your story uses only what you say here. Photo details stay separate and labelled.'
+            : 'Only details you confirm here will be included—nothing is invented.'}
         </p>
 
         <div className="mode-indicator-row" aria-label="Story engine status">
@@ -200,6 +215,79 @@ export function ConversationPage({
 
       <section className="dialogue-sheet" aria-label={`Conversation with ${object.name}`}>
         <div className="dialogue-scroll">
+          {photoNoticeProcessor && (
+            <section className="photo-panel" aria-labelledby="photo-notice-heading">
+              <h2 id="photo-notice-heading" className="photo-panel-heading">
+                <Eye size={15} aria-hidden="true" />
+                <span>Before we start</span>
+              </h2>
+              <p className="photo-panel-text">
+                This photo will be sent to {photoNoticeProcessor}, an external AI service, so the
+                object can ask about marks and materials it sees. It is never asked to identify
+                people.
+              </p>
+              <div className="photo-panel-actions">
+                <button
+                  id="use-photo-btn"
+                  type="button"
+                  className="btn-primary"
+                  onClick={() => onAnswerPhotoNotice(true)}
+                >
+                  Send photo and start
+                </button>
+                <button
+                  id="skip-photo-btn"
+                  type="button"
+                  className="btn-secondary"
+                  onClick={() => onAnswerPhotoNotice(false)}
+                >
+                  Start without the photo
+                </button>
+              </div>
+            </section>
+          )}
+
+          {photoDetails.length > 0 && (
+            <section className="photo-panel" aria-labelledby="photo-details-heading">
+              <h2 id="photo-details-heading" className="photo-panel-heading">
+                <Eye size={15} aria-hidden="true" />
+                <span>Seen in the photo</span>
+              </h2>
+              <p className="photo-panel-text">
+                An AI noticed these. They are not your words. Mark anything
+                it got wrong and it will not be used.
+              </p>
+              <ul className="photo-detail-list">
+                {photoDetails.map((o) => (
+                  <li key={o.id} className="photo-detail">
+                    <span className="photo-detail-text">{o.detail}</span>
+                    <span className="photo-detail-actions">
+                      <button
+                        type="button"
+                        className="photo-detail-btn"
+                        aria-label={`Yes, this is there: ${o.detail}`}
+                        aria-pressed={o.status === 'confirmed'}
+                        disabled={isComposerDisabled || o.status === 'confirmed'}
+                        onClick={() => onReviewPhotoDetail(o.id, 'confirmed')}
+                      >
+                        {o.status === 'confirmed' ? 'Confirmed' : "It's there"}
+                      </button>
+                      <button
+                        type="button"
+                        className="photo-detail-btn"
+                        aria-label={`Wrong, remove: ${o.detail}`}
+                        disabled={isComposerDisabled}
+                        onClick={() => onReviewPhotoDetail(o.id, 'dismissed')}
+                      >
+                        Wrong
+                      </button>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
           {messages.map((msg) => (
             <article
               key={msg.id}
@@ -216,7 +304,7 @@ export function ConversationPage({
 
           {isObjectThinking && (
             <div className="thinking-indicator" aria-live="polite">
-              {object.name} is replying...
+              {isLookingAtPhoto ? 'Looking at the photo...' : `${object.name} is replying...`}
             </div>
           )}
 
@@ -258,7 +346,7 @@ export function ConversationPage({
               value={draftInput}
               onChange={(e) => setDraftInput(e.target.value)}
               onKeyDown={handleKeyDown}
-              disabled={isObjectThinking || isSynthesizing}
+              disabled={isComposerDisabled}
               maxLength={2000}
             />
             <button
@@ -266,7 +354,7 @@ export function ConversationPage({
               type="submit"
               className="btn-primary"
               style={{ padding: '0.82rem 1.15rem', flexShrink: 0 }}
-              disabled={!draftInput.trim() || isObjectThinking || isSynthesizing}
+              disabled={!draftInput.trim() || isComposerDisabled}
               aria-label="Send answer"
             >
               <Send size={16} />

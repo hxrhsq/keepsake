@@ -5,8 +5,15 @@ import type {
   KeepsakeObject,
   ObjectArchetype,
 } from '../../src/types/keepsake';
+import { parsePhotoObservations, usablePhotoObservations } from '../../src/services/photoObservations';
+import type { PhotoMimeType } from './bedrockAdapter';
 
 export const MAX_BODY_BYTES = 64 * 1024; // 64 KB cap per request
+/** Decoded size cap for a photo sent for analysis. The browser sends about 100 to 300 KB. */
+export const MAX_ANALYSIS_PHOTO_BYTES = 512 * 1024;
+const MAX_ANALYSIS_BASE64_CHARS = Math.ceil(MAX_ANALYSIS_PHOTO_BYTES / 3) * 4;
+/** Only the photo analysis route may exceed MAX_BODY_BYTES: one base64 photo plus 4 KB of JSON. */
+export const MAX_PHOTO_BODY_BYTES = MAX_ANALYSIS_BASE64_CHARS + 4 * 1024;
 export const MAX_MESSAGES = 40;
 export const MAX_MESSAGE_CHARS = 2000;
 export const MAX_OBJECT_NAME_CHARS = 100;
@@ -55,12 +62,15 @@ export class RequestValidationError extends Error {
   }
 }
 
-export function parseAndCheckBodySize(rawBody: string | undefined | null): Record<string, unknown> {
+export function parseAndCheckBodySize(
+  rawBody: string | undefined | null,
+  maxBytes = MAX_BODY_BYTES
+): Record<string, unknown> {
   if (!rawBody || !rawBody.trim()) {
     throw new RequestValidationError('Request body is required.', 400);
   }
   const byteLength = new TextEncoder().encode(rawBody).length;
-  if (byteLength > MAX_BODY_BYTES) {
+  if (byteLength > maxBytes) {
     throw new RequestValidationError('Request payload exceeds allowed size limit.', 413);
   }
   try {
@@ -142,9 +152,60 @@ function validateMessagesField(input: unknown): ConversationMessage[] {
   return validated;
 }
 
+/**
+ * Only the interview routes may see photo details. Extraction and synthesis use
+ * validateObjectField alone, so a detail cannot be mistaken for the owner's words.
+ */
+function validateInterviewObject(input: unknown): KeepsakeObject {
+  const object = validateObjectField(input);
+  const observations = parsePhotoObservations((input as Record<string, unknown>).photoObservations);
+  return observations
+    ? { ...object, photoObservations: usablePhotoObservations(observations) }
+    : object;
+}
+
+export interface ValidatedPhotoObserveRequest {
+  objectName: string;
+  image: { mimeType: PhotoMimeType; base64: string };
+}
+
+function sniffImageType(bytes: Buffer): PhotoMimeType | null {
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+  if (bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) return 'image/png';
+  if (bytes.toString('latin1', 0, 4) === 'RIFF' && bytes.toString('latin1', 8, 12) === 'WEBP') {
+    return 'image/webp';
+  }
+  return null;
+}
+
+export function validatePhotoObserveRequest(
+  body: Record<string, unknown>
+): ValidatedPhotoObserveRequest {
+  const { name } = validateObjectField(body.object);
+  const image =
+    body.image && typeof body.image === 'object' ? (body.image as Record<string, unknown>) : {};
+  const mimeType = typeof image.mimeType === 'string' ? image.mimeType.toLowerCase() : '';
+  if (!PHOTO_TYPES.has(mimeType)) {
+    throw new RequestValidationError('Only JPEG, PNG or WebP photos can be analysed.', 415);
+  }
+  const base64 = typeof image.data === 'string' ? image.data : '';
+  if (base64.length > MAX_ANALYSIS_BASE64_CHARS) {
+    throw new RequestValidationError('Photo exceeds the allowed size for analysis.', 413);
+  }
+  const bytes = Buffer.from(base64, 'base64');
+  // Buffer ignores invalid characters, so a round trip proves the input was clean base64.
+  if (bytes.length === 0 || bytes.toString('base64') !== base64) {
+    throw new RequestValidationError('Photo data must be valid base64.', 400);
+  }
+  if (sniffImageType(bytes) !== mimeType) {
+    throw new RequestValidationError('Photo content does not match its declared type.', 415);
+  }
+  return { objectName: name, image: { mimeType: mimeType as PhotoMimeType, base64 } };
+}
+
 export function validateOpeningRequest(body: Record<string, unknown>): ValidatedOpeningRequest {
   return {
-    object: validateObjectField(body.object),
+    object: validateInterviewObject(body.object),
     language:
       typeof body.language === 'string' && body.language.trim()
         ? body.language.trim().slice(0, 40)
@@ -153,7 +214,7 @@ export function validateOpeningRequest(body: Record<string, unknown>): Validated
 }
 
 export function validateReplyRequest(body: Record<string, unknown>): ValidatedReplyRequest {
-  const object = validateObjectField(body.object);
+  const object = validateInterviewObject(body.object);
   const messages = validateMessagesField(body.messages);
   const hasPersonMessage = messages.some((m) => m.sender === 'person');
   if (!hasPersonMessage) {
@@ -287,6 +348,8 @@ export function validateStorySaveRequest(body: Record<string, unknown>): Validat
       ? s.engineMode
       : 'contextual-simulation';
 
+  const photoObservations = usablePhotoObservations(parsePhotoObservations(s.photoObservations));
+
   const story: Record<string, unknown> = {
     id: storyId,
     objectId: boundedString(s.objectId, 80, 'objectId'),
@@ -313,6 +376,7 @@ export function validateStorySaveRequest(body: Record<string, unknown>): Validat
       s.verification && typeof s.verification === 'object' && !Array.isArray(s.verification)
         ? s.verification
         : undefined,
+    photoObservations: photoObservations.length > 0 ? photoObservations : undefined,
   };
 
   return { clientId, storyId, story };

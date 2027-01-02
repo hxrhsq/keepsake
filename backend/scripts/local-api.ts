@@ -19,7 +19,7 @@ const server = createServer((req, res) => {
   let size = 0;
   req.on('data', (chunk: Buffer) => {
     size += chunk.length;
-    if (size > 256 * 1024) {
+    if (size > 1024 * 1024) {
       res.writeHead(413, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'Request body too large.' }));
       req.destroy();

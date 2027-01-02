@@ -7,9 +7,10 @@ import { SiteHeader } from './components/SiteHeader';
 import { StoryCardPage } from './components/StoryCardPage';
 import { EXAMPLE_OBJECT, EXAMPLE_STORY } from './data/exampleStory';
 import { inferArchetypeFromName, SAMPLE_OBJECTS } from './data/sampleObjects';
-import { CALM_FALLBACK_NOTICE, storyEngine } from './services/aiEngine';
+import { CALM_FALLBACK_NOTICE, hasAnalyzablePhoto, storyEngine } from './services/aiEngine';
 import { cloudStorySync } from './services/cloudSync';
 import { buildConversationMemoryState } from './services/memoryExtractor';
+import { usablePhotoObservations, withdrawDismissedDetail } from './services/photoObservations';
 import {
   deleteStoryFromCollection,
   loadSavedStories,
@@ -22,7 +23,11 @@ import type {
   EngineExecutionMode,
   KeepsakeObject,
   KeepsakeStory,
+  PhotoObservation,
 } from './types/keepsake';
+
+/** How long to wait to learn whether photos are analysed before opening without. */
+const PHOTO_STATUS_WAIT_MS = 2500;
 
 function makeId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -45,6 +50,19 @@ export function App() {
   const [calmNotice, setCalmNotice] = useState<string | null>(null);
   const [storageError, setStorageError] = useState<string | null>(null);
   const [cloudSyncActive, setCloudSyncActive] = useState(false);
+
+  // Name of the AI service that would receive a photo: undefined while asking the
+  // backend, null when photos are not analysed.
+  const [photoProcessor, setPhotoProcessor] = useState<string | null | undefined>(
+    storyEngine.configuredMode === 'live-llm' ? undefined : null
+  );
+  const photoProcessorRef = useRef<Promise<string | null>>(Promise.resolve(null));
+  const [photoNoticeObject, setPhotoNoticeObject] = useState<KeepsakeObject | null>(null);
+  const [isLookingAtPhoto, setIsLookingAtPhoto] = useState(false);
+  // One analysis per photo per session. Also remembers which details were dismissed.
+  const photoObservationsRef = useRef(new Map<string, PhotoObservation[]>());
+  const interviewRef = useRef(0);
+  const openingObjectIdRef = useRef<string | null>(null);
 
   // Prevents accidental duplicate message submissions or overlapping async requests
   const requestInFlightRef = useRef(false);
@@ -86,6 +104,11 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    photoProcessorRef.current = storyEngine.getPhotoProcessor();
+    void photoProcessorRef.current.then(setPhotoProcessor);
+  }, []);
+
+  useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, [view]);
 
@@ -120,13 +143,54 @@ export function App() {
     setMessages(EXAMPLE_STORY.conversation);
     setCalmNotice(null);
     setStorageError(null);
+    setPhotoNoticeObject(null);
     setView('story-card');
   };
 
-  const handleStartWithObject = async (selected: KeepsakeObject) => {
-    if (requestInFlightRef.current) return;
-    requestInFlightRef.current = true;
+  /**
+   * Photo details for a new interview. Returns 'ask' when the user has not yet been
+   * told that the photo would be sent, and undefined when it is not analysed.
+   */
+  const lookAtPhoto = async (
+    object: KeepsakeObject,
+    usePhoto: boolean | undefined,
+    isCurrent: () => boolean
+  ): Promise<PhotoObservation[] | undefined | 'ask'> => {
+    if (usePhoto === false || !hasAnalyzablePhoto(object)) return undefined;
+    const known = photoObservationsRef.current.get(object.imageUrl);
+    if (known) return known;
+    if (usePhoto === undefined) {
+      const processor = await Promise.race([
+        photoProcessorRef.current,
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), PHOTO_STATUS_WAIT_MS)),
+      ]);
+      return processor ? 'ask' : undefined;
+    }
 
+    setIsLookingAtPhoto(true);
+    const observations = await storyEngine.observePhoto(object);
+    if (observations) photoObservationsRef.current.set(object.imageUrl, observations);
+    if (isCurrent()) setIsLookingAtPhoto(false);
+    return observations;
+  };
+
+  /** `usePhoto` is the user's choice after seeing the photo notice; undefined means not shown yet. */
+  const handleStartWithObject = async (object: KeepsakeObject, usePhoto?: boolean) => {
+    // A second click on the same card is ignored; another object replaces an opening in progress.
+    if (
+      requestInFlightRef.current &&
+      (openingObjectIdRef.current === null || openingObjectIdRef.current === object.id)
+    ) {
+      return;
+    }
+    const interview = ++interviewRef.current;
+    const isCurrent = () => interviewRef.current === interview;
+    requestInFlightRef.current = true;
+    openingObjectIdRef.current = object.id;
+
+    let selected = object;
+    setIsLookingAtPhoto(false);
+    setPhotoNoticeObject(null);
     setActiveObject(selected);
     setActiveStory(null);
     setMessages([]);
@@ -136,7 +200,19 @@ export function App() {
     setView('conversation');
 
     try {
+      const observations = await lookAtPhoto(object, usePhoto, isCurrent);
+      if (!isCurrent()) return;
+      if (observations === 'ask') {
+        setPhotoNoticeObject(object);
+        return;
+      }
+      if (observations) {
+        selected = { ...object, photoObservations: observations };
+      }
+
       const result = await storyEngine.getOpeningGreeting(selected);
+      if (!isCurrent()) return;
+      setActiveObject(selected);
       setActiveEngineMode(result.activeMode);
       if (result.fallbackNotice) {
         setCalmNotice(result.fallbackNotice);
@@ -150,10 +226,43 @@ export function App() {
       };
       setMessages([openingMsg]);
     } catch {
-      setCalmNotice(CALM_FALLBACK_NOTICE);
+      if (isCurrent()) setCalmNotice(CALM_FALLBACK_NOTICE);
     } finally {
-      setIsObjectThinking(false);
-      requestInFlightRef.current = false;
+      if (isCurrent()) {
+        setIsObjectThinking(false);
+        requestInFlightRef.current = false;
+        openingObjectIdRef.current = null;
+      }
+    }
+  };
+
+  const handleReviewPhotoDetail = (id: string, status: 'confirmed' | 'dismissed') => {
+    if (!activeObject?.photoObservations || requestInFlightRef.current) return;
+    const next = activeObject.photoObservations.map((o) => (o.id === id ? { ...o, status } : o));
+    const reviewed = next.find((o) => o.id === id);
+    if (!reviewed) return;
+
+    photoObservationsRef.current.set(activeObject.imageUrl, next);
+    setActiveObject({ ...activeObject, photoObservations: next });
+
+    const usable = usablePhotoObservations(next);
+    const withdraw = (list: ConversationMessage[]) =>
+      status === 'dismissed'
+        ? withdrawDismissedDetail(list, reviewed, usable, activeObject.name)
+        : list;
+    setMessages(withdraw(messages));
+
+    if (activeStory) {
+      const updated: KeepsakeStory = {
+        ...activeStory,
+        conversation: withdraw(activeStory.conversation),
+        photoObservations: usable.length > 0 ? usable : undefined,
+      };
+      if (status === 'dismissed' && isCurrentStorySaved) {
+        handleSaveStoryToCollection(updated);
+      } else {
+        setActiveStory(updated);
+      }
     }
   };
 
@@ -290,6 +399,7 @@ export function App() {
   const handleOpenSavedStory = (story: KeepsakeStory) => {
     setActiveStory(story);
     setStorageError(null);
+    setPhotoNoticeObject(null);
 
     const matchedSample = SAMPLE_OBJECTS.find((s) => s.id === story.objectId);
     const restoredObject: KeepsakeObject = matchedSample
@@ -303,6 +413,10 @@ export function App() {
           editorialCaption: '',
           isCustom: true,
         };
+
+    if (story.photoObservations) {
+      restoredObject.photoObservations = usablePhotoObservations(story.photoObservations);
+    }
 
     setActiveObject(restoredObject);
     if (story.conversation && story.conversation.length > 0) {
@@ -351,13 +465,16 @@ export function App() {
         {view === 'landing' && (
           <LandingPage
             onStartStory={() => setView('choose-object')}
-            onQuickSelectObject={handleStartWithObject}
+            onQuickSelectObject={(object) => handleStartWithObject(object)}
             onOpenExampleStory={handleOpenExampleStory}
           />
         )}
 
         {view === 'choose-object' && (
-          <ChooseObjectPage onSelectObject={handleStartWithObject} />
+          <ChooseObjectPage
+            photoProcessor={photoProcessor}
+            onSelectObject={handleStartWithObject}
+          />
         )}
 
         {view === 'conversation' && activeObject && (
@@ -365,6 +482,12 @@ export function App() {
             object={activeObject}
             messages={messages}
             isObjectThinking={isObjectThinking}
+            isLookingAtPhoto={isLookingAtPhoto}
+            photoNoticeProcessor={photoNoticeObject ? photoProcessor ?? null : null}
+            onAnswerPhotoNotice={(usePhoto) => {
+              if (photoNoticeObject) void handleStartWithObject(photoNoticeObject, usePhoto);
+            }}
+            onReviewPhotoDetail={handleReviewPhotoDetail}
             isSynthesizing={isSynthesizing}
             activeEngineMode={activeEngineMode}
             calmNotice={calmNotice}

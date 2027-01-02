@@ -10,10 +10,15 @@ import type { KeepsakeObject } from '../types/keepsake';
 import { processUploadedObjectImage } from '../utils/imageUpload';
 
 interface ChooseObjectPageProps {
-  onSelectObject: (object: KeepsakeObject) => void;
+  /** Who receives photos for analysis: undefined while checking, null when nobody does. */
+  photoProcessor: string | null | undefined;
+  /** `usePhoto` stays undefined when this page could not show the photo notice. */
+  onSelectObject: (object: KeepsakeObject, usePhoto?: boolean) => void;
 }
 
-export function ChooseObjectPage({ onSelectObject }: ChooseObjectPageProps) {
+export function ChooseObjectPage({ photoProcessor, onSelectObject }: ChooseObjectPageProps) {
+  const [analyzePhoto, setAnalyzePhoto] = useState(true);
+  const usePhoto = photoProcessor ? analyzePhoto : undefined;
   const [customName, setCustomName] = useState('');
   const [customDescription, setCustomDescription] = useState('');
   const [uploadedPhoto, setUploadedPhoto] = useState<string | null>(null);
@@ -67,7 +72,7 @@ export function ChooseObjectPage({ onSelectObject }: ChooseObjectPageProps) {
       isCustom: true,
     };
 
-    onSelectObject(customObject);
+    onSelectObject(customObject, usePhoto);
   };
 
   return (
@@ -80,6 +85,22 @@ export function ChooseObjectPage({ onSelectObject }: ChooseObjectPageProps) {
           with one of the familiar objects below.
         </p>
       </div>
+
+      {photoProcessor && (
+        <label className="photo-analysis-choice" htmlFor="analyze-photo-checkbox">
+          <input
+            id="analyze-photo-checkbox"
+            type="checkbox"
+            checked={analyzePhoto}
+            onChange={(e) => setAnalyzePhoto(e.target.checked)}
+          />
+          <span>
+            <strong>Let the object look at its photo.</strong> When you start, the photo is sent to{' '}
+            {photoProcessor}, an external AI service, to describe visible marks and materials. It is
+            never asked to identify people.
+          </span>
+        </label>
+      )}
 
       <section
         className="personal-object-panel"
@@ -156,7 +177,11 @@ export function ChooseObjectPage({ onSelectObject }: ChooseObjectPageProps) {
               )}
             </div>
             <p className="upload-privacy-note">
-              Demo mode · Photos stay private and are never used for AI training.
+              {photoProcessor && analyzePhoto
+                ? `Sent to ${photoProcessor} when you start the interview.`
+                : photoProcessor === undefined
+                  ? 'You will be asked before your photo is sent for AI analysis.'
+                  : 'Your photo is not sent for AI analysis.'}
             </p>
           </div>
 
@@ -259,7 +284,7 @@ export function ChooseObjectPage({ onSelectObject }: ChooseObjectPageProps) {
               id={`select-sample-${obj.id}`}
               type="button"
               className="object-card"
-              onClick={() => onSelectObject(obj)}
+              onClick={() => onSelectObject(obj, usePhoto)}
             >
               <div className="object-card-img-frame">
                 <img src={obj.imageUrl} alt={obj.name} loading="lazy" />

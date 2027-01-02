@@ -23,6 +23,16 @@ export interface ObjectPersonalityProfile {
   voiceGuidance: string;
 }
 
+/**
+ * Something an AI model reported as visible in the object's photo.
+ * It is never a memory and never counts as something the owner said.
+ */
+export interface PhotoObservation {
+  id: string;
+  detail: string;
+  status: 'seen' | 'confirmed' | 'dismissed';
+}
+
 export interface KeepsakeObject {
   id: string;
   name: string;
@@ -33,6 +43,8 @@ export interface KeepsakeObject {
   userDescription?: string;
   isUploadedImage?: boolean;
   isCustom?: boolean;
+  /** Present (possibly empty) only after an AI model actually looked at the photo. */
+  photoObservations?: PhotoObservation[];
 }
 
 export interface ConversationMessage {
@@ -199,6 +211,8 @@ export interface KeepsakeStory {
   demoDisclosure?: string;
   /** Optional per-line provenance labels shown instead of plain prose. */
   provenanceLines?: StoryProvenanceLine[];
+  /** Details seen in the photo. Label them as such; never attribute them to the owner. */
+  photoObservations?: PhotoObservation[];
 }
 
 export interface StoryEngineProvider {

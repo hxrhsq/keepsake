@@ -30,6 +30,12 @@ Parameters:
     Type: String
     Default: qwen-plus
     Description: Bailian (Qwen) model ID used when ModelProvider=bailian.
+  BailianVisionModelId:
+    Type: String
+    Default: qwen3-vl-plus
+    Description: >-
+      Bailian (Qwen) vision model that reads the object photo when
+      ModelProvider=bailian. Set to 'off' to turn photo analysis off.
   EnableCloudPersistence:
     Type: String
     AllowedValues: ['true', 'false']
@@ -78,6 +84,7 @@ Resources:
           MODEL_PROVIDER: !Ref ModelProvider
           DASHSCOPE_API_KEY: !Ref BailianApiKey
           BAILIAN_MODEL_ID: !Ref BailianModelId
+          BAILIAN_VISION_MODEL_ID: !Ref BailianVisionModelId
           STORIES_TABLE_NAME: !If [CreateCloudStorage, !Ref KeepsakeStoriesTable, !Ref 'AWS::NoValue']
           PHOTOS_BUCKET_NAME: !If [CreateCloudStorage, !Ref KeepsakePhotosBucket, !Ref 'AWS::NoValue']
       Policies:
@@ -138,6 +145,18 @@ Resources:
           Properties:
             ApiId: !Ref KeepsakeHttpApi
             Path: /story/synthesize
+            Method: POST
+        PhotoObserveStatusRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref KeepsakeHttpApi
+            Path: /photos/observe
+            Method: GET
+        PhotoObserveRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref KeepsakeHttpApi
+            Path: /photos/observe
             Method: POST
         PhotoUploadUrlRoute:
           Type: HttpApi

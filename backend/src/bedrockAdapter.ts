@@ -3,20 +3,24 @@ import type {
   ConversationMemoryState,
   ConversationMessage,
   KeepsakeObject,
+  PhotoObservation,
   StructuredConversationResponse,
   StructuredStorySynthesisOutput,
 } from '../../src/types/keepsake';
 import {
   buildFactExtractionSystemPrompt,
   buildObjectCharacterSystemPrompt,
+  buildPhotoObservationSystemPrompt,
   buildStorySynthesisSystemPrompt,
 } from '../../src/services/promptArchitecture';
 import {
   buildUserMessageEvidence,
   validateConfirmedMemoryRecord,
-  validateConversationModelOutput,
+  validateInterviewReply,
+  validatePhotoVisionOutput,
   validateStorySynthesisOutput,
 } from '../../src/services/modelValidation';
+import { usablePhotoObservations } from '../../src/services/photoObservations';
 import {
   describeVerificationIssues,
   verifyStoryAgainstRecord,
@@ -35,9 +39,32 @@ export interface BedrockConverseInput {
   };
 }
 
+export type PhotoMimeType = 'image/jpeg' | 'image/png' | 'image/webp';
+
+export interface PhotoVisionInput {
+  /** The configured Bedrock model. Providers with their own vision model ignore it. */
+  modelId: string;
+  systemPrompt: string;
+  userText: string;
+  image: { mimeType: PhotoMimeType; base64: string };
+  maxTokens: number;
+  signal: AbortSignal;
+}
+
+/** Optional capability: a provider that cannot read images simply leaves it out. */
+export interface PhotoVisionProvider {
+  /** Shown to the user before their photo is sent, so it must name who receives it. */
+  readonly processorName: string;
+  describePhoto(input: PhotoVisionInput): Promise<string>;
+}
+
 export interface BedrockClientLike {
   converse(input: BedrockConverseInput): Promise<string>;
+  vision?: PhotoVisionProvider;
 }
+
+/** The interview waits for this call, so a slow answer is dropped instead of awaited. */
+export const PHOTO_VISION_TIMEOUT_MS = 9_000;
 
 /**
  * Default Amazon Bedrock Runtime invoker using AWS SDK v3 and the Lambda
@@ -48,11 +75,11 @@ export async function createDefaultBedrockClient(region?: string): Promise<Bedro
   const sdkName = '@aws-sdk/client-bedrock-runtime';
   const sdk = (await import(/* @vite-ignore */ sdkName)) as {
     BedrockRuntimeClient: new (cfg: { region: string }) => {
-      send: (cmd: unknown) => Promise<{
+      send: (cmd: unknown, options?: { abortSignal?: AbortSignal }) => Promise<{
         output?: { message?: { content?: Array<{ text?: string }> } };
       }>;
     };
-    ConverseCommand: new (input: BedrockConverseInput) => unknown;
+    ConverseCommand: new (input: unknown) => unknown;
   };
 
   const client = new sdk.BedrockRuntimeClient({
@@ -64,6 +91,35 @@ export async function createDefaultBedrockClient(region?: string): Promise<Bedro
       const response = await client.send(new sdk.ConverseCommand(input));
       const blocks = response.output?.message?.content ?? [];
       return blocks.map((b) => b.text ?? '').join('\n').trim();
+    },
+    vision: {
+      processorName: 'Amazon Bedrock',
+      async describePhoto(input: PhotoVisionInput): Promise<string> {
+        const response = await client.send(
+          new sdk.ConverseCommand({
+            modelId: input.modelId,
+            system: [{ text: input.systemPrompt }],
+            messages: [
+              {
+                role: 'user',
+                content: [
+                  {
+                    image: {
+                      format: input.image.mimeType.slice('image/'.length),
+                      source: { bytes: Buffer.from(input.image.base64, 'base64') },
+                    },
+                  },
+                  { text: input.userText },
+                ],
+              },
+            ],
+            inferenceConfig: { maxTokens: input.maxTokens, temperature: 0 },
+          }),
+          { abortSignal: input.signal }
+        );
+        const blocks = response.output?.message?.content ?? [];
+        return blocks.map((b) => b.text ?? '').join('\n').trim();
+      },
     },
   };
 }
@@ -80,10 +136,59 @@ export class BedrockStoryModelAdapter {
       'us.amazon.nova-pro-v1:0';
   }
 
+  /** Who would receive a photo, or null when the provider cannot read images. */
+  get photoProcessorName(): string | null {
+    return this.client.vision?.processorName ?? null;
+  }
+
+  /** One vision call, never retried. Throws on timeout or malformed output. */
+  async observePhoto(params: {
+    objectName: string;
+    image: PhotoVisionInput['image'];
+    timeoutMs?: number;
+  }): Promise<PhotoObservation[]> {
+    const vision = this.client.vision;
+    if (!vision) return [];
+
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(new Error('Photo analysis timed out.'));
+      }, params.timeoutMs ?? PHOTO_VISION_TIMEOUT_MS);
+    });
+    try {
+      const raw = await Promise.race([
+        vision.describePhoto({
+          modelId: this.modelId,
+          systemPrompt: buildPhotoObservationSystemPrompt(),
+          userText: `The owner calls this object ${JSON.stringify(params.objectName)}. List its visible details as JSON.`,
+          image: params.image,
+          maxTokens: 300,
+          signal: controller.signal,
+        }),
+        timeout,
+      ]);
+      const observations = validatePhotoVisionOutput(raw);
+      if (!observations) {
+        throw new Error('Model returned malformed photo JSON.');
+      }
+      return observations;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async generateOpening(
     object: KeepsakeObject,
     language = 'en'
   ): Promise<StructuredConversationResponse> {
+    const details = usablePhotoObservations(object.photoObservations);
+    const photoInstruction =
+      details.length > 0
+        ? ' Make that question about the most distinctive line under Photo Details, without guessing its answer.'
+        : '';
     const systemPrompt = buildObjectCharacterSystemPrompt({ object, language });
     const raw = await this.client.converse({
       modelId: this.modelId,
@@ -93,7 +198,7 @@ export class BedrockStoryModelAdapter {
           role: 'user',
           content: [
             {
-              text: `Greet your owner for the first time as "${object.name}" and ask one warm, natural opening question. Remember: never claim to remember unshared events. Return ONLY valid JSON.`,
+              text: `Greet your owner for the first time as "${object.name}" and ask one warm, natural opening question. Remember: never claim to remember unshared events.${photoInstruction} Return ONLY valid JSON.`,
             },
           ],
         },
@@ -101,7 +206,11 @@ export class BedrockStoryModelAdapter {
       inferenceConfig: { maxTokens: 450, temperature: 0.7 },
     });
 
-    const validated = validateConversationModelOutput(raw, '', object.name);
+    const validated = validateInterviewReply(raw, '', object.name, details);
+    if (!validated && details.length > 0) {
+      // The photo is a bonus: if it led the model astray, open as if there were none.
+      return this.generateOpening({ ...object, photoObservations: undefined }, language);
+    }
     if (!validated) {
       throw new Error('Model returned malformed opening JSON.');
     }
@@ -152,7 +261,19 @@ export class BedrockStoryModelAdapter {
       .map((m) => m.text)
       .join(' ');
 
-    const validated = validateConversationModelOutput(raw, userTranscript, params.object.name);
+    const details = usablePhotoObservations(params.object.photoObservations);
+    const validated = validateInterviewReply(
+      raw,
+      userTranscript,
+      params.object.name,
+      details
+    );
+    if (!validated && details.length > 0) {
+      return this.generateReply({
+        ...params,
+        object: { ...params.object, photoObservations: undefined },
+      });
+    }
     if (!validated) {
       throw new Error('Model returned malformed or ungrounded reply JSON.');
     }

@@ -6,10 +6,12 @@ import {
 import { createBailianClient } from './bailianClient';
 import { createCloudStorageFromEnv, type CloudStorage } from './storage';
 import {
+  MAX_PHOTO_BODY_BYTES,
   parseAndCheckBodySize,
   RequestValidationError,
   validateExtractRequest,
   validateOpeningRequest,
+  validatePhotoObserveRequest,
   validatePhotoUploadRequest,
   validateReplyRequest,
   validateStoryDeleteRequest,
@@ -43,16 +45,22 @@ interface RateBucket {
 
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX_REQUESTS = 30;
+/** Photo analysis is the costliest call and an interview needs only one. */
+const RATE_LIMIT_MAX_PHOTOS = 6;
 const ipBuckets = new Map<string, RateBucket>();
 
-function isRateLimited(sourceIp: string, now = Date.now()): boolean {
-  const existing = ipBuckets.get(sourceIp);
+function isRateLimited(
+  key: string,
+  maxRequests = RATE_LIMIT_MAX_REQUESTS,
+  now = Date.now()
+): boolean {
+  const existing = ipBuckets.get(key);
   if (!existing || existing.resetAt <= now) {
-    ipBuckets.set(sourceIp, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS });
+    ipBuckets.set(key, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS });
     return false;
   }
   existing.count += 1;
-  return existing.count > RATE_LIMIT_MAX_REQUESTS;
+  return existing.count > maxRequests;
 }
 
 function corsHeaders(): Record<string, string> {
@@ -128,18 +136,42 @@ export function createLambdaHandler(deps?: {
       return jsonResponse(200, { status: 'ok', service: 'keepsake-story-api' });
     }
 
+    if (method === 'GET' && normalizedPath === '/photos/observe') {
+      // Lets the app name who will receive a photo before sending it.
+      const processor = await getAdapter()
+        .then((adapter) => adapter.photoProcessorName)
+        .catch(() => null);
+      return jsonResponse(200, processor ? { available: true, processor } : { available: false });
+    }
+
     if (method !== 'POST') {
       return jsonResponse(405, { error: 'Method not allowed.' });
     }
 
     if (deps?.enableRateLimit !== false) {
       const sourceIp = event.requestContext?.http?.sourceIp || 'unknown';
-      if (isRateLimited(sourceIp)) {
+      if (
+        isRateLimited(sourceIp) ||
+        (normalizedPath === '/photos/observe' &&
+          isRateLimited(`photo:${sourceIp}`, RATE_LIMIT_MAX_PHOTOS))
+      ) {
         return jsonResponse(429, { error: 'Too many requests. Please try again shortly.' });
       }
     }
 
     try {
+      if (normalizedPath === '/photos/observe') {
+        const req = validatePhotoObserveRequest(
+          parseAndCheckBodySize(event.body, MAX_PHOTO_BODY_BYTES)
+        );
+        const adapter = await getAdapter();
+        if (!adapter.photoProcessorName) {
+          return jsonResponse(200, { available: false, observations: [] });
+        }
+        const observations = await adapter.observePhoto(req);
+        return jsonResponse(200, { available: true, observations });
+      }
+
       const body = parseAndCheckBodySize(event.body);
 
       if (normalizedPath === '/opening') {
