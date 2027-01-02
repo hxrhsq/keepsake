@@ -110,6 +110,7 @@ const SCREEN_PROPS = {
   onWriteStory: () => {},
   onBack: () => {},
 };
+
 describe('Before we write: what the story step receives', () => {
   it('never lets a left-out sentence reach the simulated story', async () => {
     const engine = new ResilientStoryEngine({ simulatorDelayMs: 0 });
