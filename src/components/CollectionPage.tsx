@@ -29,7 +29,7 @@ export function CollectionPage({
           </p>
           {cloudSynced && (
             <p className="grounding-note" style={{ marginTop: '0.35rem', textAlign: 'left' }}>
-              Synced to your cloud archive for this browser.
+              Synced to your cloud copy for this browser.
             </p>
           )}
         </div>
