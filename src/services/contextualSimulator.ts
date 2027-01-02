@@ -16,6 +16,7 @@ import {
   extractPlacesFromText,
 } from './memoryExtractor';
 import { hasHedge, splitSentences, textContainsPhrase } from './evidence';
+import { splitStorySentences } from './sentenceSplitter';
 import { verifyStoryAgainstRecord } from './storyVerifier';
 
 const LOSS_CONTEXT_REGEX = /\b(passed away|passed on|died|funeral|lost (?:him|her|them)|my late|since (?:he|she|they) (?:died|passed))\b/i;
@@ -51,12 +52,16 @@ function isPluralObjectName(name: string): boolean {
   );
 }
 
+const BELONGS_TO = /^.*['’]s\s+(?=\S)/;
+
 export function withIndefiniteArticle(name: string): string {
   const cleaned = name.trim();
   if (!cleaned) return 'an old keepsake';
   if (/^(a|an|the|my|our)\s+/i.test(cleaned)) {
     return cleaned.charAt(0).toLowerCase() + cleaned.slice(1);
   }
+  // "Grandfather's Wristwatch" already says whose it is.
+  if (BELONGS_TO.test(cleaned)) return cleaned;
   const lower = cleaned.toLowerCase();
   if (isPluralObjectName(cleaned)) return lower;
   const article = /^[aeiou]/i.test(lower) ? 'an' : 'a';
@@ -69,22 +74,20 @@ function toObjectNounPhrase(name: string, firstMention: boolean): string {
   if (!firstMention) {
     return plural ? 'them' : 'it';
   }
-  const stripped = cleaned.replace(/^(a|an|the|my|our)\s+/i, '').toLowerCase();
+  const stripped = cleaned.replace(BELONGS_TO, '').replace(/^(a|an|the|my|our)\s+/i, '').toLowerCase();
   return plural ? `these ${stripped}` : `this ${stripped}`;
 }
 
 function toSubjectNounPhrase(name: string, firstMention: boolean): string {
   const cleaned = name.trim();
   const plural = isPluralObjectName(cleaned);
-  if (!firstMention) {
-    return plural ? 'they' : 'it';
-  }
-  const stripped = cleaned.replace(/^(a|an|the|my|our)\s+/i, '').toLowerCase();
-  return plural ? `these ${stripped}` : `this ${stripped}`;
+  return firstMention ? toObjectNounPhrase(name, true) : plural ? 'they' : 'it';
 }
 
-function toPossessivePhrase(name: string): string {
-  return isPluralObjectName(name) ? 'their' : 'its';
+function toPossessivePhrase(name: string, firstMention: boolean): string {
+  if (!firstMention) return isPluralObjectName(name) ? 'their' : 'its';
+  const phrase = toObjectNounPhrase(name, true);
+  return phrase.endsWith('s') ? `${phrase}'` : `${phrase}'s`;
 }
 
 function toSecondPersonReference(personLabel: string): string {
@@ -289,114 +292,132 @@ function buildContextAwareReply(
   };
 }
 
+/** "You" in these means people in general, not the object. */
+const GENERIC_YOU =
+  /\b(?:you\s+(?:never\s+know|know(?:\s+how|\s+what)?|can't\s+always|don't\s+always|think|feel|realize|learn|forget|grow\s+up|get\s+older)|when\s+you(?:'re|\s+are|\s+were)\s+(?:young|little|a\s+kid|older|growing\s+up)|if\s+you\s+ask\s+me|thank\s+you|(?:stay|stays|stayed|stick|sticks|stuck|happens|happened|come\s+back|comes\s+back|came\s+back)\s+(?:with|to)\s+you)\b/gi;
+
+/** After these, "you" may be someone the owner quotes: "He said you should keep this". */
+const REPORTED_YOU =
+  /\b(?:say|says|said|tell|tells|told|ask|asks|asked|promised|swore|joked|warned|wrote(?!\s+you\b)|shouted|yelled|whispered)\b.*\byou/i;
+
+const VERBS_BEFORE_YOU =
+  'gave|give|given|giving|took|take|taken|taking|wore|wear|worn|wearing|found|find|finding|bought|buy|kept|keep|keeping|carried|carry|carrying|used|use|using|played|play|read|reading|held|hold|holding|packed|pack|picked|got|inherited|brought|bring|hung|put|left|leave|sent|wrote|received|liked|loved|love|hated|hate|wanted|want|needed|need|missed|miss|treasured|cherished|saw|see|seen|noticed|spotted|chose|won|borrowed|lent|stole|rescued|saved|lost|dropped|broke|fixed|repaired|mended|stitched|sewed|patched|cleaned|washed|polished|painted|opened|wound|touched|hugged|dragged|hauled|moved|stored|hid|threw|tossed|handed|passed|showed|shared|framed|mailed|sold|dug|pulled|have|had';
+const WORDS_BEFORE_YOU =
+  `${VERBS_BEFORE_YOU}|with|without|about|around|behind|beside|(?:look|looks|looked|looking|stared|glanced)\\s+at|(?:care|photos?|pictures?|sight|smell|sound|weight|fond|proud)\\s+of`;
+/** "It made you feel safe" and "it gave you a chill" are not about the object, so what follows counts. */
+const WORDS_AFTER_YOU =
+  'to|on|in|at|from|into|onto|out|off|up|down|away|back|home|around|with|without|by|for|through|over|under|behind|beside|near|every|each|all|again|anyway|always|once|twice|when|while|until|till|after|before|because|since|and|but|or|so|as|everywhere|here|there|today|now|then|instead|too|together|one|last|next|this|that|those|most|during';
+const YOU_AS_OBJECT = new RegExp(
+  `\\b(${WORDS_BEFORE_YOU})\\s+you\\b(?=\\s+(?:${WORDS_AFTER_YOU})\\b|\\s*(?:[^\\w\\s'\u2019]|$))`,
+  'gi'
+);
+const HAD_YOU_FIXED = /\bhad\s+you\s+(fixed|repaired|restored|cleaned|framed|engraved)\b/gi;
+/** "You sit in my kitchen", but not "you sit in traffic", which means people in general. */
+const YOU_LIVE =
+  /\byou\s+((?:still|always)\s+)?(live|sit|hang|stay|belong)(?=\s+(?:on|in|at|by|next\s+to|under|near|behind|beside|above|to)\b[^,;]*\b(?:my|our)\b)/gi;
+const PAID_FOR_YOU = /\b((?:paid|traded|swapped|looked|looking|searched|waited|saved\s+up)\b[^,.;!?]*?\sfor)\s+you\b/gi;
+
 /**
- * Meaning-preserving perspective transformation for Stage B local story generation.
- * - Preserves quoted dialogue verbatim ("He told me, 'You should keep this.'").
- * - Preserves generic/idiomatic "you" ("you never know", "when you're young", "you know").
- * - Only converts object-addressed references ("gave you to me", "took you to", "your strap")
- *   into natural third-person references ("this old camera" / "it" / "its").
+ * Turns one sentence the owner said to the object into one about it: "I wore you to school"
+ * becomes "I wore this leather jacket to school". Every rewrite comes from a closed list. If any
+ * "you" is left that may mean the object, the sentence stays exactly as the owner said it.
+ */
+function rewriteSentence(
+  sentence: string,
+  objectName: string,
+  state: { mentionedObjectAlready: boolean }
+): string {
+  // Direct quotes stay untouched. The private-use marks below set generic phrases aside.
+  const segments = sentence.split(/("[^"]*"|“[^”]*”)/g);
+  const isQuote = (_: string, i: number) => i % 2 === 1;
+  const unquoted = segments.filter((s, i) => !isQuote(s, i)).join(' ');
+  const wasMentioned = state.mentionedObjectAlready;
+  state.mentionedObjectAlready = false;
+  if (!/\byou/i.test(unquoted.replace(GENERIC_YOU, '')) || REPORTED_YOU.test(unquoted)) return sentence;
+
+  const plural = isPluralObjectName(objectName);
+  // "It" must be clear: only right after the object was named, and not beside another "it".
+  const hasOwnIt = plural ? /\b(?:they|them|their)\b/i.test(unquoted) : /\bits?\b/i.test(unquoted);
+  // Each place gets a mark first and its words last, in reading order, so the name comes before "it".
+  const places: Array<(name: string, firstMention: boolean) => string> = [];
+  const refer = (phrase: (typeof places)[number]) => `\uE002${places.push(phrase) - 1}\uE002`;
+
+  const rewritten = segments.map((segment, i) => {
+    if (isQuote(segment, i)) return segment;
+    const generic: string[] = [];
+    return segment
+      .replace(GENERIC_YOU, (match) => `\uE000${generic.push(match) - 1}\uE000`)
+      .replace(PAID_FOR_YOU, (_m, before: string) => `${before} ${refer(toObjectNounPhrase)}`)
+      .replace(HAD_YOU_FIXED, (_m, verb: string) => `had ${refer(toObjectNounPhrase)} ${verb}`)
+      .replace(YOU_AS_OBJECT, (_m, before: string) => `${before} ${refer(toObjectNounPhrase)}`)
+      .replace(
+        YOU_LIVE,
+        (_m, adverb: string | undefined, verb: string) =>
+          `${refer(toSubjectNounPhrase)} ${adverb ?? ''}${verb}${plural ? '' : 's'}`
+      )
+      .replace(/\byou(?:['’]ve|\s+have)\s+been\b/gi, () => `${refer(toSubjectNounPhrase)} ${plural ? 'have' : 'has'} been`)
+      .replace(/\byou\s+were\b/gi, () => `${refer(toSubjectNounPhrase)} ${plural ? 'were' : 'was'}`)
+      .replace(
+        /\byou(?:['’]re|\s+are)\s+(still|always|sitting|resting|on|in|my|a|an|the|part)\b/gi,
+        (_m, next: string) => `${refer(toSubjectNounPhrase)} ${plural ? 'are' : 'is'} ${next}`
+      )
+      .replace(
+        /\byou\s+(sat|stayed|survived|belonged|came|ended\s+up|lived|hung|remained|became|fit|worked|stopped|ticked|played|traveled|travelled|smelled|looked|broke|arrived)\b/gi,
+        (_m, verb: string) => `${refer(toSubjectNounPhrase)} ${verb}`
+      )
+      .replace(
+        /\byour\s+(strap|lens|shutter|leather|collar|sleeves?|lining|dial|face|band|hands|handle|rim|glaze|corners|postmark|stamp|ink|creases|pages|paper|cover|grooves|sound|fur|ears|stitching|weight|story|history|place)\b/gi,
+        (_m, noun: string) => `${refer(toPossessivePhrase)} ${noun}`
+      )
+      .replace(/\uE000(\d+)\uE000/g, (_m, index: string) => `\uE001${generic[Number(index)]}\uE001`);
+  });
+
+  const isLeftOver = rewritten.some(
+    (segment, i) => !isQuote(segment, i) && /\byou/i.test(segment.replace(/\uE001[^\uE001]*\uE001/g, ''))
+  );
+  if (isLeftOver) return sentence;
+  let isNamed = wasMentioned;
+  const result = rewritten
+    .join('')
+    .replaceAll('\uE001', '')
+    .replace(/\uE002(\d+)\uE002/g, (_m, index: string) => {
+      const words = places[Number(index)](objectName, !isNamed || hasOwnIt);
+      isNamed = true;
+      return words;
+    });
+  state.mentionedObjectAlready = isNamed;
+  return result;
+}
+
+/**
+ * The owner's words, told about the object instead of to it. Beyond the rewrites above it only
+ * drops a "Yes," at the start, and fixes capital letters and missing full stops.
+ * `state` says whether the sentence just before this text named the object.
  */
 export function transformStatementPreservingMeaning(
   rawText: string,
   objectName: string,
   state: { mentionedObjectAlready: boolean }
 ): string {
-  const trimmed = rawText.trim().replace(/\s+/g, ' ');
-  if (!trimmed) return '';
-
-  // Split by double-quoted or smart-quoted segments so direct quotes remain 100% untouched
-  const segments = trimmed.split(/("[^"]*"|“[^”]*”)/g);
-
-  const transformSegment = (seg: string, isFirstSegment: boolean): string => {
-    if (
-      (seg.startsWith('"') && seg.endsWith('"')) ||
-      (seg.startsWith('“') && seg.endsWith('”'))
-    ) {
-      return seg;
-    }
-
-    let out = seg;
-    if (isFirstSegment) {
-      out = out.replace(
-        /^(?:yes|yeah|yep|no|nope|well|hmm|uh|oh|honestly|actually)[,.!]\s+(?=[A-Za-z])/i,
-        ''
-      );
-    }
-
-    const plural = isPluralObjectName(objectName);
-    const getSubject = () => {
-      const phrase = toSubjectNounPhrase(objectName, !state.mentionedObjectAlready);
-      state.mentionedObjectAlready = true;
-      return phrase;
-    };
-    const getObject = () => {
-      const phrase = toObjectNounPhrase(objectName, !state.mentionedObjectAlready);
-      state.mentionedObjectAlready = true;
-      return phrase;
-    };
-
-    // Protect idiomatic / generic "you" expressions temporarily with placeholders
-    const protectedPhrases: string[] = [];
-    const protect = (match: string) => {
-      const idx = protectedPhrases.length;
-      protectedPhrases.push(match);
-      return `__KEEP_EXPR_${idx}__`;
-    };
-
-    out = out.replace(
-      /\b(?:you\s+(?:never\s+know|know(?:\s+how|\s+what)?|can't\s+always|don't\s+always|think|feel|realize|learn|forget|grow\s+up|get\s+older)|when\s+you(?:'re|\s+are)\s+(?:young|a\s+kid|older|growing\s+up)|if\s+you\s+ask\s+me|thank\s+you)\b/gi,
-      protect
-    );
-
-    // 1. Object-directed transitive verbs & prepositions ("gave you", "took you", "with you", "wore you", "found you")
-    out = out.replace(
-      /\b(gave|give|giving|took|take|taking|wore|wear|wearing|found|find|bought|buy|kept|keep|keeping|carried|carry|used|use|using|played|play|read|reading|held|hold|holding|packed|pack|picked|got|inherited|brought|bring|hung|put|left|sent|wrote|received|with|without|about|of|for|at|around|behind|beside)\s+you\b/gi,
-      (_m, verbOrPrep: string) => `${verbOrPrep} ${getObject()}`
-    );
-
-    // 2. Object-directed subject forms ("you were sitting", "you've been", "you sat", "you stayed", "you survived", "you belonged", "you came", "you ended up", "you are", "you're")
-    out = out.replace(/\byou've\s+been\b/gi, () => `${getSubject()} ${plural ? 'have' : 'has'} been`);
-    out = out.replace(
-      /\byou\s+were\b/gi,
-      () => `${getSubject()} ${plural ? 'were' : 'was'}`
-    );
-    out = out.replace(
-      /\byou(?:'re|\s+are)\s+(still|always|sitting|resting|on|in|my|a|an|the|part)\b/gi,
-      (_m, nextWord: string) => `${getSubject()} ${plural ? 'are' : 'is'} ${nextWord}`
-    );
-    out = out.replace(
-      /\byou\s+(sat|stayed|survived|belonged|came|ended\s+up|lived|hung|remained|became|fit|worked|stopped|ticked|played|traveled|travelled)\b/gi,
-      (_m, verb: string) => `${getSubject()} ${verb}`
-    );
-
-    // 3. Object-directed possessive "your" before physical or keepsake nouns
-    out = out.replace(
-      /\byour\s+(strap|lens|shutter|leather|collar|sleeves?|sleeve|lining|dial|face|band|hands|handle|rim|glaze|corners|postmark|stamp|ink|creases|pages|paper|cover|grooves|sound|fur|ears|stitching|weight|story|history|place)\b/gi,
-      (_m, noun: string) => `${toPossessivePhrase(objectName)} ${noun}`
-    );
-
-    // Restore protected generic/idiomatic expressions
-    out = out.replace(/__KEEP_EXPR_(\d+)__/g, (_m, idxStr: string) => {
-      return protectedPhrases[Number(idxStr)] ?? '';
-    });
-
-    return out;
-  };
-
-  let transformed = segments
-    .map((seg, idx) => transformSegment(seg, idx === 0))
-    .join('')
-    .trim();
-
-  if (!transformed) return '';
-
-  transformed = transformed.charAt(0).toUpperCase() + transformed.slice(1);
-  if (!/[.!?]["'”]?$/.test(transformed)) {
-    transformed += '.';
-  }
-  return transformed;
+  const text = rawText
+    .trim()
+    .replace(/^(?:yes|yeah|yep|no|nope|well|hmm|uh|oh|honestly|actually)[,.!]\s+(?=[A-Za-z])/i, '');
+  let previous = '';
+  return splitStorySentences(text, { casualPunctuation: true })
+    .map((span) => {
+      let sentence = rewriteSentence(span.text.replace(/\s+/g, ' '), objectName, state);
+      // After "..." a small letter may continue the same thought.
+      if (!/(?:\.{2,}|…)$/.test(previous)) {
+        sentence = sentence.replace(/^["“'‘(]*\p{Ll}[\p{Ll}'’]*(?![\p{L}\p{N}])/u, (word) =>
+          word.replace(/\p{Ll}/u, (letter) => letter.toUpperCase())
+        );
+      }
+      if (/[\p{L}\p{N})]$/u.test(sentence) || /[^.!?…]["”]$/.test(sentence)) sentence += '.';
+      previous = sentence;
+      return sentence;
+    })
+    .join(' ');
 }
-
 function applyCorrectionsToNarrativeText(
   statement: string,
   corrections: UserCorrection[]
@@ -435,7 +456,7 @@ function stripCorrectionSentences(
     );
     return !isCorrection;
   });
-  return kept.join(' ').trim();
+  return kept.join('\n').trim();
 }
 
 function buildGroundedTitle(
@@ -483,7 +504,6 @@ export function synthesizeGroundedStoryFromRecord(
   record: ConfirmedMemoryRecord,
   mode: 'contextual-simulation' | 'fallback-simulation'
 ): Omit<KeepsakeStory, 'id' | 'createdAt' | 'updatedAt'> {
-  const proseState = { mentionedObjectAlready: false };
   const cleanedTurns: string[] = [];
 
   for (const stmt of record.directStatements) {
@@ -501,7 +521,8 @@ export function synthesizeGroundedStoryFromRecord(
     const transformed = transformStatementPreservingMeaning(
       withCorrections,
       object.name,
-      proseState
+      // Each answer names the object again, because "it" could mean something else by then.
+      { mentionedObjectAlready: false }
     );
     if (transformed) {
       cleanedTurns.push(transformed);

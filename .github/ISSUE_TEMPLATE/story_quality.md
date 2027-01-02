@@ -1,6 +1,6 @@
 ---
 name: Story quality / invented detail
-about: The object claimed to remember something you never said
+about: The object or the card said something you never said
 labels: truthfulness
 ---
 
@@ -10,4 +10,6 @@ labels: truthfulness
 
 **What you actually told it** (summary is fine; redact personal details):
 
-**Where it appeared**: opening / reply / story card
+**Where it appeared**: opening / reply / photo details / story card
+
+**Mode**, as shown next to the conversation: AI mode / Local simulation / Local simulation (fallback)

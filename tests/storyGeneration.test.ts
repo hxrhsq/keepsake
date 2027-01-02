@@ -159,4 +159,47 @@ describe('Story Truthfulness', () => {
     expect(genericYou).toContain('you know');
     expect(genericYou.toLowerCase()).not.toContain('this old camera never know');
   });
+
+  describe('tells the owner\u2019s words about the object instead of to it', () => {
+    const tell = (text: string, name = 'Leather Jacket') =>
+      transformStatementPreservingMeaning(text, name, { mentionedObjectAlready: false });
+
+    it.each([
+      [
+        'My uncle Ray gave you to me when I was nineteen. You were far too big. I rolled the sleeves up twice.',
+        'My uncle Ray gave this leather jacket to me when I was nineteen. It was far too big. I rolled the sleeves up twice.',
+      ],
+      [
+        'Aunt June never liked you. I wore you every day anyway.',
+        'Aunt June never liked this leather jacket. I wore it every day anyway.',
+      ],
+      ['i found you in Reno. you were torn', 'I found this leather jacket in Reno. It was torn.'],
+      ['Your collar tore when I dropped you.', "This leather jacket's collar tore when I dropped it."],
+      ['My grandmother wrote you to me.', 'My grandmother wrote this leather jacket to me.'],
+      ['You still hang by my front door.', 'This leather jacket still hangs by my front door.'],
+      // "It" would be the rain, or the car.
+      ['I bought you in Reno and it rained.', 'I bought this leather jacket in Reno and it rained.'],
+      ['I wore you to prom. The car broke down. I left you there.', 'I wore this leather jacket to prom. The car broke down. I left this leather jacket there.'],
+    ])('%s', (said, told) => {
+      expect(tell(said)).toBe(told);
+    });
+
+    it('uses the plural, and does not repeat whose object it is', () => {
+      expect(tell('I wore you to school. You were muddy.', 'Hiking Boots')).toBe('I wore these hiking boots to school. They were muddy.');
+      expect(tell('He wore you to work.', "Grandfather's Wristwatch")).toBe('He wore this wristwatch to work.');
+    });
+
+    it.each([
+      'It made you feel safe.',
+      'Songs like that stay with you.',
+      'He said you should never throw things away.',
+      'You sit in traffic for hours.',
+      'Mom gave you a name.',
+      'You never know what you will keep.',
+      'I dropped you and you rolled away.',
+      'It was... nice.',
+    ])('leaves the sentence exactly as it was said: %s', (said) => {
+      expect(tell(said)).toBe(said);
+    });
+  });
 });

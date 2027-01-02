@@ -1,101 +1,127 @@
 # Keepsake
 
-> *Every object has a story. Every story deserves to be remembered.*
+Keepsake helps an adult who is sorting through a parent's things and doesn't know where to start asking. You choose one object, and the object asks you about itself, one question at a time. Your answers become a short story card that you can save, edit and print.
 
-**Keepsake** is an English-first, mobile-first AI memory storytelling web application crafted for users in the United States and Europe. Everyday objects speak in the first person, gently inviting their owner into a natural conversation that becomes a truthful, editable editorial story card.
+![The "Before we write" screen. Two of your sentences are worth a look, each with Keep, Edit and Leave out. Five more will be used as you said them.](docs/images/before-we-write.jpg)
 
----
+*Before the story is written, you decide what goes in. The interview shown is invented.*
 
-## Core Journey
+Live app: https://keepsake-k8ri6g.amplify.app/. During an interview it shows whether AI is on ("AI mode") or off ("Local simulation").
 
-1. **Landing Page** — Warm editorial photography and an immediate invitation to begin.
-2. **Choose an Object** — Upload a photograph (with client-side preview & compression), enter any object name manually, or choose from eight curated Western everyday objects (*Old Camera*, *Leather Jacket*, *Vinyl Record*, *Wristwatch*, *Coffee Mug*, *Postcard*, *Childhood Toy*, *Handwritten Letter*).
-3. **The Object Speaks & Dynamic Conversation** — Each object speaks in character using its archetype personality (*Old Camera*: curious, observant, adventurous; *Leather Jacket*: confident, slightly witty, nostalgic; *Coffee Mug*: familiar, gentle, conversational; etc.). Conversation memory tracks actual user-answered topics, confirmed vs. uncertain entities, user corrections, and questions already asked—never marking a topic complete merely because the AI asked about it.
-4. **Truthful Story Card & Editor** —
-   - **Written from the owner's sentences**: The AI is asked to keep the owner's words, order and doubts, and gets nothing else to write from.
-   - **Checked for clear inventions**: A name, place, number or relative the owner never mentioned is rejected. After a second rejection, the card shows the owner's own sentences and says that AI did not write it. No rule can tell whether the rest is right, so the owner has the last word.
-   - **Manual Edit Protection**: Users can edit every field (title, object name, introduction, body, people, places). Once manually edited, Keepsake will never silently overwrite the user's changes without explicit confirmation.
-5. **My Keepsakes** — Personal archival collection persisted in browser `localStorage` with graceful storage error handling and full conversation resumption.
+## What makes it different
 
----
+- **The object asks about its own photo.** If you agree, an AI looks at the photo and lists a few marks or materials it can see, and the object may ask about them. The list is shown to you as the AI's, not as your words, and you can remove anything it got wrong.
+- **You have the last word on every sentence.** Before the story is written, you see every sentence you said. You can keep it, reword it or leave it out. The story is written from what you kept.
+- **You can compare the story with your own words.** Select any sentence on the card, and Keepsake shows the closest thing you said. It doesn't claim that the sentence is right. That is for you to judge.
 
-## Dual-Mode AI & AWS Architecture
+To see a finished card without an interview, choose "See an Example Card" on the home page. It is fictional and labelled as such.
 
-UI components communicate exclusively with [`ResilientStoryEngine`](src/services/aiEngine.ts):
+<!-- FAMILY ARCHIVE: add one bullet here when feature/family-archive is merged. -->
 
-1. **Real AI Mode (`BackendStoryAdapter`)**: Enabled when `VITE_KEEPSAKE_API_BASE_URL` points to your deployed Amazon API Gateway endpoint. Calls the AWS Lambda backend (`backend/src/handler.ts`, `backend/src/storyModelAdapter.ts`), which calls Google Gemini, validates structured JSON outputs (`src/services/modelValidation.ts`), and enforces anti-fabrication guardrails.
-2. **Local Simulation Mode (`ContextualSimulatedEngine`)**: Active automatically when no backend URL is configured, and serves as a seamless fallback on network failure, timeout, or invalid model responses—displaying a calm in-character notice and an unobtrusive mode indicator (`Local simulation` / `Local simulation (fallback)` / `AI mode`).
+## How it uses AI
 
-### Security Principles
-- **Zero frontend secrets**: No API keys, bearer tokens, or AWS credentials are read from `VITE_*` variables or bundled into client code.
-- **Server-side model access**: The AI is Google Gemini. AWS Lambda calls it with an API key supplied at deploy time (`backend/template.yaml`).
-- **Request validation & privacy**: Backend enforces payload size limits (64 KB), message count/length bounds, and never logs user conversation bodies.
+The AI is **Google Gemini**. It describes the photo, writes the object's questions and writes the card.
 
-For full AWS API Gateway + Lambda deployment instructions with Gemini (and optional S3/DynamoDB persistence), see [`docs/AWS_DEPLOYMENT.md`](docs/AWS_DEPLOYMENT.md).
+The object can't remember anything, so the backend rejects an answer in which it claims a memory. It also rejects names, places, numbers and relatives that you never mentioned. A rejected answer gets one more try. If that fails too, you get a standard question, or a card made of your own sentences, and the app says that AI did not write it.
 
----
+Without AI, the app runs in local simulation: built-in questions, and a card put together from your sentences in the browser. In that mode nothing looks at the photo.
 
-## Project Structure
+## What happens to your photos and words
 
-```text
-keepsake/
-├── backend/
-│   ├── scripts/
-│   │   ├── model-eval.ts        # 3-scenario real-model quality & truthfulness evaluator
-│   │   └── local-api.ts         # Local HTTP server wrapping Lambda handler for live testing
-│   ├── src/
-│   │   ├── storyModelAdapter.ts    # Model calls, one retry & honest fallback
-│   │   ├── geminiClient.ts      # Google Gemini client for text and photos
-│   │   ├── modelClient.ts       # Turns AI on only with a paid key and a daily limit
-│   │   ├── spendLimit.ts        # Daily limit in dollars, shared by all instances
-│   │   ├── handler.ts           # AWS Lambda HTTP API handler (AI + optional S3/DynamoDB routes)
-│   │   ├── storage.ts           # Optional DynamoDB story store & S3 presigned photo store
-│   │   └── validation.ts        # Strict request validation, MIME/size bounds & rate safety
-│   ├── package.json
-│   └── template.yaml            # AWS SAM template (API Gateway, Lambda, IAM, optional S3/DDB)
-├── docs/
-│   └── AWS_DEPLOYMENT.md        # Step-by-step AWS deployment, model eval & API contract guide
-├── public/
-│   └── images/objects/          # Editorial still-life photography
-├── src/
-│   ├── components/              # Landing, ChooseObject, Conversation, StoryCard, Collection, Header
-│   ├── data/sampleObjects.ts    # Curated sample objects & archetype inference
-│   ├── services/
-│   │   ├── aiEngine.ts          # Secret-free BackendStoryAdapter & ResilientStoryEngine
-│   │   ├── cloudSync.ts         # Optional S3/DynamoDB background sync (localStorage stays primary)
-│   │   ├── contextualSimulator.ts # Local fallback engine & meaning-preserving prose weaver
-│   │   ├── evidence.ts          # Deterministic evidence matching, stemming & hedge detection
-│   │   ├── memoryExtractor.ts   # People, places & facts for local simulation
-│   │   ├── modelValidation.ts   # JSON parser, fact-evidence verification & anti-fabrication guardrails
-│   │   ├── promptArchitecture.ts# System prompts for replies, stories & photos
-│   │   ├── storage.ts           # localStorage persistence with graceful error reporting
-│   │   └── storyVerifier.ts     # Checks on locally written stories
-│   ├── types/keepsake.ts        # Core domain models & interfaces
-│   └── utils/imageUpload.ts     # Client-side photo upload preview & compression
-├── tests/
-│   ├── fixtures/
-│   │   └── conversationScenarios.ts # 3 reference scenarios (camera, wristwatch, coffee mug)
-│   ├── cloudStorage.test.ts     # S3/DynamoDB routes & CloudStorySync
-│   ├── conversation.test.ts     # Context continuity, non-repetition, fallback & guardrails
-│   ├── evidenceVerification.test.ts # P0 fact-evidence & story-body verification tests
-│   ├── exampleStory.test.ts     # Example card lines traced to its sample conversation
-│   ├── scenarios.test.ts        # P1 three-scenario end-to-end local verification
-│   ├── securityAndBackend.test.ts # Zero frontend secrets, payload validation & Lambda tests
-│   └── storyGeneration.test.ts  # Truthfulness, corrections, uncertainty, edit preservation
-├── .env.example
-└── README.md
-```
+**When AI is off,** nothing you write or upload is sent to an AI.
 
----
+**When AI is on,** the app says so before it sends your words or your photo:
 
-## Installation, Running & Testing
+- The object's name, your note and your answers go to Google Gemini. The photo goes only if you agree. It is first made smaller, which also removes hidden data such as its location.
+- The app shows this notice: "Google says it keeps this for 55 days to check for misuse, and does not use what is sent on its paid tier to improve its products. For adults (18+) only."
+- An answer is sent during the interview, before you decide whether to leave it out. Leaving it out keeps it out of the story. It does not take it back from Google.
+
+**In both cases:**
+
+- Saved stories are kept in your browser. A saved story includes the whole interview, also the sentences you left out.
+- Whoever runs the site can also turn on cloud saving. Saved stories and photos are then copied to Amazon DynamoDB and Amazon S3 under a random ID kept in your browser. That ID is not a sign-in: anyone who has it could read them.
+- The backend does not log what you write. To share out the daily AI limit, it stores a scrambled form of your network address, which is set to expire after two days.
+- The page loads its fonts from Google Fonts.
+
+## Known limits
+
+- **Not yet tried with the real Gemini model.** The automated tests use made-up model answers. How good the real questions and stories are is still unknown.
+- **The checks compare words, not meaning.** A story can use only your words and still be wrong, for example by swapping who did what.
+- **The AI check misses things.** It looks for names, places, numbers, relatives and claimed memories. It doesn't notice an invented event, feeling or reason, and can miss an unfamiliar name at the start of a sentence.
+- **Contradictions are not noticed.** If you say "Mom bought it" and later "Dad bought it", nothing points that out.
+- **"Worth a look" is a hint.** It finds only some signs, such as "I think", "never" or a correction. A sentence it doesn't point out can still be wrong.
+- **Local simulation is simple.** It turns "I wore you" into "I wore this jacket" only where a short list of patterns applies. Other sentences stay as you said them.
+- **English only.**
+
+## Run it
+
+You need Node.js 22.12 or later in version 22, or version 24.
+
+**Without AI.** No account or key is needed:
 
 ```bash
-npm install
-npm run dev       # Start local development server (default: Local Simulation Mode)
-npm test          # Run Vitest unit & integration test suite
-npm run lint      # Run Oxlint static checks
-npm run build     # Type-check with TypeScript and build production bundle
+npm ci
+npm run dev
 ```
 
-To connect a deployed AWS backend locally, copy `.env.example` to `.env.local` and set `VITE_KEEPSAKE_API_BASE_URL`.
+**With AI.** You need a Gemini API key from a Google Cloud project with billing enabled. Real requests cost money. Set `GEMINI_PAID_TIER_CONFIRMED=yes` only if you have checked that the key is on the paid tier: on the free tier Google may use what you write, which the app's notice says does not happen. In Bash:
+
+```bash
+# Terminal 1: the backend, on your computer
+cd backend
+npm ci
+read -rsp 'Gemini API key: ' GEMINI_API_KEY; echo
+export GEMINI_API_KEY GEMINI_PAID_TIER_CONFIRMED=yes AI_DAILY_LIMIT_USD=3
+npm run dev:api
+
+# Terminal 2: the app, in the project folder
+VITE_KEEPSAKE_API_BASE_URL=http://localhost:8787 npm run dev
+```
+
+The key stays in the backend. Anything in a `VITE_` variable ends up in the browser, so never put a secret there.
+
+<!-- FAMILY ARCHIVE: add its setup here when feature/family-archive is merged. -->
+
+## Test it
+
+```bash
+npm test                         # no key needed, no requests to an AI
+npm run lint
+npm run build
+npm --prefix backend run build   # needs "npm ci" in backend/ first
+```
+
+`npm run eval:model`, in `backend/`, holds three short invented interviews with the real model. It sends paid requests, so read [Local Evaluation](docs/AWS_DEPLOYMENT.md#local-evaluation--live-ui-testing-before-deploying) first.
+
+## How it is built
+
+```text
+Browser: React and TypeScript, built with Vite, hosted on AWS Amplify
+  │
+  ├─ AI off: local simulation, in the browser
+  │
+  └─ AI on: Amazon API Gateway ─► AWS Lambda
+                                    ├─► Google Gemini: photo details, questions, story
+                                    ├─► Amazon DynamoDB: daily spending limit for AI
+                                    └─► Amazon DynamoDB and Amazon S3: cloud saving (optional)
+```
+
+<!-- FAMILY ARCHIVE: add Amplify sign-in, Postgres and the Data API here when feature/family-archive is merged. -->
+
+AWS provides the hosting, the API, the server code and the storage. AI stays off unless the backend has a Gemini key, a confirmation that it is on the paid tier, and a daily limit in dollars.
+
+| To read about | Start with |
+| --- | --- |
+| The owner's choices before writing | [src/services/beforeWeWrite.ts](src/services/beforeWeWrite.ts) |
+| Comparing a story sentence with your words | [src/services/storyTrace.ts](src/services/storyTrace.ts) |
+| Rejecting invented names, numbers and memories | [src/services/answerCheck.ts](src/services/answerCheck.ts) |
+| What may be said about a photo | [src/services/photoObservations.ts](src/services/photoObservations.ts) |
+| The retry and the fallback | [backend/src/storyModelAdapter.ts](backend/src/storyModelAdapter.ts) |
+| The daily limit | [backend/src/spendLimit.ts](backend/src/spendLimit.ts) |
+| The AWS resources | [backend/template.yaml](backend/template.yaml) |
+
+[docs/AWS_DEPLOYMENT.md](docs/AWS_DEPLOYMENT.md) covers deployment, costs, every API route, security, and what Google's terms require.
+
+## Contributing and license
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Keepsake is available under the [MIT License](LICENSE).
