@@ -41,8 +41,8 @@ export function StoryCardPage({
   const [isEditing, setIsEditing] = useState(false);
   const [editTitle, setEditTitle] = useState(story.title);
   const [editObjectName, setEditObjectName] = useState(story.objectName);
-  const [editIntro, setEditIntro] = useState(story.introduction);
-  const [editBody, setEditBody] = useState(story.body);
+  const [editIntro, setEditIntro] = useState(story.introduction ?? '');
+  const [editBody, setEditBody] = useState(story.body ?? '');
   const [editPeopleInput, setEditPeopleInput] = useState(story.people.join(', '));
   const [editPlacesInput, setEditPlacesInput] = useState(story.places.join(', '));
   const [justSavedFeedback, setJustSavedFeedback] = useState(false);
@@ -52,8 +52,8 @@ export function StoryCardPage({
   const beginEditing = () => {
     setEditTitle(story.title);
     setEditObjectName(story.objectName);
-    setEditIntro(story.introduction);
-    setEditBody(story.body);
+    setEditIntro(story.introduction ?? '');
+    setEditBody(story.body ?? '');
     setEditPeopleInput(story.people.join(', '));
     setEditPlacesInput(story.places.join(', '));
     setIsEditing(true);
@@ -133,23 +133,16 @@ export function StoryCardPage({
   };
 
   const traced = useMemo(() => traceStory(story), [story]);
-  const { checkCount, editedCount } = traced;
-  const checkLabel = `${checkCount} ${checkCount === 1 ? 'sentence' : 'sentences'} to check`;
-
   const archivalStampLabel = story.isDemo
     ? 'Fictional demo · Invented details'
-    : checkCount > 0
-      ? checkLabel
-      : story.hasManualEdits
-        ? 'Edited by you'
-        : traced.hasConversation
-          ? 'Written from your answers'
-          : 'Story card';
+    : story.hasManualEdits
+      ? 'Edited by you'
+      : traced.hasConversation
+        ? 'Written from your answers'
+        : 'Story card';
 
   const groundingNote = [
     'Keepsake shows the closest thing you said next to each sentence. It can’t tell whether a sentence is right, so please read the whole story.',
-    checkCount > 0 ? `${checkLabel} first.` : '',
-    editedCount > 0 ? 'Sentences you edited are not compared.' : '',
     !story.hasManualEdits && story.verification && !story.verification.passed
       ? `Details to look at: ${story.verification.issues
           .slice(0, 4)
@@ -371,8 +364,8 @@ export function StoryCardPage({
                   onClick={() => {
                     setEditTitle(story.title);
                     setEditObjectName(story.objectName);
-                    setEditIntro(story.introduction);
-                    setEditBody(story.body);
+                    setEditIntro(story.introduction ?? '');
+                    setEditBody(story.body ?? '');
                     setEditPeopleInput(story.people.join(', '));
                     setEditPlacesInput(story.places.join(', '));
                     setIsEditing(false);
