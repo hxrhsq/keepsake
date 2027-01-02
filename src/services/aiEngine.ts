@@ -211,7 +211,7 @@ export class BackendStoryAdapter {
         method: 'GET',
         headers: { Accept: 'application/json' },
       }),
-      // DEV is false in every build, so the public site can never accept the free tier.
+      // Only the development server of `npm run local:ai` has both, never a normal build.
       { allowFreeTier: import.meta.env.DEV && Boolean(import.meta.env.VITE_KEEPSAKE_LOCAL_AI) }
     );
   }

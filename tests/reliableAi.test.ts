@@ -524,3 +524,14 @@ describe('Prompts', () => {
     expect(prompt).toContain('Sunday mornings');
   });
 });
+
+describe('An amount of money in a story', () => {
+  it.each([
+    ['It cost 1200 dollars.', 'It cost $1,200.'],
+    ['It cost $1,200.', 'It cost 1200 dollars.'],
+  ])('may be written differently: "%s" and "%s"', (said, written) => {
+    const messages = ownerMessages(said);
+    expect(findSentencesUnlikeOwner(written, messages, 'Camera')).toEqual([]);
+    expect(checkStory({ title: 'Camera', body: written }, { messages, objectName: 'Camera' }).value?.body).toBe(written);
+  });
+});

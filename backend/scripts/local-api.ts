@@ -22,5 +22,7 @@ const handle = createLambdaHandler({
   getClient: async (visitorAddress) => createModelClient(process.env, { store, visitorAddress }),
 });
 
-const { url } = await serveLocally({ handle, port });
-console.log(`Keepsake local API listening on ${url}`);
+// The address of the local site as `npm run dev` prints it. Requests from other pages are refused.
+const allowedOrigin = process.env.SITE_ORIGIN || 'http://localhost:5173';
+const { url } = await serveLocally({ handle, port, allowedOrigin });
+console.log(`Keepsake local API listening on ${url}, for the site at ${allowedOrigin}`);

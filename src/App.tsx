@@ -773,7 +773,7 @@ export function App() {
 
   return (
     <div className="app-shell">
-      {/* DEV is false in every build, so this never reaches the public site. */}
+      {/* A normal build leaves this out: only the development server has both settings. */}
       {import.meta.env.DEV && import.meta.env.VITE_KEEPSAKE_LOCAL_AI && (
         <LocalAiBar
           apiBaseUrl={import.meta.env.VITE_KEEPSAKE_API_BASE_URL}

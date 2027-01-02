@@ -2,7 +2,7 @@
  * Runs Keepsake with real AI on this computer: npm run local:ai (from the project root).
  * See docs/LOCAL_AI.md. SENDS REQUESTS TO GEMINI.
  *
- *   npm run local:ai -- --max-calls=50   stops after 50 calls a day
+ *   npm run local:ai -- --max-calls=50   stops after 50 calls a day instead of 200
  *   npm run local:ai -- --recording      moves the free-tier line out of the page
  */
 import { spawn } from 'node:child_process';
@@ -12,14 +12,16 @@ import { createCallCounter, startFreeTierApi } from './freeTier';
 
 const API_PORT = 8787;
 const SITE_PORT = 5173;
+/** About 25 interviews with a photo. It also keeps a paid key from running up a bill by accident. */
+const DEFAULT_MAX_CALLS = 200;
 // npm runs this from the project root.
 const root = process.cwd();
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   const limit = args.find((a) => a.startsWith('--max-calls='))?.split('=')[1];
-  const maxCalls = limit === undefined ? undefined : Number(limit);
-  if (maxCalls !== undefined && !(Number.isInteger(maxCalls) && maxCalls > 0)) {
+  const maxCalls = limit === undefined ? DEFAULT_MAX_CALLS : Number(limit);
+  if (!(Number.isInteger(maxCalls) && maxCalls > 0)) {
     throw new Error('--max-calls needs a whole number, for example --max-calls=50.');
   }
   const isRecording = args.includes('--recording');
@@ -70,7 +72,7 @@ async function main(): Promise<void> {
   process.on('SIGINT', () => stop(0));
 
   console.log(`\nOpen ${siteOrigin} in your browser. Press Ctrl+C here to stop.`);
-  console.log('Calls made elsewhere with the same key are not counted.');
+  console.log(`It stops after ${maxCalls} calls a day. Calls made elsewhere with the same key are not counted.`);
   let shown = -1;
   setInterval(() => {
     const { calls } = counter.read();
