@@ -1,11 +1,18 @@
 import { describe, expect, it } from 'vitest';
+import { EXAMPLE_OBJECT, EXAMPLE_STORY } from '../src/data/exampleStory';
 import {
+  asReplacementFor,
+  asSeparateCard,
   buildSnapshot,
   classifyImageUrl,
+  compareBrowserCopy,
   countPeople,
   isFamilyArchiveConfigured,
+  isFictionalExample,
   joinNames,
+  readAllPages,
   restoreStory,
+  saveStoryToArchive,
   splitIntoLines,
   toArchiveError,
   UNREACHABLE_MESSAGE,
@@ -80,6 +87,70 @@ describe('moving a story between the browser and the archive', () => {
     expect(classifyImageUrl('https://bucket.s3.amazonaws.com/photos/x.jpg?X-Amz-Signature=1')).toBe('copy');
     expect(classifyImageUrl('/images/../secret.jpg')).toBe('none');
     expect(classifyImageUrl('javascript:alert(1)')).toBe('none');
+  });
+});
+
+describe('a browser card and an archive copy that differ', () => {
+  const archived = restoreStory(buildSnapshot(story), story.id, 'data:image/jpeg;base64,SMALLER');
+  const edited: KeepsakeStory = { ...story, body: 'Version B.', updatedAt: '2027-01-02T09:00:00.000Z' };
+
+  it('sees which one is newer, whichever way the database writes the time', () => {
+    expect(compareBrowserCopy(undefined, story.updatedAt)).toBe('none');
+    expect(compareBrowserCopy(story, '2027-01-01T11:00:00+00:00')).toBe('same');
+    expect(compareBrowserCopy(edited, '2027-01-01T11:00:00+00:00')).toBe('browser-newer');
+    expect(compareBrowserCopy(story, '2027-01-02T09:00:00+00:00')).toBe('archive-newer');
+  });
+
+  it('opens the archive version beside a newer card, never over it', () => {
+    const separate = asSeparateCard(archived);
+    expect(separate.body).toBe(story.body);
+    const collection = new Map([edited, separate].map((s) => [s.id, s]));
+    expect(collection.size).toBe(2);
+    expect(collection.get(story.id)).toEqual(edited);
+  });
+
+  it('keeps the browser’s own photo when the owner replaces an older card', () => {
+    const replacement = asReplacementFor(story, archived);
+    expect(replacement.id).toBe(story.id);
+    expect(replacement.imageUrl).toBe(story.imageUrl);
+    expect(replacement.cloudImageKey).toBe(story.cloudImageKey);
+  });
+});
+
+describe('the fictional example', () => {
+  const account = { id: 'u1', name: 'Visitor', email: 'visitor@example.com' };
+  const recompiled: KeepsakeStory = { ...story, id: EXAMPLE_STORY.id, objectId: EXAMPLE_OBJECT.id };
+
+  it('is recognized after its card loses the demo flag', () => {
+    expect(isFictionalExample(EXAMPLE_STORY)).toBe(true);
+    expect(isFictionalExample(recompiled)).toBe(true);
+    expect(isFictionalExample({ ...story, id: EXAMPLE_STORY.id })).toBe(true);
+    expect(isFictionalExample({ ...story, objectId: EXAMPLE_OBJECT.id })).toBe(true);
+    expect(isFictionalExample({ ...story, conversation: EXAMPLE_STORY.conversation })).toBe(true);
+  });
+
+  it('does not catch a real story about the same kind of object', () => {
+    expect(isFictionalExample(story)).toBe(false);
+    expect(isFictionalExample({ ...story, objectName: EXAMPLE_OBJECT.name })).toBe(false);
+  });
+
+  it('is refused before anything is sent', async () => {
+    await expect(saveStoryToArchive(recompiled, account, null)).rejects.toMatchObject({ code: 'fictional_example' });
+  });
+});
+
+describe('a long archive', () => {
+  const ids = Array.from({ length: 450 }, (_, i) => ({ id: String(i).padStart(4, '0') }));
+  const pageFrom = (rows: Array<{ id: string }>) => async (after: string | null, size: number) =>
+    rows.filter((row) => after === null || row.id > after).slice(0, size);
+
+  it('is read to the end, each story once', async () => {
+    expect(await readAllPages(pageFrom(ids), (row) => row.id)).toEqual(ids);
+  });
+
+  it('stops when the last page is exactly full or there is nothing', async () => {
+    expect(await readAllPages(pageFrom(ids.slice(0, 400)), (row) => row.id)).toHaveLength(400);
+    expect(await readAllPages(pageFrom([]), (row) => row.id)).toEqual([]);
   });
 });
 

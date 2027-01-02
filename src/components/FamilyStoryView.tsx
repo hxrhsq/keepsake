@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ArrowLeft, Check, Copy, Link2, Lock, Pencil } from 'lucide-react';
 import {
+  asReplacementFor,
+  asSeparateCard,
+  compareBrowserCopy,
   countPeople,
   createInvite,
   deleteArchiveStory,
@@ -9,6 +12,7 @@ import {
   joinNames,
   loadOwnStory,
   MAX_MEMORY_LENGTH,
+  rememberArchiveVersion,
   removeMember,
   revokeInvite,
   saveMemory,
@@ -18,20 +22,23 @@ import {
   type Contribution,
 } from '../services/familyArchive';
 import { buildInviteUrl, openFamilyHome } from '../services/familyRoute';
-import { formatEditorialDate } from '../services/storage';
+import { formatEditorialDate, loadSavedStories } from '../services/storage';
 import type { KeepsakeStory } from '../types/keepsake';
 
 interface FamilyStoryViewProps {
   storyId: string;
   account: Account;
+  browserStories: KeepsakeStory[];
   onOpenInBrowser: (story: KeepsakeStory) => void;
 }
 
-export function FamilyStoryView({ storyId, account, onOpenInBrowser }: FamilyStoryViewProps) {
+export function FamilyStoryView({ storyId, account, browserStories, onOpenInBrowser }: FamilyStoryViewProps) {
   const [story, setStory] = useState<ArchiveStory | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isBusy, setIsBusy] = useState(false);
   const [isWriting, setIsWriting] = useState(false);
+  // Set when the browser and the archive hold different versions of this card.
+  const [differingCopy, setDifferingCopy] = useState<KeepsakeStory | null>(null);
 
   const reload = useCallback(
     () => getArchiveStory(storyId, account.id).then(setStory),
@@ -100,6 +107,31 @@ export function FamilyStoryView({ storyId, account, onOpenInBrowser }: FamilySto
   const alongside = story.contributions.filter((c) => !c.quotedLine);
   const rememberers = [story.ownerName, ...story.contributions.map(nameOf)];
 
+  const openArchived = (prepare: (archived: KeepsakeStory) => KeepsakeStory) =>
+    void loadOwnStory(story).then(
+      (archived) => onOpenInBrowser(prepare(archived)),
+      (err: Error) => setError(err.message)
+    );
+
+  /** Opening never picks a winner: if the two versions differ, the owner does. */
+  const handleOpenToEdit = () => {
+    // Storage first: another tab may have saved this card since the page loaded.
+    const browserCopy =
+      loadSavedStories().find((s) => s.id === story.localId) ?? browserStories.find((s) => s.id === story.localId);
+    const state = compareBrowserCopy(browserCopy, story.sourceUpdatedAt);
+    if (state === 'none') {
+      openArchived((archived) => {
+        rememberArchiveVersion(story.localId, story.sourceUpdatedAt);
+        return archived;
+      });
+    } else if (state === 'same') {
+      rememberArchiveVersion(story.localId, story.sourceUpdatedAt);
+      onOpenInBrowser(browserCopy!);
+    } else {
+      setDifferingCopy(browserCopy!);
+    }
+  };
+
   const myActions = (c: Contribution) =>
     c.authorId === account.id && (
       <MyMemoryActions
@@ -119,15 +151,24 @@ export function FamilyStoryView({ storyId, account, onOpenInBrowser }: FamilySto
             type="button"
             className="btn-ghost"
             disabled={isBusy}
-            onClick={() =>
-              void loadOwnStory(story).then(onOpenInBrowser, (err: Error) => setError(err.message))
-            }
+            onClick={handleOpenToEdit}
           >
             <Pencil size={14} />
             <span>Open to edit</span>
           </button>
         )}
       </div>
+
+      {differingCopy && (
+        <VersionChoice
+          archivedAt={story.sourceUpdatedAt}
+          browserCopy={differingCopy}
+          onOpenBrowserCopy={() => onOpenInBrowser(differingCopy)}
+          onOpenArchived={() => openArchived((archived) => asReplacementFor(differingCopy, archived))}
+          onOpenSeparately={() => openArchived(asSeparateCard)}
+          onCancel={() => setDifferingCopy(null)}
+        />
+      )}
 
       <header className="family-hero">
         {story.imageUrl && (
@@ -294,12 +335,14 @@ export function FamilyStoryView({ storyId, account, onOpenInBrowser }: FamilySto
       {isOwner && (
         <div className="family-danger">
           <ConfirmButton
-            label="Remove this story from the archive"
-            question={`Remove it for everyone? This deletes the archive copy, its photo and invites${
+            label="Remove from the family archive"
+            question={`Remove it for everyone? ${
+              story.memberNames.length > 0 ? `${joinNames(story.memberNames)} will no longer see it. ` : ''
+            }This deletes the archive copy, its photo and invites${
               story.memoryCount > 0
                 ? `, and ${story.memoryCount === 1 ? 'the memory' : `the ${story.memoryCount} memories`} relatives added`
                 : ''
-            }. A copy saved in a browser stays there.`}
+            }. A card saved in My Keepsakes stays there.`}
             confirmLabel="Remove for everyone"
             isBusy={isBusy}
             onConfirm={() => void act(() => deleteArchiveStory(story.id), 'home')}
@@ -307,6 +350,62 @@ export function FamilyStoryView({ storyId, account, onOpenInBrowser }: FamilySto
         </div>
       )}
     </>
+  );
+}
+
+function formatMoment(iso: string): string {
+  return new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(
+    new Date(iso)
+  );
+}
+
+function VersionChoice({
+  archivedAt,
+  browserCopy,
+  onOpenBrowserCopy,
+  onOpenArchived,
+  onOpenSeparately,
+  onCancel,
+}: {
+  archivedAt: string;
+  browserCopy: KeepsakeStory;
+  onOpenBrowserCopy: () => void;
+  onOpenArchived: () => void;
+  onOpenSeparately: () => void;
+  onCancel: () => void;
+}) {
+  const isBrowserNewer = compareBrowserCopy(browserCopy, archivedAt) === 'browser-newer';
+  return (
+    <div id="family-version-choice" className="family-version-choice" role="group" aria-label="Choose a version to edit">
+      <p>
+        <strong>
+          {isBrowserNewer
+            ? 'This browser has a newer version of this card.'
+            : 'This browser has an older version of this card.'}
+        </strong>{' '}
+        Browser: {formatMoment(browserCopy.updatedAt)}. Archive: {formatMoment(archivedAt)}.{' '}
+        {isBrowserNewer
+          ? 'Open the archive version as a separate card if you want both.'
+          : 'If you open the archive version and save it, it replaces the one in this browser.'}
+      </p>
+      <div className="family-form-actions">
+        {isBrowserNewer ? (
+          <button type="button" className="btn-primary family-small-btn" onClick={onOpenBrowserCopy}>
+            Open the newer one
+          </button>
+        ) : (
+          <button type="button" className="btn-primary family-small-btn" onClick={onOpenArchived}>
+            Open the archive version
+          </button>
+        )}
+        <button type="button" className="btn-secondary family-small-btn" onClick={onOpenSeparately}>
+          Open the archive version as a separate card
+        </button>
+        <button type="button" className="btn-ghost" onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    </div>
   );
 }
 

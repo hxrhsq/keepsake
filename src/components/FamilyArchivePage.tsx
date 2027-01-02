@@ -5,6 +5,7 @@ import {
   getAccount,
   INVITE_CLOSED_MESSAGE,
   isFamilyArchiveConfigured,
+  isFictionalExample,
   joinNames,
   listArchive,
   listOwnStrandedMemories,
@@ -48,6 +49,7 @@ export function FamilyArchivePage({ route, browserStories, onOpenStory, onNaviga
   );
   const [isUnreachable, setIsUnreachable] = useState(!isFamilyArchiveConfigured);
   const [notice, setNotice] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   // Part of what useFamilyRoute watches, so a new link redraws this page.
   const inviteToken = readPendingInvite();
 
@@ -73,7 +75,7 @@ export function FamilyArchivePage({ route, browserStories, onOpenStory, onNaviga
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [attempt]);
 
   const handleSignOut = async () => {
     try {
@@ -93,9 +95,24 @@ export function FamilyArchivePage({ route, browserStories, onOpenStory, onNaviga
           <p className="family-notice" role="alert" id="family-unreachable">
             {UNREACHABLE_MESSAGE}
           </p>
-          <button type="button" className="btn-secondary" onClick={() => onNavigate('collection')}>
-            Go to My Keepsakes
-          </button>
+          <div className="family-form-actions">
+            {isFamilyArchiveConfigured && (
+              <button
+                type="button"
+                className="btn-primary"
+                onClick={() => {
+                  setIsUnreachable(false);
+                  setAccount(undefined);
+                  setAttempt(attempt + 1);
+                }}
+              >
+                Try again
+              </button>
+            )}
+            <button type="button" className="btn-secondary" onClick={() => onNavigate('collection')}>
+              Go to My Keepsakes
+            </button>
+          </div>
         </div>
       );
     }
@@ -159,6 +176,7 @@ export function FamilyArchivePage({ route, browserStories, onOpenStory, onNaviga
           key={route.storyId}
           storyId={route.storyId}
           account={account}
+          browserStories={browserStories}
           onOpenInBrowser={(story) => {
             leaveFamily();
             onOpenStory(story);
@@ -218,6 +236,7 @@ function InviteLanding({
   const [displayName, setDisplayName] = useState<string | null>(null);
   const [relation, setRelation] = useState('');
   const [isBusy, setIsBusy] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -228,12 +247,30 @@ function InviteLanding({
     return () => {
       cancelled = true;
     };
-  }, [token]);
+  }, [token, attempt]);
 
   if (preview === undefined) {
     return error ? (
-      <div className="error-banner" role="alert">
-        {error}
+      <div className="family-gate" id="invite-failed">
+        <h1 className="page-title">We couldn’t open your invitation</h1>
+        <p className="page-subtitle" role="alert">
+          {error} The link itself may still be good.
+        </p>
+        <div className="family-form-actions">
+          <button
+            type="button"
+            className="btn-primary"
+            onClick={() => {
+              setError(null);
+              setAttempt(attempt + 1);
+            }}
+          >
+            Try again
+          </button>
+          <button type="button" className="btn-secondary" onClick={() => onDone(null)}>
+            Not now
+          </button>
+        </div>
       </div>
     ) : (
       <p className="family-quiet" role="status">
@@ -282,6 +319,9 @@ function InviteLanding({
           What you write appears under your name, exactly as you type it. {preview.ownerName} and the people
           invited to this story can read it. Only you can change it.
         </p>
+        <button id="invite-dismiss" type="button" className="family-text-link" onClick={() => onDone(null)}>
+          Not now. The link works until it’s used or expires.
+        </button>
       </div>
 
       {account ? (
@@ -387,7 +427,7 @@ function ArchiveHome({ account, browserStories }: { account: Account; browserSto
   const own = items.filter((i) => i.ownerId === account.id);
   const shared = items.filter((i) => i.ownerId !== account.id);
   const archivedLocalIds = new Set(own.map((i) => i.localId));
-  const notYetArchived = browserStories.filter((s) => !s.isDemo && !archivedLocalIds.has(s.id));
+  const notYetArchived = browserStories.filter((s) => !isFictionalExample(s) && !archivedLocalIds.has(s.id));
 
   return (
     <>
@@ -448,7 +488,7 @@ function ArchiveHome({ account, browserStories }: { account: Account; browserSto
                   disabled={busyId !== null}
                   onClick={() =>
                     void run(story.id, async () => {
-                      const { photoMissing } = await saveStoryToArchive(story, account);
+                      const { photoMissing } = await saveStoryToArchive(story, account, null);
                       return photoMissing
                         ? `“${story.title}” is in your archive, but its photo couldn’t be copied.`
                         : `“${story.title}” is in your archive.`;

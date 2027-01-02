@@ -4,11 +4,16 @@ import {
   findArchivedCopy,
   getAccount,
   isFamilyArchiveConfigured,
+  isFictionalExample,
+  isKnownArchiveVersion,
+  joinNames,
   saveStoryToArchive,
   type Account,
+  type ArchiveError,
   type ArchiveListItem,
 } from '../services/familyArchive';
 import { openFamilyHome, openFamilyStory } from '../services/familyRoute';
+import { formatEditorialDate } from '../services/storage';
 import type { KeepsakeStory } from '../types/keepsake';
 import '../family.css';
 
@@ -23,8 +28,10 @@ export function FamilyStoryPanel({ story }: { story: KeepsakeStory }) {
   const [isBusy, setIsBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
+  const isExample = isFictionalExample(story);
+
   useEffect(() => {
-    if (!isFamilyArchiveConfigured || story.isDemo) return;
+    if (!isFamilyArchiveConfigured || isExample) return;
     let cancelled = false;
     (async () => {
       const found = await getAccount();
@@ -37,18 +44,20 @@ export function FamilyStoryPanel({ story }: { story: KeepsakeStory }) {
     return () => {
       cancelled = true;
     };
-  }, [story.id, story.isDemo]);
+  }, [story.id, isExample]);
 
-  if (!isReady || story.isDemo) return null;
+  if (!isReady || isExample) return null;
 
   const isBehind = copy !== null && Date.parse(copy.sourceUpdatedAt) < Date.parse(story.updatedAt);
+  // Another device may have updated the archive since this browser last did.
+  const isReplacing = isBehind && !isKnownArchiveVersion(story.id, copy.sourceUpdatedAt);
 
   const handleSave = async () => {
     if (!account) return;
     setIsBusy(true);
     setMessage(null);
     try {
-      const { id, photoMissing } = await saveStoryToArchive(story, account);
+      const { id, photoMissing } = await saveStoryToArchive(story, account, copy?.sourceUpdatedAt ?? null);
       if (!copy && !photoMissing) {
         openFamilyStory(id);
         return;
@@ -59,27 +68,53 @@ export function FamilyStoryPanel({ story }: { story: KeepsakeStory }) {
       );
     } catch (err) {
       setMessage((err as Error).message);
+      // Show the version that got there first, so the next press is an informed one.
+      if ((err as ArchiveError).code === 'archive_changed') {
+        await findArchivedCopy(account.id, story.id).then(setCopy, () => undefined);
+      }
     } finally {
       setIsBusy(false);
     }
   };
+
+  const describe = (): string => {
+    if (!account) {
+      return 'Keep this story in an archive that follows you to any device, and invite family to add their own memory of it.';
+    }
+    if (!copy) {
+      return 'Add this story to your archive, then invite someone to remember it with you. Only you see it until you do.';
+    }
+    if (isReplacing) {
+      return `The archive has a different version of this card, from ${formatEditorialDate(copy.sourceUpdatedAt)}. Look at it before you replace it: replacing removes that version for everyone.`;
+    }
+    if (isBehind) {
+      return 'You’ve changed this card since you added it. The archive, and anyone you invited, still has the earlier version.';
+    }
+    if (Date.parse(copy.sourceUpdatedAt) > Date.parse(story.updatedAt)) {
+      return 'The archive has a newer version of this card than this browser.';
+    }
+    if (copy.memberNames.length === 0) return 'Only you can see it so far.';
+    const people = copy.memberNames.length === 1 ? 'person' : 'people';
+    const memories = copy.memoryCount === 1 ? 'memory' : 'memories';
+    return `Shared with ${copy.memberNames.length} ${people}. ${copy.memoryCount} ${memories} added.`;
+  };
+
+  const saveLabel = isReplacing ? 'Replace the archive copy' : copy ? 'Update the archive copy' : 'Add to my archive';
 
   return (
     <aside className="family-panel" id="family-story-panel" aria-label="Family archive">
       <Users size={20} aria-hidden="true" />
       <div>
         <h2>{copy ? 'In your family archive' : 'Who else remembers this?'}</h2>
-        <p>
-          {!account
-            ? 'Keep this story in an archive that follows you to any device, and invite family to add their own memory of it.'
-            : !copy
-              ? 'Add this story to your archive, then invite someone to remember it with you. Only you see it until you do.'
-              : isBehind
-                ? 'You’ve changed this card since you added it. The archive, and anyone you invited, still has the earlier version.'
-                : copy.memberNames.length > 0
-                  ? `Shared with ${copy.memberNames.length} ${copy.memberNames.length === 1 ? 'person' : 'people'}. ${copy.memoryCount} ${copy.memoryCount === 1 ? 'memory' : 'memories'} added.`
-                  : 'Only you can see it so far.'}
-        </p>
+        <p>{describe()}</p>
+        {copy && (
+          <p className="family-panel-note">
+            Removing this card from My Keepsakes leaves the archive copy in place.{' '}
+            {copy.memberNames.length > 0
+              ? `${joinNames(copy.memberNames)} can still read it.`
+              : 'You can still open it there.'}
+          </p>
+        )}
         {message && <p role="status">{message}</p>}
       </div>
       <div className="family-panel-actions">
@@ -96,7 +131,7 @@ export function FamilyStoryPanel({ story }: { story: KeepsakeStory }) {
             disabled={isBusy}
             onClick={handleSave}
           >
-            {isBusy ? 'Saving…' : copy ? 'Update the archive copy' : 'Add to my archive'}
+            {isBusy ? 'Saving…' : saveLabel}
           </button>
         )}
         {copy && (

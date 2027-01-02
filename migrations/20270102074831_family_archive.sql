@@ -24,8 +24,12 @@ create table public.archive_stories (
   title             text not null check (char_length(btrim(title)) between 1 and 300),
   introduction      text not null default '' check (char_length(introduction) <= 2000),
   body              text not null check (char_length(btrim(body)) between 1 and 20000),
-  people            text[] not null default '{}' check (cardinality(people) <= 60),
-  places            text[] not null default '{}' check (cardinality(places) <= 60),
+  people            text[] not null default '{}'
+    constraint archive_stories_people_limit
+    check (cardinality(people) <= 60 and octet_length(array_to_string(people, ',')) <= 6000),
+  places            text[] not null default '{}'
+    constraint archive_stories_places_limit
+    check (cardinality(places) <= 60 and octet_length(array_to_string(places, ',')) <= 6000),
   -- One of the site's own pictures. A person's photo lives in archive_story_photos.
   stock_image_path  text check (stock_image_path ~ '^/images/[A-Za-z0-9/_-]+\.(jpg|jpeg|png|webp|avif|svg)$'),
   edited_by_owner   boolean not null default false,
@@ -253,12 +257,14 @@ grant execute on function private.my_story_ids() to authenticated;
 -- ---------------------------------------------------------------- functions the page calls
 
 -- Adds a browser story to the caller's archive, or updates the copy already there.
+-- p_base_version is the source_updated_at of the copy the caller means to replace. If the
+-- archive holds another version by now, nothing changes and the caller hears about it.
 -- Runs as the caller: every write below goes through the grants and policies above.
 create function public.save_archive_story(
   p_local_id text, p_owner_name text, p_object_name text, p_title text, p_introduction text,
   p_body text, p_people text[], p_places text[], p_edited_by_owner boolean,
   p_told_at timestamptz, p_source_updated_at timestamptz,
-  p_stock_image_path text, p_photo text, p_snapshot jsonb
+  p_stock_image_path text, p_photo text, p_snapshot jsonb, p_base_version timestamptz
 ) returns uuid
   language plpgsql security invoker set search_path = ''
   as $$
@@ -287,7 +293,12 @@ create function public.save_archive_story(
       edited_by_owner = excluded.edited_by_owner,
       told_at = excluded.told_at,
       source_updated_at = excluded.source_updated_at
+      where s.source_updated_at = p_base_version
     returning s.id into v_id;
+
+    if v_id is null then
+      raise exception 'archive_changed' using errcode = 'P0001';
+    end if;
 
     if p_photo is not null then
       insert into public.archive_story_photos (story_id, data_url) values (v_id, p_photo)
@@ -400,13 +411,13 @@ create function public.accept_story_invite(p_token text, p_display_name text, p_
   end $$;
 
 revoke execute on function public.save_archive_story(text, text, text, text, text, text, text[], text[], boolean,
-  timestamptz, timestamptz, text, text, jsonb) from public, anon;
+  timestamptz, timestamptz, text, text, jsonb, timestamptz) from public, anon;
 revoke execute on function public.create_story_invite(uuid, text) from public, anon;
 revoke execute on function public.peek_story_invite(text) from public;
 revoke execute on function public.accept_story_invite(text, text, text) from public, anon;
 
 grant execute on function public.save_archive_story(text, text, text, text, text, text, text[], text[], boolean,
-  timestamptz, timestamptz, text, text, jsonb) to authenticated;
+  timestamptz, timestamptz, text, text, jsonb, timestamptz) to authenticated;
 grant execute on function public.create_story_invite(uuid, text) to authenticated;
 grant execute on function public.accept_story_invite(text, text, text) to authenticated;
 grant execute on function public.peek_story_invite(text) to anon, authenticated;

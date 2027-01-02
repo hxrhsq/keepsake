@@ -62,6 +62,15 @@ Browser storage and the optional DynamoDB and S3 sync are unchanged. Nothing is 
 the person presses "Add to archive" on a story. The browser copy stays, and later edits reach the
 archive only when they press "Update the archive copy".
 
+Neither copy silently replaces a different one:
+
+- "Open to edit" asks when the browser and the archive hold different versions. A newer browser card is
+  never replaced; the archive version can be opened as a separate card.
+- An update names the archive version it replaces, and the database refuses it if another device has
+  saved one since. The page then shows that version's date and asks before replacing it.
+
+Keepsake's fictional example can't be added, even after its card has been recompiled or saved.
+
 A relative's words live only in `story_contributions`. They never enter a story's `conversation`,
 which the rest of the app treats as the owner's own words.
 
@@ -72,7 +81,8 @@ Needs Docker and AWS CLI v2. No AWS account is used.
 ```bash
 npm ci
 aws amplifygen3 local run      # backend on :3001, site on the port it prints, test mail on :8025
-npm run test:family            # in another terminal: access rules, tested as four real users
+npm run build                  # in another terminal
+npm run test:family            # access rules, tested as four real users, and what the build contains
 aws amplifygen3 local db lint --schema public,private
 ```
 

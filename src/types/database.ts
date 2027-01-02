@@ -256,6 +256,7 @@ export type Database = {
       }
       save_archive_story: {
         Args: {
+          p_base_version: string
           p_body: string
           p_edited_by_owner: boolean
           p_introduction: string

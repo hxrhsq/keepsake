@@ -462,7 +462,7 @@ export function StoryCardPage({
                 onClick={() => setConfirmDelete(true)}
               >
                 <Trash2 size={14} />
-                <span>Remove from Archive</span>
+                <span>Remove from My Keepsakes</span>
               </button>
             ) : (
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>

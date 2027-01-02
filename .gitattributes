@@ -1,0 +1,2 @@
+# Applied migrations are compared by checksum: keep the same bytes on every machine.
+migrations/*.sql text eol=lf

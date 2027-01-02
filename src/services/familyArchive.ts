@@ -1,4 +1,5 @@
 import type { createClient } from '@aws-amplifygen3/backend-client-js';
+import { EXAMPLE_OBJECT, EXAMPLE_STORY } from '../data/exampleStory';
 import type { Database, Json } from '../types/database';
 import type { KeepsakeStory } from '../types/keepsake';
 
@@ -107,6 +108,8 @@ const FRIENDLY: Record<string, string> = {
   archive_full: 'Your archive holds 50 stories, which is the limit for now. Remove one to add another.',
   too_many_invites: 'This story already has 30 people and open invites. Revoke an invite or remove someone first.',
   story_not_found: 'This story isn’t in your archive any more.',
+  archive_changed:
+    'The archive already has another version of this card, so nothing was replaced. Open the archive copy first.',
   quote_not_in_story: 'The story changed while you were writing. Choose the line again, then save.',
   '23514': 'Something here is too long to keep in the archive. Shorten it and try again.',
   '42501': 'You don’t have access to do that. Sign in again, or ask the story’s owner.',
@@ -239,8 +242,29 @@ export async function resetPassword(token: string, newPassword: string): Promise
 
 // ---------------------------------------------------------------- reading
 
+const PAGE_SIZE = 200;
+
+/**
+ * Reads every row, a page at a time, in the order of a unique key. The Data API returns at
+ * most 1,000 rows and doesn't say when it has left some out.
+ */
+export async function readAllPages<Row>(
+  readPage: (after: string | null, size: number) => Promise<Row[]>,
+  keyOf: (row: Row) => string,
+  size = PAGE_SIZE
+): Promise<Row[]> {
+  const rows: Row[] = [];
+  let after: string | null = null;
+  for (;;) {
+    const page: Row[] = await readPage(after, size);
+    rows.push(...page);
+    if (page.length < size) return rows;
+    after = keyOf(page[page.length - 1]);
+  }
+}
+
 const LIST_COLUMNS =
-  'id, owner_id, owner_name, local_id, object_name, title, body, stock_image_path, told_at, source_updated_at, story_members(display_name, joined_at), story_contributions(id)' as const;
+  'id, owner_id, owner_name, local_id, object_name, title, body, stock_image_path, told_at, source_updated_at, updated_at, story_members(display_name, joined_at), story_contributions(id)' as const;
 
 interface ListRow {
   id: string;
@@ -253,6 +277,7 @@ interface ListRow {
   stock_image_path: string | null;
   told_at: string;
   source_updated_at: string;
+  updated_at: string;
   story_members: Array<{ display_name: string; joined_at: string }>;
   story_contributions: Array<{ id: string }>;
 }
@@ -278,10 +303,17 @@ function toListItem(row: ListRow): ArchiveListItem {
 
 /** Every story this account can see: its own, and the ones it was invited to. */
 export async function listArchive(): Promise<ArchiveListItem[]> {
-  const rows = await ask((b) =>
-    b.from('archive_stories').select(LIST_COLUMNS).order('updated_at', { ascending: false }).limit(200)
+  const rows = await readAllPages<ListRow>(
+    async (after, size) => {
+      const page = await ask((b) => {
+        const query = b.from('archive_stories').select(LIST_COLUMNS).order('id').limit(size);
+        return after ? query.gt('id', after) : query;
+      });
+      return page as unknown as ListRow[];
+    },
+    (row) => row.id
   );
-  return (rows as unknown as ListRow[]).map(toListItem);
+  return rows.sort((a, b) => b.updated_at.localeCompare(a.updated_at)).map(toListItem);
 }
 
 /** The archive copy of a browser story, if this account has one. */
@@ -377,8 +409,22 @@ export async function getArchiveStory(storyId: string, accountId: string): Promi
 /** Memories this person wrote on stories they can no longer open. They can still delete them. */
 export async function listOwnStrandedMemories(accountId: string): Promise<Contribution[]> {
   const [mine, memberships] = await Promise.all([
-    ask((b) => b.from('story_contributions').select('*').eq('author_id', accountId)),
-    ask((b) => b.from('story_members').select('story_id').eq('user_id', accountId)),
+    readAllPages(
+      (after, size) =>
+        ask((b) => {
+          const query = b.from('story_contributions').select('*').eq('author_id', accountId).order('id').limit(size);
+          return after ? query.gt('id', after) : query;
+        }),
+      (row) => row.id
+    ),
+    readAllPages(
+      (after, size) =>
+        ask((b) => {
+          const query = b.from('story_members').select('story_id').eq('user_id', accountId).order('story_id').limit(size);
+          return after ? query.gt('story_id', after) : query;
+        }),
+      (row) => row.story_id
+    ),
   ]);
   const open = new Set(memberships.map((m) => m.story_id));
   return mine.filter((c) => !open.has(c.story_id)).map(toContribution);
@@ -454,11 +500,92 @@ export function restoreStory(snapshot: unknown, localId: string, imageUrl: strin
   };
 }
 
-/** Copies a story from this browser into the archive, or updates the copy already there. */
+const EXAMPLE_MESSAGE_IDS = new Set(EXAMPLE_STORY.conversation.map((m) => m.id));
+
+/**
+ * The fictional example, whatever has happened to its card since. Recompiling it used to
+ * drop isDemo, so cards already saved without the flag are recognized by where they came from.
+ */
+export function isFictionalExample(story: KeepsakeStory): boolean {
+  return (
+    Boolean(story.isDemo) ||
+    story.id === EXAMPLE_STORY.id ||
+    story.objectId === EXAMPLE_OBJECT.id ||
+    (story.conversation ?? []).some((m) => EXAMPLE_MESSAGE_IDS.has(m.id))
+  );
+}
+
+/** How the card saved in this browser relates to the archive copy of the same story. */
+export type BrowserCopyState = 'none' | 'same' | 'browser-newer' | 'archive-newer';
+
+export function compareBrowserCopy(
+  browserCopy: Pick<KeepsakeStory, 'updatedAt'> | undefined,
+  archivedVersion: string
+): BrowserCopyState {
+  if (!browserCopy) return 'none';
+  const difference = Date.parse(browserCopy.updatedAt) - Date.parse(archivedVersion);
+  return difference === 0 ? 'same' : difference > 0 ? 'browser-newer' : 'archive-newer';
+}
+
+/**
+ * The archive version, ready to take the place of an older browser card. The browser keeps
+ * its own picture and cloud photo: a card's picture never changes, and the archive's is smaller.
+ */
+export function asReplacementFor(browserCopy: KeepsakeStory, archived: KeepsakeStory): KeepsakeStory {
+  return {
+    ...archived,
+    imageUrl: browserCopy.imageUrl,
+    cloudImageKey: browserCopy.cloudImageKey,
+    cloudSyncedAt: browserCopy.cloudSyncedAt,
+  };
+}
+
+/** The archive version as a card of its own, so saving it can't replace anything. */
+export function asSeparateCard(archived: KeepsakeStory): KeepsakeStory {
+  return { ...archived, id: `story-${crypto.randomUUID()}` };
+}
+
+// Which archive version this browser last saved or opened, by story. If the archive holds
+// another one, it changed elsewhere, and replacing it has to be a deliberate choice.
+const KNOWN_VERSIONS_KEY = 'keepsake.archive_versions.v1';
+
+function readKnownVersions(): Record<string, string> {
+  try {
+    const parsed: unknown = JSON.parse(window.localStorage.getItem(KNOWN_VERSIONS_KEY) ?? '{}');
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function rememberArchiveVersion(localId: string, version: string): void {
+  try {
+    window.localStorage.setItem(KNOWN_VERSIONS_KEY, JSON.stringify({ ...readKnownVersions(), [localId]: version }));
+  } catch {
+    // Without it, the next update asks before replacing.
+  }
+}
+
+export function isKnownArchiveVersion(localId: string, version: string): boolean {
+  return Date.parse(readKnownVersions()[localId] ?? '') === Date.parse(version);
+}
+
+/**
+ * Copies a story from this browser into the archive. `replaces` is the version of the archive
+ * copy it takes the place of, or null for a story that isn't there yet; the database refuses
+ * if it holds any other version by then.
+ */
 export async function saveStoryToArchive(
   story: KeepsakeStory,
-  account: Account
+  account: Account,
+  replaces: string | null
 ): Promise<{ id: string; photoMissing: boolean }> {
+  if (isFictionalExample(story)) {
+    throw new ArchiveError(
+      'fictional_example',
+      'This card comes from Keepsake’s made-up example, so it can’t be kept as a family story.'
+    );
+  }
   const picture = await preparePicture(story.imageUrl);
   const id = await ask((b) =>
     b.rpc('save_archive_story', {
@@ -477,8 +604,10 @@ export async function saveStoryToArchive(
       p_stock_image_path: (picture.kind === 'stock' ? picture.path : null) as string,
       p_photo: (picture.kind === 'photo' ? picture.dataUrl : null) as string,
       p_snapshot: buildSnapshot(story),
+      p_base_version: replaces as string,
     })
   );
+  rememberArchiveVersion(story.id, story.updatedAt);
   return { id, photoMissing: picture.kind === 'missing' };
 }
 
