@@ -20,14 +20,11 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import type { ConversationMessage, KeepsakeObject } from '../../src/types/keepsake';
 import { textContainsPhrase } from '../../src/services/evidence';
-import { createGeminiClient, DEFAULT_GEMINI_MODEL_ID } from '../src/geminiClient';
+import { createGeminiClient, DEFAULT_GEMINI_MODEL_ID, GEMINI_PRICES } from '../src/geminiClient';
 import { ModelProviderError } from '../src/modelProviderError';
 import { StoryModelAdapter, type AiAttempt } from '../src/storyModelAdapter';
 import { callsFor, EVAL_INTERVIEWS, nextInterview, type EvalInterview } from './evalPlan';
 
-/** US dollars per million tokens: https://ai.google.dev/gemini-api/docs/pricing */
-const INPUT_PRICE = 1.5;
-const OUTPUT_PRICE = 7.5;
 /** Free keys allow few calls a minute. An answer may take two, so at most five start in one. */
 const CALLS_BEFORE_WAITING = 3;
 const MINUTE_MS = 61_000;
@@ -193,7 +190,10 @@ async function main(): Promise<void> {
     reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
   }
   const times = attempts.map((a) => a.ms).sort((a, b) => a - b);
-  const cost = (usage.input * INPUT_PRICE + usage.output * OUTPUT_PRICE) / 1_000_000;
+  const prices = GEMINI_PRICES.get(modelId);
+  const cost = prices
+    ? `$${((usage.input * prices.input + usage.output * prices.output) / 1_000_000).toFixed(4)}`
+    : 'unknown, because the prices of this model are not built in';
   const summary = [
     '- Content: invented conversations and the app’s own sample photo. No real memories.',
     `- Model: \`${modelId}\``,
@@ -207,7 +207,7 @@ async function main(): Promise<void> {
     `- Time per text call: median ${times[Math.floor(times.length / 2)] ?? 0} ms, longest ${times.at(-1) ?? 0} ms`,
     `- Calls: ${callTimes.length} of at most ${maxCalls}`,
     `- Tokens: ${usage.input} in, ${usage.output} out, thinking included`,
-    `- Estimated cost on a paid key: $${cost.toFixed(4)}`,
+    `- Estimated cost on a paid key: ${cost}`,
     `- To look at: ${problems.join('; ') || 'nothing noticed'}`,
   ];
   console.log(`\n${summary.join('\n')}`);

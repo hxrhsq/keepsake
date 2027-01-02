@@ -122,7 +122,7 @@ Logs have one line for each try that failed (`keepsake_ai_attempt`): the task, t
 
 Both commands below send requests to Gemini, which cost money on a paid key. Set `GEMINI_API_KEY` in your shell first, and never type a key into a command that your shell history keeps.
 
-- **The evaluation** sends only invented conversations and the app's own sample photo, so it may also run on a free-tier key. It makes 14 calls in about four minutes, for about $0.03 on a paid key, and never more than `--max-calls`. An interview starts only if it could finish with every answer retried, so after several retries only two of the three run.
+- **The evaluation** sends only invented conversations and the app's own sample photo, so it may also run on a free-tier key. It makes 14 calls in about four minutes, for about $0.01 on a paid key, and never more than `--max-calls`. An interview starts only if it could finish with every answer retried, so after several retries only two of the three run.
 - **The full app** sends whatever you type. It also needs `GEMINI_PAID_TIER_CONFIRMED=yes`, so read [Set up Gemini](#2-set-up-gemini) first, and `AI_DAILY_LIMIT_USD`.
 
 ```bash
@@ -172,20 +172,20 @@ This runs strict TypeScript type-checking (`tsc -p tsconfig.json --noEmit`) and 
 - It does not use paid-tier prompts or responses to improve its products. It [logs them "for a limited period of time, solely for detecting and preventing violations" of its use policy, and "this data may be stored transiently or cached in any country in which Google or its agents maintain facilities"](https://ai.google.dev/gemini-api/terms#data-use-paid). The app therefore names no processing location. Google's [usage policy page](https://ai.google.dev/gemini-api/docs/usage-policies) gives 55 days for these logs.
 - Separately, Google AI Studio can [log requests for the project owner](https://ai.google.dev/gemini-api/docs/logs-datasets), and does so by default for projects created since 26 October 2026. The backend turns this off on every request (`store: false`). Turn it off in the project's AI Studio settings as well.
 
-**Model.** `GeminiModelId` defaults to [`gemini-3.6-flash`](https://ai.google.dev/gemini-api/docs/models/gemini-3.6-flash), for text and photos. Another model must support the [`minimal` thinking level](https://ai.google.dev/gemini-api/docs/thinking#thinking-levels), or every request fails; `gemini-3.8-flash` does not support it.
+**Model.** `GeminiModelId` defaults to [`gemini-3.5-flash-lite`](https://ai.google.dev/gemini-api/docs/models/gemini-3.5-flash-lite), for text and photos. [`gemini-3.6-flash`](https://ai.google.dev/gemini-api/docs/models/gemini-3.6-flash) is larger and costs about four times as much. Any other model must support the [`minimal` thinking level](https://ai.google.dev/gemini-api/docs/thinking#thinking-levels), or every request fails; `gemini-3.8-flash` does not support it.
 
-**Cost.** [From 1 January 2027](https://ai.google.dev/gemini-api/docs/pricing) this model costs $1.50 per million input tokens and $7.50 per million output tokens, thinking included. From that price, as an **estimate and not a measurement**:
+**Cost.** As of 2 January 2027, [Google's prices](https://ai.google.dev/gemini-api/docs/pricing) per million tokens, thinking included, are $0.30 in and $2.50 out for `gemini-3.5-flash-lite`, and $1.50 and $7.50 for `gemini-3.6-flash`. From these, as an **estimate and not a measurement**:
 
-| | Input tokens | Output tokens | Cost |
-| --- | --- | --- | --- |
-| One photo | about 1,500 (up to 1,120 for the image, the rest prompt) | about 250 | about $0.004 |
-| One full interview | about 8,400 | about 1,400 | about $0.02 |
+| | Input tokens | Output tokens | `gemini-3.5-flash-lite` | `gemini-3.6-flash` |
+| --- | --- | --- | --- | --- |
+| One photo | about 1,500 (up to 1,120 for the image, the rest prompt) | about 250 | about $0.001 | about $0.004 |
+| One full interview | about 8,400 | about 1,400 | about $0.006 | about $0.02 |
 
 A full interview here means one photo, the opening, five replies and the story. The image figure is Google's [maximum at the default resolution](https://ai.google.dev/gemini-api/docs/media-resolution#token-counts). Text tokens are the measured prompt lengths divided by four characters per token. Answer lengths are assumed, with 100 thinking tokens per call. A retry costs as much as the call it repeats, so the worst case is about twice as much.
 
 #### Daily limit
 
-`AiDailyLimitUsd` is the most that AI may cost per day for all visitors together. It has no default, so you have to choose; **$3 is a good start**. That is about 150 interviews at the estimate above, and at most about $90 a month.
+`AiDailyLimitUsd` is the most that AI may cost per day for all visitors together. It has no default, so you have to choose; **$3 is a good start**. That is about 500 interviews at the estimate above, or 150 with `gemini-3.6-flash`, and at most about $90 a month.
 
 Before each call, the backend adds the most that call can cost to the day's total in DynamoDB, in one atomic step that fails if the total would go over the limit. After the answer, it corrects that amount to the cost of the tokens Google counted.
 
@@ -193,7 +193,7 @@ Before each call, the backend adds the most that call can cost to the day's tota
 - **If the counter cannot be reached, no AI call is made.** The app says that AI is not available and continues in local simulation.
 - **The day changes at midnight Pacific time,** like Google's own quotas.
 - **One address may use a fifth of the daily limit,** so that one visitor cannot use up the AI for everyone. People who share an address, such as a household or an office, share that part. Someone with many addresses can still use up the whole day. The cost then stays within the limit, but the AI is off for everybody until midnight.
-- **Prices:** the limit is only right while the prices are. They are built in for `gemini-3.6-flash`. For another model, set `GeminiInputPrice` and `GeminiOutputPrice`, or AI stays off. Check them when Google changes its [prices](https://ai.google.dev/gemini-api/docs/pricing).
+- **Prices:** the limit is only right while the prices are. They are built in for `gemini-3.5-flash-lite` and `gemini-3.6-flash`, and follow the model you choose. For any other model, set `GeminiInputPrice` and `GeminiOutputPrice`, or AI stays off. Check them when Google changes its [prices](https://ai.google.dev/gemini-api/docs/pricing).
 
 **What is stored:** one item per day with its total, and one per address and day. An address is never stored. Its item is named by a keyed hash (HMAC-SHA256) of the address and the date, with the Gemini key as the secret, so it is different every day and cannot be turned back without that key. Someone who has the key could test addresses one by one. DynamoDB deletes these items after they expire, two days later for addresses and 30 days later for totals; [typically within a few days](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/TTL.html).
 

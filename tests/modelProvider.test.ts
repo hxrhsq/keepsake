@@ -11,7 +11,7 @@ import { ResilientStoryEngine } from '../src/services/aiEngine';
 import { describeAiService, parseAiServiceStatus, type AiServiceInfo } from '../src/services/aiService';
 
 const GEMINI_URL =
-  'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent';
+  'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent';
 const PAID = { GEMINI_PAID_TIER_CONFIRMED: 'yes', AI_DAILY_LIMIT_USD: '3' };
 const store = createMemorySpendStore();
 const PRIVATE_TEXT = 'My sister gave it to me in Dublin.';

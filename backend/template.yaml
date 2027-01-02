@@ -34,16 +34,17 @@ Parameters:
       good start; below 1 is too little for normal use. With 0, AI stays off.
   GeminiModelId:
     Type: String
-    Default: gemini-3.6-flash
+    Default: gemini-3.5-flash-lite
     AllowedPattern: '^gemini-[a-z0-9.-]+$'
     Description: >-
       Gemini model for text and photos. It must support the 'minimal' thinking level.
-      With another model, also set both prices below, or AI stays off.
+      The prices of gemini-3.5-flash-lite and gemini-3.6-flash are built in. With any
+      other model, also set both prices below, or AI stays off.
   GeminiInputPrice:
     Type: String
     Default: ''
     AllowedPattern: '^$|^\d+(\.\d+)?$'
-    Description: US dollars per million input tokens. Empty uses the price of the default model.
+    Description: US dollars per million input tokens. Empty uses the built-in price of the model.
   GeminiOutputPrice:
     Type: String
     Default: ''

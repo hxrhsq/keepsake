@@ -18,9 +18,16 @@ import type { CallBudget, TokenCount, TokenPrices } from './spendLimit';
  * x-goog-api-key header. It must belong to a project with billing enabled; see
  * docs/AWS_DEPLOYMENT.md for why the unpaid tier is not supported.
  */
-export const DEFAULT_GEMINI_MODEL_ID = 'gemini-3.6-flash';
-/** From 1 January 2027: https://ai.google.dev/gemini-api/docs/pricing */
-export const DEFAULT_GEMINI_PRICES: TokenPrices = { input: 1.5, output: 7.5 };
+export const DEFAULT_GEMINI_MODEL_ID = 'gemini-3.5-flash-lite';
+/**
+ * Paid-tier prices of the models this app was written for, thinking included, as of
+ * 2 January 2027: https://ai.google.dev/gemini-api/docs/pricing
+ * Both take images at the same resolution and support the minimal thinking level.
+ */
+export const GEMINI_PRICES: ReadonlyMap<string, TokenPrices> = new Map([
+  ['gemini-3.5-flash-lite', { input: 0.3, output: 2.5 }],
+  ['gemini-3.6-flash', { input: 1.5, output: 7.5 }],
+]);
 const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
 
 /**
@@ -30,7 +37,7 @@ const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models
  */
 export const THINKING_HEADROOM_TOKENS = 2_048;
 
-/** The most one image counts at the default resolution: https://ai.google.dev/gemini-api/docs/media-resolution#token-counts */
+/** The most one image counts for these models at the default resolution: https://ai.google.dev/gemini-api/docs/media-resolution#token-counts */
 const MAX_IMAGE_TOKENS = 1_120;
 /** For what Google adds around the parts of a request. */
 const EXTRA_INPUT_TOKENS = 100;

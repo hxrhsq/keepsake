@@ -26,6 +26,7 @@ const ENV = {
   GEMINI_API_KEY: 'test-key',
   GEMINI_PAID_TIER_CONFIRMED: 'yes',
   AI_DAILY_LIMIT_USD: '3',
+  GEMINI_MODEL_ID: 'gemini-3.6-flash',
 };
 const PRICES = { input: 1.5, output: 7.5 };
 const NOON = new Date('2027-01-02T20:00:00Z');
@@ -260,6 +261,17 @@ describe('AI calls under the daily limit', () => {
     expect(fetchGoogle).toHaveBeenCalledTimes(8);
     expect(store.totals.get('day#2027-01-02')).toBe(8 * REAL_COST);
     expect(totalOf(store, 'visitor#')).toBe(8 * REAL_COST);
+  });
+
+  it.each([
+    [undefined, 550],
+    ['gemini-3.5-flash-lite', 550], // 1000 × $0.30 and 100 × $2.50 per million
+    ['gemini-3.6-flash', 2250], // 1000 × $1.50 and 100 × $7.50
+  ])('cost what the model %s costs', async (modelId, cost) => {
+    const store = createMemorySpendStore();
+    const { engine } = appWith(store, google, { ...ENV, GEMINI_MODEL_ID: modelId ?? '' });
+    await engine.generateNextReply({ object: camera, messages });
+    expect(store.totals.get('day#2027-01-02')).toBe(cost);
   });
 
   it('reserve at least what Google could charge', async () => {
