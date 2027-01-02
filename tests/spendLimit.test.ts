@@ -353,6 +353,15 @@ describe('The template', () => {
     expect(template.Parameters.AiDailyLimitUsd).not.toHaveProperty('Default');
   });
 
+  it('keeps stories and photos when the stack or the setting goes', () => {
+    for (const name of ['KeepsakeStoriesTable', 'KeepsakePhotosBucket']) {
+      expect(template.Resources[name], name).toMatchObject({
+        DeletionPolicy: 'Retain',
+        UpdateReplacePolicy: 'Retain',
+      });
+    }
+  });
+
   it('always creates the table, and lets the function only update it', () => {
     const table = template.Resources.KeepsakeAiBudgetTable;
     expect(table).not.toHaveProperty('Condition');

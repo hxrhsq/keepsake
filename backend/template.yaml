@@ -53,7 +53,9 @@ Parameters:
     Type: String
     AllowedValues: ['true', 'false']
     Default: 'false'
-    Description: Optional flag to provision S3 (object photos) and DynamoDB (saved stories).
+    Description: >-
+      Optional flag to provision S3 (object photos) and DynamoDB (saved stories). On an
+      existing stack, keep the current value; see the top of docs/AWS_DEPLOYMENT.md.
 
 Conditions:
   CreateCloudStorage: !Equals [!Ref EnableCloudPersistence, 'true']
@@ -211,9 +213,12 @@ Resources:
         AttributeName: expiresAt
         Enabled: true
 
+  # Visitors' photos and stories outlive the stack and this setting.
   KeepsakePhotosBucket:
     Type: AWS::S3::Bucket
     Condition: CreateCloudStorage
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
       PublicAccessBlockConfiguration:
         BlockPublicAcls: true
@@ -238,6 +243,8 @@ Resources:
   KeepsakeStoriesTable:
     Type: AWS::DynamoDB::Table
     Condition: CreateCloudStorage
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
       BillingMode: PAY_PER_REQUEST
       AttributeDefinitions:

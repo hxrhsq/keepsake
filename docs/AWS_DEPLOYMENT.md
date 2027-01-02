@@ -1,5 +1,36 @@
 # Keepsake AWS Deployment Guide
 
+## Updating the Live App: Keep This Order
+
+**1. Before you deploy the backend, read the current cloud storage setting, and keep it.**
+
+```bash
+# Read only. Use the name of your stack.
+aws cloudformation describe-stacks --stack-name keepsake-backend \
+  --query "Stacks[0].Parameters[?ParameterKey=='EnableCloudPersistence'].ParameterValue" --output text
+```
+
+Pass exactly this value as `EnableCloudPersistence` in the deploy command.
+
+> **Changing `true` to `false` can delete every saved story.** It takes the stories table and the photo bucket out of the stack. The template now says that both must be kept (`DeletionPolicy: Retain`), but a stack that was deployed before this version does not have that rule yet. The CloudFormation documentation does not say whether a rule that arrives in the same update as the removal still counts, so assume that it does not. Deploy this version once with `true`. Only change the value in a later deployment, if at all.
+
+**2. Deploy the backend** with the steps below.
+
+**3. Check that it names Google Gemini:**
+
+```bash
+curl https://<api-id>.execute-api.<region>.amazonaws.com/prod/ai-service
+# {"available":true,"name":"Google Gemini","dataNotice":"Google says …","seesPhotos":true}
+```
+
+With `{"available":false}`, a setting is missing and AI is off. With an error such as 404 or 405, the old backend is still running.
+
+**4. Only then publish the site,** by merging to `main`.
+
+**Why this order:** the site is published as soon as `main` changes, but the backend is deployed by hand. An older backend may send visitors' words to another AI provider, and cannot say to which. The site checks this too: it sends nothing to an AI until the backend has named Google Gemini, and runs in Local Simulation Mode instead. So in the wrong order, visitors would get a site without AI.
+
+---
+
 > **Current Status:** The backend is **deployed but not yet reliable**. On 2027-01-02, `GET /health` returned `200`, but in a 7-call test of the production backend 3 calls returned `200` and 4 returned `502`, on `/reply` and `/story/synthesize`. Reliability work is under way. Which model provider answered those calls has not been verified. The automated tests use mocks, not live services. When `VITE_KEEPSAKE_API_BASE_URL` is not set, the frontend runs in **Local Simulation Mode** and indicates that mode.
 
 ---
@@ -82,7 +113,7 @@ Logs have one line for each try that failed (`keepsake_ai_attempt`): the task, t
    - API Gateway throttling for all visitors together: 10 requests per second with bursts of 20, and 1 per second with bursts of 3 on `/photos/observe`.
    - The per-address limits (30 requests and 6 photos a minute) are counted **separately in each Lambda instance**, so they slow down abuse but do not cap it.
    - Spending is capped by the [daily limit](#daily-limit), which counts for all instances together.
-   - Lambda enforces a 64 KB body limit (about 700 KB on `/photos/observe` only), max 40 messages per conversation, max 2,000 characters per message, strict photo MIME/size bounds (2 MB), and soft per-IP rate limiting.
+   - Lambda enforces a 64 KB body limit (about 700 KB on `/photos/observe`, 350 KB on `/stories/save`), max 40 messages per AI request (400 in a saved story), max 2,000 characters per message, strict photo MIME/size bounds (2 MB), and soft per-IP rate limiting.
 4. **Privacy-Safe Logging**: Error logs emit only the route, the error class, a fixed reason code and the provider's HTTP status—never user memories, photos, conversation transcripts or provider messages.
 
 ---
@@ -198,7 +229,7 @@ To deploy without AI, leave `GeminiApiKey` out and set `GeminiPaidTierConfirmed=
 
 **Upgrading an older stack:** the parameters for earlier AI providers and `ModelProvider` no longer exist. Remove them from your command.
 
-Set `EnableCloudPersistence=false` if you only want the AI endpoints and browser `localStorage`.
+For a **new** stack, set `EnableCloudPersistence=false` if you only want the AI endpoints and browser `localStorage`. For an existing stack, [keep the current value](#updating-the-live-app-keep-this-order).
 
 ### 4. Connect the Frontend
 
