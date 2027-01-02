@@ -34,11 +34,12 @@ import { createSessionGuard } from './services/interviewSession';
 import { createStorySyncQueue, mergeCloudList, mergeSyncFields } from './services/storySyncQueue';
 import {
   deleteStoryFromCollection,
-  hasUnsavedChanges,
   loadSavedStories,
+  pendingDeletes,
   persistSavedStories,
   upsertStoryInCollection,
 } from './services/storage';
+import { findUnsavedWork, type UnsavedWork } from './services/unsavedWork';
 import type {
   AppView,
   ConversationMessage,
@@ -51,6 +52,10 @@ import type {
 
 /** How long to wait to learn who receives the words before starting without AI. */
 const AI_SERVICE_WAIT_MS = 2500;
+
+/** Pages that are not about the current object or card. */
+const isOtherPage = (view: AppView) =>
+  view === 'landing' || view === 'choose-object' || view === 'collection';
 
 function makeId(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -111,7 +116,7 @@ export function App() {
       setActiveStory((current) =>
         current?.id === storyId ? { ...current, ...fields } : current
       );
-    })
+    }, pendingDeletes)
   );
 
   // The owner's choices on "Before we write", by interview, so they survive going back.
@@ -121,8 +126,12 @@ export function App() {
   const choicesKey = interviewKey(messages);
   const ownerChoices = choicesByInterview[choicesKey] ?? activeStory?.ownerChoices ?? [];
 
-  // Where the owner wants to go while the card has changes that are not saved yet.
-  const [leavingFor, setLeavingFor] = useState<AppView | null>(null);
+  // What the owner wanted to do when the app asked about unsaved work first.
+  const [leaving, setLeaving] = useState<{
+    work: UnsavedWork;
+    go: () => void;
+    toOtherPage: boolean;
+  } | null>(null);
 
   // Prevents accidental duplicate message submissions or overlapping async requests
   const requestInFlightRef = useRef(false);
@@ -131,6 +140,7 @@ export function App() {
     if (!cloudStorySync.isEnabled) return;
     let cancelled = false;
 
+    void syncQueue.retryDeletes();
     cloudStorySync.listStories().then((remoteStories) => {
       if (cancelled || !remoteStories) return;
       setCloudSyncActive(true);
@@ -222,6 +232,14 @@ export function App() {
     setStorageError(null);
     talkTo(null);
     return session.begin();
+  };
+
+  /** Forgets the current interview and card. What is saved stays saved. */
+  const closeInterview = () => {
+    beginSession();
+    setActiveObject(null);
+    setActiveStory(null);
+    setMessages([]);
   };
 
   /** Opens the static example card: one click, no login, no AI call. */
@@ -497,19 +515,20 @@ export function App() {
     setActiveStory(mutation.stories.find((s) => s.id === storyToSave.id) ?? storyToSave);
     setStorageError(mutation.persisted ? null : mutation.error ?? null);
 
-    if (cloudStorySync.isEnabled) void syncQueue.save(storyToSave);
+    if (cloudStorySync.isConfigured) void syncQueue.save(storyToSave);
     return mutation.persisted;
   };
 
   const handleDeleteStoryFromCollection = (storyId: string) => {
-    beginSession();
+    closeInterview();
+    setWaitingStory((waiting) => (waiting?.id === storyId ? null : waiting));
     const mutation = deleteStoryFromCollection(savedStories, storyId);
     setSavedStories(mutation.stories);
     setStorageError(mutation.persisted ? null : mutation.error ?? null);
-    setActiveStory(null);
     setView('collection');
 
-    if (cloudStorySync.isEnabled) void syncQueue.remove(storyId);
+    // Also when the cloud could not be reached: the queue remembers it for the next visit.
+    if (cloudStorySync.isConfigured) void syncQueue.remove(storyId);
   };
 
   const handleOpenSavedStory = (story: KeepsakeStory) => {
@@ -556,13 +575,32 @@ export function App() {
 
   const openWaitingStory = () => {
     if (!waitingStory) return;
-    setWaitingStory(null);
-    if (waitingStory === activeStory) setView('story-card');
-    else handleOpenSavedStory(waitingStory);
+    if (waitingStory === activeStory) {
+      setWaitingStory(null);
+      setView('story-card');
+      return;
+    }
+    leaveFor(() => {
+      setWaitingStory(null);
+      handleOpenSavedStory(waitingStory);
+    });
   };
 
-  const hasUnsavedCard = hasUnsavedChanges(activeStory, savedStories);
-  const wouldLoseSomething = hasUnsavedCard || waitingStory !== null;
+  const hasUnsavedCard = findUnsavedWork(activeStory, [], savedStories) === 'changes';
+  // A waiting story stays open to the owner whatever they do next, as if it were saved.
+  const unsavedWork = findUnsavedWork(
+    activeStory,
+    messages,
+    waitingStory && waitingStory === activeStory ? [waitingStory] : savedStories
+  );
+  const wouldLoseSomething = unsavedWork !== null || waitingStory !== null;
+
+  /** Does something that gives up the current card or interview. Asks first when that loses work. */
+  const leaveFor = (go: () => void) => {
+    // Answers that are being written into a story are not lost: the finished story waits.
+    if (!unsavedWork || (unsavedWork === 'answers' && isSynthesizing)) go();
+    else setLeaving({ work: unsavedWork, go, toOtherPage: false });
+  };
 
   // Closing the tab, reloading, and the browser's back button all leave the page.
   useEffect(() => {
@@ -573,9 +611,9 @@ export function App() {
   }, [wouldLoseSomething]);
 
   const handleNavigate = (target: AppView) => {
-    // These pages lead to another card, and then the changes on this one would be gone.
-    if (hasUnsavedCard && (target === 'landing' || target === 'choose-object' || target === 'collection')) {
-      setLeavingFor(target);
+    // An unsaved card is asked about when it is left. An interview is not: the page leads back to it.
+    if (isOtherPage(target) && !isOtherPage(view) && unsavedWork && unsavedWork !== 'answers') {
+      setLeaving({ work: unsavedWork, go: () => setView(target), toOtherPage: true });
       return;
     }
     if (target === 'conversation' && !activeObject) {
@@ -590,21 +628,24 @@ export function App() {
   };
 
   const handleSaveAndLeave = () => {
-    const target = leavingFor;
-    setLeavingFor(null);
-    if (!activeStory || !target) return;
-    // When the browser storage is full, the card page says so.
-    setView(handleSaveStoryToCollection(activeStory) ? target : 'story-card');
+    if (!activeStory || !leaving) return;
+    setLeaving(null);
+    if (!handleSaveStoryToCollection(activeStory)) {
+      // The browser storage is full, and the card page says so.
+      setView('story-card');
+      return;
+    }
+    // The card is safe now. Answers given after it was written may not be.
+    const left = findUnsavedWork(activeStory, messages, [activeStory]);
+    if (left && !leaving.toOtherPage) setLeaving({ ...leaving, work: left });
+    else leaving.go();
   };
 
   const handleLeaveWithoutSaving = () => {
-    const target = leavingFor;
-    setLeavingFor(null);
-    const savedVersion = savedStories.find((s) => s.id === activeStory?.id);
-    if (!savedVersion || !target) return;
-    setActiveStory(savedVersion);
-    setChoicesByInterview((prev) => takeStoryChoices(prev, savedVersion));
-    setView(target);
+    if (!leaving) return;
+    setLeaving(null);
+    closeInterview();
+    leaving.go();
   };
 
   const isCurrentStorySaved = Boolean(
@@ -622,8 +663,7 @@ export function App() {
       />
 
       <div className="main-stage">
-        {/* Not over a card with unsaved changes: opening the other one would lose them. */}
-        {waitingStory && !hasUnsavedCard && (
+        {waitingStory && (
           <div className="calm-notice-banner app-notice" id="story-ready-notice" role="status">
             <span>Your story about “{waitingStory.objectName}” is ready.</span>
             <button type="button" className="btn-ghost" onClick={openWaitingStory}>
@@ -631,11 +671,27 @@ export function App() {
             </button>
           </div>
         )}
+        {unsavedWork && activeObject && isOtherPage(view) && (
+          <div className="calm-notice-banner app-notice" id="unfinished-notice" role="status">
+            <span>
+              {unsavedWork === 'answers'
+                ? `Your answers about “${activeObject.name}” aren’t in a card yet.`
+                : `Your card about “${activeObject.name}” isn’t saved yet.`}
+            </span>
+            <button
+              type="button"
+              className="btn-ghost"
+              onClick={() => setView(unsavedWork === 'answers' ? 'conversation' : 'story-card')}
+            >
+              {unsavedWork === 'answers' ? 'Back to the interview' : 'Back to the card'}
+            </button>
+          </div>
+        )}
         {view === 'landing' && (
           <LandingPage
             onStartStory={() => setView('choose-object')}
-            onQuickSelectObject={(object) => handleStartWithObject(object)}
-            onOpenExampleStory={handleOpenExampleStory}
+            onQuickSelectObject={(object) => leaveFor(() => void handleStartWithObject(object))}
+            onOpenExampleStory={() => leaveFor(handleOpenExampleStory)}
           />
         )}
 
@@ -644,7 +700,9 @@ export function App() {
             aiService={aiService}
             analyzePhoto={analyzePhoto}
             onChangeAnalyzePhoto={setAnalyzePhoto}
-            onSelectObject={(object, usePhoto) => void handleStartWithObject(object, { usePhoto })}
+            onSelectObject={(object, usePhoto) =>
+              leaveFor(() => void handleStartWithObject(object, { usePhoto }))
+            }
           />
         )}
 
@@ -739,17 +797,19 @@ export function App() {
           <CollectionPage
             stories={savedStories}
             cloudSynced={cloudSyncActive && savedStories.every((s) => s.cloudSyncedAt)}
-            onOpenStory={handleOpenSavedStory}
+            onOpenStory={(story) => leaveFor(() => handleOpenSavedStory(story))}
             onStartNewStory={() => setView('choose-object')}
           />
         )}
       </div>
 
-      {leavingFor && (
+      {leaving && (
         <UnsavedChangesDialog
+          key={leaving.work}
+          work={leaving.work}
           onSave={handleSaveAndLeave}
           onLeave={handleLeaveWithoutSaving}
-          onStay={() => setLeavingFor(null)}
+          onStay={() => setLeaving(null)}
         />
       )}
 

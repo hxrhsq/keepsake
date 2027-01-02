@@ -1,13 +1,30 @@
 import { useLayoutEffect, useRef } from 'react';
+import type { UnsavedWork } from '../services/unsavedWork';
 
 interface UnsavedChangesDialogProps {
+  work: UnsavedWork;
   onSave: () => void;
   onLeave: () => void;
   onStay: () => void;
 }
 
-/** Asks before a card that differs from its saved version is left. */
-export function UnsavedChangesDialog({ onSave, onLeave, onStay }: UnsavedChangesDialogProps) {
+const TEXTS: Record<UnsavedWork, { title: string; text: string }> = {
+  changes: {
+    title: 'Save your changes?',
+    text: 'This card is different from the one in My Keepsakes. If you leave without saving, the saved version stays as it was and everything since then is gone.',
+  },
+  'new-card': {
+    title: 'Save this card?',
+    text: 'This card isn’t in My Keepsakes yet. If you leave without saving, it will be gone, and so will your answers.',
+  },
+  answers: {
+    title: 'Leave this interview?',
+    text: 'Your answers aren’t in a card yet. If you leave now, they will be gone.',
+  },
+};
+
+/** Asks before the owner gives up a card or answers that are not saved. */
+export function UnsavedChangesDialog({ work, onSave, onLeave, onStay }: UnsavedChangesDialogProps) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
 
   // A modal <dialog> keeps the focus inside. It returns the focus only when it is closed before
@@ -18,6 +35,8 @@ export function UnsavedChangesDialog({ onSave, onLeave, onStay }: UnsavedChanges
     return () => dialog?.close();
   }, []);
 
+  const { title, text } = TEXTS[work];
+  const isCard = work !== 'answers';
   return (
     <dialog
       ref={dialogRef}
@@ -29,21 +48,27 @@ export function UnsavedChangesDialog({ onSave, onLeave, onStay }: UnsavedChanges
         onStay();
       }}
     >
-      <h2 id="unsaved-dialog-title">Save your changes?</h2>
-      <p id="unsaved-dialog-text">
-        This card is different from the one in My Keepsakes. If you leave without saving, the saved
-        version stays as it was.
-      </p>
+      <h2 id="unsaved-dialog-title">{title}</h2>
+      <p id="unsaved-dialog-text">{text}</p>
       <div className="unsaved-dialog-actions">
-        <button id="unsaved-save-btn" type="button" className="btn-primary" onClick={onSave}>
-          Save Changes
-        </button>
+        {isCard && (
+          <button id="unsaved-save-btn" type="button" className="btn-primary" onClick={onSave}>
+            {work === 'changes' ? 'Save Changes' : 'Save Card'}
+          </button>
+        )}
+        {!isCard && (
+          <button id="unsaved-stay-btn" type="button" className="btn-primary" onClick={onStay}>
+            Stay
+          </button>
+        )}
         <button id="unsaved-leave-btn" type="button" className="btn-secondary" onClick={onLeave}>
-          Leave Without Saving
+          {isCard ? 'Leave Without Saving' : 'Leave'}
         </button>
-        <button id="unsaved-stay-btn" type="button" className="btn-ghost" onClick={onStay}>
-          Stay Here
-        </button>
+        {isCard && (
+          <button id="unsaved-stay-btn" type="button" className="btn-ghost" onClick={onStay}>
+            Stay Here
+          </button>
+        )}
       </div>
     </dialog>
   );
