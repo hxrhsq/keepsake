@@ -187,8 +187,8 @@ export interface StoryProvenanceLine {
 }
 
 /**
- * Where one story sentence comes from. Worked out by src/services/storyTrace.ts from the
- * saved conversation each time a card is shown, so it never goes stale.
+ * What a story sentence can be compared with. Worked out by src/services/storyTrace.ts each
+ * time a card is shown. 'said' means there is a quote to show, not that the sentence is right.
  */
 export interface StorySentenceTrace {
   sentence: string;

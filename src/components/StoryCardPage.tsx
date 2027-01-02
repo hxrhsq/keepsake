@@ -8,7 +8,6 @@ import {
   Info,
   Pencil,
   Printer,
-  ShieldCheck,
   Trash2,
   X,
 } from 'lucide-react';
@@ -134,26 +133,25 @@ export function StoryCardPage({
   };
 
   const traced = useMemo(() => traceStory(story), [story]);
-  const { unsupportedCount, editedCount, photoCount } = traced;
-  const unsupportedLabel = `${unsupportedCount} ${unsupportedCount === 1 ? 'sentence' : 'sentences'}`;
+  const { checkCount, editedCount } = traced;
+  const checkLabel = `${checkCount} ${checkCount === 1 ? 'sentence' : 'sentences'} to check`;
 
   const archivalStampLabel = story.isDemo
     ? 'Fictional demo · Invented details'
-    : unsupportedCount > 0
-      ? `${unsupportedLabel} to review`
+    : checkCount > 0
+      ? checkLabel
       : story.hasManualEdits
         ? 'Edited by you'
-        : photoCount > 0
-          ? 'Matched to your words and photo'
-          : 'Matched to your words';
+        : traced.hasConversation
+          ? 'Written from your answers'
+          : 'Story card';
 
   const groundingNote = [
-    unsupportedCount > 0
-      ? `Keepsake looks for the words of each sentence in what you said, and found no source for ${unsupportedLabel}. Please check ${unsupportedCount === 1 ? 'it' : 'them'} before you keep this card.`
-      : 'Keepsake looks for the words of each sentence in what you said. It compares words, not meaning, so please read the story through before you keep it.',
-    editedCount > 0 ? 'Sentences you edited are not checked.' : '',
+    'Keepsake shows the closest thing you said next to each sentence. It can’t tell whether a sentence is right, so please read the whole story.',
+    checkCount > 0 ? `${checkLabel} first.` : '',
+    editedCount > 0 ? 'Sentences you edited are not compared.' : '',
     !story.hasManualEdits && story.verification && !story.verification.passed
-      ? `Details to check: ${story.verification.issues
+      ? `Details to look at: ${story.verification.issues
           .slice(0, 4)
           .map((i) => `“${i.value}”`)
           .join(', ')}.`
@@ -205,7 +203,7 @@ export function StoryCardPage({
                 <span className="meta-dot">·</span>
                 <span>{formatEditorialDate(story.createdAt)}</span>
                 <span className="archival-verify-stamp" id="story-archival-stamp">
-                  <ShieldCheck size={13} />
+                  <BookOpen size={13} />
                   <span>{archivalStampLabel}</span>
                 </span>
               </div>
@@ -364,7 +362,7 @@ export function StoryCardPage({
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.65rem', marginTop: '0.35rem' }}>
                 <button id="apply-story-edits-btn" type="submit" className="btn-primary">
                   <Check size={16} />
-                  <span>Confirm & Save Card</span>
+                  <span>Save Card</span>
                 </button>
                 <button
                   id="cancel-story-edits-btn"
@@ -411,7 +409,7 @@ export function StoryCardPage({
               onClick={handleSaveClick}
             >
               <BookmarkCheck size={16} />
-              <span>{isSavedInCollection ? 'Save Changes' : 'Confirm & Save Card'}</span>
+              <span>{isSavedInCollection ? 'Save Changes' : 'Save Card'}</span>
             </button>
           )}
 

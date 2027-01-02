@@ -1,6 +1,8 @@
 import { Fragment, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Quote, X } from 'lucide-react';
-import type { TraceQuote, TracedSentence, TracedStory } from '../services/storyTrace';
+import { STOPWORDS } from '../services/evidence';
+import type { CheckReason, ClosestStatement } from '../services/ownerWords';
+import type { TracedSentence, TracedStory } from '../services/storyTrace';
 import './StoryProse.css';
 
 interface StoryProseProps {
@@ -10,8 +12,8 @@ interface StoryProseProps {
 }
 
 /**
- * The introduction and body of a story card. Each sentence is a toggle that opens
- * the owner's own words right below it.
+ * The introduction and body of a story card. Each sentence is a toggle that opens the
+ * owner's own words right below it, for the reader to compare.
  */
 export function StoryProse({ traced, isDemo, onEditCard }: StoryProseProps) {
   const [openKey, setOpenKey] = useState<string | null>(null);
@@ -45,9 +47,12 @@ export function StoryProse({ traced, isDemo, onEditCard }: StoryProseProps) {
   const renderSentence = (sentence: TracedSentence, key: string) => {
     const isOpen = openKey === key;
     const { kind } = sentence.trace;
-    const needsReview = kind === 'unsupported' && sentence.reason !== 'object-name';
-    const look = kind === 'unsupported' && !needsReview ? 'plain' : kind;
-    const status = needsReview ? `${baseId}-review` : kind === 'edited' ? `${baseId}-edited` : undefined;
+    const look = sentence.needsCheck ? 'check' : kind === 'edited' || sentence.isObjectName ? 'quiet' : 'quoted';
+    const hints = [
+      sentence.needsCheck && `${baseId}-check`,
+      kind === 'edited' && `${baseId}-edited`,
+      kind === 'photo' && `${baseId}-photo`,
+    ].filter(Boolean);
     return (
       <Fragment key={key}>
         <span
@@ -60,7 +65,7 @@ export function StoryProse({ traced, isDemo, onEditCard }: StoryProseProps) {
           className={`story-sentence story-sentence-${look}`}
           aria-expanded={isOpen}
           aria-controls={isOpen ? `${baseId}-note` : undefined}
-          aria-describedby={status}
+          aria-describedby={hints.join(' ') || undefined}
           onClick={() => {
             // Selecting text with the mouse is not a request to open the note.
             if (window.getSelection()?.isCollapsed === false) return;
@@ -90,8 +95,6 @@ export function StoryProse({ traced, isDemo, onEditCard }: StoryProseProps) {
     );
   };
 
-  const hasOpenableSentence = traced.blocks.some((block) => block.sentences.length > 0);
-
   return (
     <div
       className="story-traced"
@@ -99,21 +102,24 @@ export function StoryProse({ traced, isDemo, onEditCard }: StoryProseProps) {
         if (event.key === 'Escape') close();
       }}
     >
-      {hasOpenableSentence && (
+      {traced.blocks.length > 0 && (
         <p className="story-trace-hint" id="story-trace-hint">
           <Quote size={14} aria-hidden="true" />
           <span>
             {isDemo
-              ? 'Select any underlined sentence to see the words behind it.'
-              : 'Select any sentence to see your own words behind it.'}
+              ? 'Select any sentence to compare it with the sample conversation.'
+              : 'Select any sentence to compare it with what you said.'}
           </span>
         </p>
       )}
-      <span id={`${baseId}-review`} hidden>
-        No source found
+      <span id={`${baseId}-check`} hidden>
+        Please check
       </span>
       <span id={`${baseId}-edited`} hidden>
         Edited by you
+      </span>
+      <span id={`${baseId}-photo`} hidden>
+        Seen in the photo
       </span>
 
       {traced.blocks.map((block, blockIndex) => (
@@ -121,41 +127,34 @@ export function StoryProse({ traced, isDemo, onEditCard }: StoryProseProps) {
           key={blockIndex}
           className={block.kind === 'introduction' ? 'story-card-intro' : 'story-prose story-paragraph'}
         >
-          {block.fallbackLabel ? (
-            <>
-              <span className="provenance-label">{block.fallbackLabel}</span> {block.text}
-            </>
-          ) : (
-            block.sentences.map((sentence, i) => renderSentence(sentence, `${blockIndex}-${i}`))
-          )}
+          {block.sentences.map((sentence, i) => renderSentence(sentence, `${blockIndex}-${i}`))}
         </div>
       ))}
     </div>
   );
 }
 
-const REVIEW_ADVICE = 'Please check it, and edit it if it isn’t right.';
+/** Most useful explanation first. */
+const EXPLANATIONS: Array<[CheckReason, string]> = [
+  ['correction', 'You corrected something here or later on.'],
+  ['doubt', 'You may have been unsure, or repeating what someone else said or thought.'],
+  ['negation', 'A word such as “not” or “only” nearby may change the meaning.'],
+  ['several-quotes', 'This sentence joins things you said separately.'],
+  ['new-words', 'It is worded differently from the quote.'],
+  ['reordered', 'The words are in a different order, or some are left out.'],
+  ['several', 'More than one person, place or number could be meant.'],
+];
 
-function explainMissingSource(sentence: TracedSentence, hasConversation: boolean): string {
-  if (!hasConversation) return 'This card has no saved conversation to check against.';
-  switch (sentence.reason) {
-    case 'object-name':
-      return 'This line only names the object, so there is no quote behind it.';
-    case 'uncertain':
-      return `You weren’t sure about this, but the sentence states it as fact. ${REVIEW_ADVICE}`;
-    case 'corrected':
-      return `You corrected a detail in this sentence during the conversation. ${REVIEW_ADVICE}`;
-    case 'separate':
-      return `You used these words, but never together in one answer, so they don’t show that this happened. ${REVIEW_ADVICE}`;
-    case 'different':
-      return `Your answers use these words, but may say something different. ${REVIEW_ADVICE}`;
-    default: {
-      const words = sentence.missingWords.slice(0, 4).map((word) => `“${word}”`);
-      return words.length > 0
-        ? `Keepsake couldn’t find ${words.join(', ')} in what you said. ${REVIEW_ADVICE}`
-        : `Keepsake couldn’t match this sentence to anything you said. ${REVIEW_ADVICE}`;
-    }
-  }
+function explainCheck(closest: ClosestStatement): string {
+  const newWords = closest.newWords.filter((word) => !STOPWORDS.has(word)).slice(0, 4);
+  return EXPLANATIONS.filter(([reason]) => closest.reasons.includes(reason))
+    .slice(0, 2)
+    .map(([reason, text]) =>
+      reason === 'new-words' && newWords.length > 0
+        ? `The quote doesn’t have ${newWords.map((word) => `“${word}”`).join(', ')}.`
+        : text
+    )
+    .join(' ');
 }
 
 interface SourceNoteProps {
@@ -179,55 +178,62 @@ function SourceNote({
   onClose,
   onEditCard,
 }: SourceNoteProps) {
-  const { kind } = sentence.trace;
-  const isObjectName = sentence.reason === 'object-name';
-  const quotesHeading = isDemo ? 'From the sample conversation' : 'You said';
-  const heading =
-    kind === 'said'
-      ? quotesHeading
-      : kind === 'photo'
-        ? 'Seen in the photo'
-        : kind === 'edited'
-          ? 'Edited by you'
-          : isObjectName
-            ? 'The object’s name'
-            : 'No source found';
+  const { closest, photo, needsCheck, isObjectName } = sentence;
+  const isEdited = sentence.trace.kind === 'edited';
+  const source = closest?.statement.source;
+  const heading = photo
+    ? 'Seen in the photo'
+    : closest
+      ? isDemo
+        ? 'From the sample conversation'
+        : source === 'edited'
+          ? 'You said, edited by you'
+          : source === 'note'
+            ? 'From your note'
+            : 'You said'
+      : isEdited
+        ? 'Edited by you'
+        : isObjectName
+          ? 'The object’s name'
+          : 'Please check';
 
   return (
-    <aside ref={noteRef} id={id} className={`source-note source-note-${isObjectName ? 'plain' : kind}`} aria-label={heading}>
+    <aside ref={noteRef} id={id} className={`source-note${needsCheck ? ' source-note-check' : ''}`} aria-label={heading}>
       <div className="source-note-heading">{heading}</div>
 
-      {sentence.photos.map((photo) => (
-        <div key={photo.id} className="source-note-quote">
-          <p>{photo.detail}</p>
-          <p className="source-note-remark">
-            {photo.status === 'confirmed'
-              ? 'You confirmed this detail.'
-              : 'Keepsake noticed this in the photo. You haven’t confirmed it.'}
-          </p>
-        </div>
-      ))}
-
-      {kind === 'photo' && sentence.quotes.length > 0 && (
-        <div className="source-note-heading">{quotesHeading}</div>
+      {closest && (
+        <blockquote className={photo ? undefined : 'is-quoted'}>
+          <HighlightedText closest={closest} />
+        </blockquote>
       )}
-      {sentence.quotes.map((quote) => (
-        <SourceQuote key={quote.messageId} quote={quote} />
-      ))}
+      {photo && (
+        <p className="source-note-remark">
+          {photo.status === 'confirmed' ? 'You said this detail is right.' : 'Keepsake noticed this. You haven’t looked at it yet.'}
+        </p>
+      )}
+      {isEdited && <p>You changed this sentence, so there is no quote to compare it with.</p>}
+      {isObjectName && <p>This line only names the object, so there is nothing to compare.</p>}
 
-      {kind === 'edited' && <p>You changed this sentence, so it no longer has a quote from the conversation.</p>}
-      {kind === 'unsupported' && (
-        <>
-          <p>
-            {explainMissingSource(sentence, hasConversation)}
-            {mayBeEarlierEdit && !isObjectName && ' You edited this card before, so these may be your own words.'}
-          </p>
-          {!isObjectName && !isDemo && (
-            <button type="button" className="source-note-edit" onClick={onEditCard}>
-              Edit this card
-            </button>
+      {needsCheck && (
+        <p>
+          {closest ? (
+            <>
+              <strong>Please check.</strong> {explainCheck(closest)}
+            </>
+          ) : hasConversation ? (
+            'We couldn’t find this in what you said. Please check it.'
+          ) : (
+            'This card has no saved conversation to compare with.'
           )}
-        </>
+        </p>
+      )}
+      {mayBeEarlierEdit && !isEdited && !isObjectName && (
+        <p className="source-note-remark">You edited this card before, so these may be your own words.</p>
+      )}
+      {needsCheck && !isDemo && (
+        <button type="button" className="source-note-edit" onClick={onEditCard}>
+          Edit this card
+        </button>
       )}
 
       <button type="button" className="source-note-close" aria-label="Close note" onClick={onClose}>
@@ -237,21 +243,22 @@ function SourceNote({
   );
 }
 
-function SourceQuote({ quote }: { quote: TraceQuote }) {
+function HighlightedText({ closest }: { closest: ClosestStatement }) {
+  const { text } = closest.statement;
+  let position = 0;
   return (
-    <div className="source-note-quote">
-      <blockquote>
-        {quote.parts.map((part, i) =>
-          part.highlighted ? <mark key={i}>{part.text}</mark> : <Fragment key={i}>{part.text}</Fragment>
-        )}
-      </blockquote>
-      {quote.correctedLater && (
-        <p className="source-note-remark">
-          Corrected later: “{quote.correctedLater.from}” became “{quote.correctedLater.to}”.
-        </p>
-      )}
-      {quote.isCorrection && <p className="source-note-remark">This is the correction.</p>}
-      {quote.isUncertain && <p className="source-note-remark">Said with some doubt.</p>}
-    </div>
+    <>
+      {closest.highlights.map(({ start, end }) => {
+        const before = text.slice(position, start);
+        position = end;
+        return (
+          <Fragment key={start}>
+            {before}
+            <mark>{text.slice(start, end)}</mark>
+          </Fragment>
+        );
+      })}
+      {text.slice(position)}
+    </>
   );
 }

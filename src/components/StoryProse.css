@@ -32,12 +32,11 @@
   transition: background-color var(--transition-soft);
 }
 
-.story-sentence-unsupported {
+.story-sentence-check {
   text-decoration: underline dashed 1.5px var(--accent-terracotta);
 }
 
-.story-sentence-edited,
-.story-sentence-plain {
+.story-sentence-quiet {
   text-decoration-color: rgba(56, 46, 37, 0.2);
 }
 
@@ -74,13 +73,8 @@
   animation: source-note-in 200ms ease-out;
 }
 
-.source-note-unsupported {
+.source-note-check {
   border-left-color: var(--accent-terracotta);
-}
-
-.source-note-edited,
-.source-note-plain {
-  border-left-color: var(--border-medium);
 }
 
 @keyframes source-note-in {
@@ -109,22 +103,12 @@
   color: var(--accent-olive);
 }
 
-.source-note-unsupported .source-note-heading {
+.source-note-check .source-note-heading,
+.source-note strong {
   color: var(--accent-terracotta);
 }
 
-.source-note-edited .source-note-heading,
-.source-note-plain .source-note-heading {
-  color: var(--ink-secondary);
-}
-
-.source-note-quote + .source-note-quote,
-.source-note-quote + .source-note-heading {
-  margin-top: 0.8rem;
-}
-
-.source-note-quote blockquote,
-.source-note-quote > p:first-child {
+.source-note blockquote {
   margin: 0;
   font-family: var(--font-serif);
   font-size: 1.05rem;
@@ -133,12 +117,16 @@
   overflow-wrap: anywhere;
 }
 
-.source-note-quote blockquote::before {
+.source-note blockquote.is-quoted::before {
   content: '“';
 }
 
-.source-note-quote blockquote::after {
+.source-note blockquote.is-quoted::after {
   content: '”';
+}
+
+.story-traced .source-note blockquote + p {
+  margin-top: 0.4rem;
 }
 
 .source-note mark {

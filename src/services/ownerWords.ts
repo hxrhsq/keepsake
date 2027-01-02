@@ -22,7 +22,7 @@ export type CheckReason =
   | 'several'
   /** The story sentence has a word that is not in the quote. */
   | 'new-words'
-  /** The words are in the quote, but not in this order or not next to each other. */
+  /** The words are in the quote, but in another order or with some left out. */
   | 'reordered'
   /** The sentence needs more than one of the owner's statements. */
   | 'several-quotes';
@@ -50,6 +50,8 @@ export interface ClosestStatement {
   statement: OwnerStatement;
   /** The parts of `statement.text` that the story sentence uses. */
   highlights: TextRange[];
+  /** Words of the story sentence that are not in the statement, in lower case. */
+  newWords: string[];
   /** Reasons to check the story sentence against this statement, including the statement's own. */
   reasons: CheckReason[];
 }
@@ -68,7 +70,7 @@ const REPORTED =
 const NEGATION =
   /\b(?:not|no|never|none|nobody|nothing|nowhere|neither|nor|without|hardly|barely|rarely|only|except|cannot|false|untrue|doubt|doubted|deny|denied)\b|n't\b/;
 const CORRECTION =
-  /\b(?:actually|sorry|correction|i mean|i meant|wait|wrong|mistaken?|mixed up|rather|instead|scratch that|made (?:that|it) up|kidding|joking|lied|a lie|never mind)\b|^no\b|[,;]\s*not\b|\bnot\b.*\bbut\b|\bnot true\b|\b(?:was|is)(?: not|n't)\b/;
+  /\b(?:actually|sorry|correction|i mean|i meant|wait|wrong|mistaken?|mixed up|rather|instead|scratch that|made (?:that|it) up|kidding|joking|lied|a lie|never mind)\b|^(?:no|nah|nope)\b|[,;]\s*not\b|\bnot\b.*\bbut\b|\bnot true\b|\b(?:was|is)(?: not|n't)\b/;
 
 const plain = (text: string) => text.toLowerCase().replace(/[\u2018\u2019\u02bc]/g, "'");
 
@@ -175,8 +177,6 @@ function readFacts(text: string): Facts {
 // Statements
 // ---------------------------------------------------------------------------
 
-const withReason = (reasons: CheckReason[], reason: CheckReason) => (reasons.includes(reason) ? reasons : [...reasons, reason]);
-
 /** Adds the warning signs. A sign also marks the earlier statements it may be about. */
 function readSigns(list: OwnerStatement[]): OwnerStatement[] {
   const statements = list.map((statement) => ({
@@ -249,15 +249,6 @@ function findRun(quote: Word[], story: Word[]): number {
   return quote.findIndex((_, i) => story.every((word, k) => quote[i + k]?.key === word.key));
 }
 
-/** A cut in the middle of a phrase changes it: "my dad" is not in "my dad's brother" or "the camera bag". */
-function isCleanCut(quote: Word[], start: number, length: number): boolean {
-  const before = quote[start - 1];
-  const after = quote[start + length];
-  return (
-    (!before || quote[start].breakBefore || isSmall(before)) && (!after || after.breakBefore || isSmall(after))
-  );
-}
-
 function highlight(quote: Word[], used: (word: Word, index: number) => boolean): TextRange[] {
   const ranges: TextRange[] = [];
   let isOpen = false;
@@ -273,6 +264,30 @@ function highlight(quote: Word[], used: (word: Word, index: number) => boolean):
   return ranges;
 }
 
+interface Prepared {
+  objectName: string;
+  quotes: Array<{ statement: OwnerStatement; quote: Word[]; keys: Set<string> }>;
+  everyone: Set<string>;
+}
+
+/** A card compares many sentences with the same list, so its words are read once. */
+const preparedLists = new WeakMap<OwnerStatement[], Prepared>();
+
+function prepare(statements: OwnerStatement[], objectName: string): Prepared {
+  const known = preparedLists.get(statements);
+  if (known?.objectName === objectName) return known;
+  const prepared: Prepared = {
+    objectName,
+    quotes: statements.map((statement) => {
+      const quote = readWords(statement.text, objectName);
+      return { statement, quote, keys: new Set(quote.map((w) => w.key)) };
+    }),
+    everyone: new Set(statements.flatMap((s) => [...readFacts(s.text).people])),
+  };
+  preparedLists.set(statements, prepared);
+  return prepared;
+}
+
 /**
  * Finds the one statement that shares most with a story sentence, or null when none shares
  * enough to be worth showing.
@@ -286,18 +301,15 @@ export function closestStatement(
   const meaningful = new Set(story.filter((w) => !isSmall(w)).map((w) => w.key));
   if (story.length === 0) return null;
 
-  const candidates = statements.map((statement) => {
-    const quote = readWords(statement.text, objectName);
-    const keys = new Set(quote.map((w) => w.key));
-    return {
-      statement,
-      quote,
-      keys,
-      run: findRun(quote, story),
-      shared: [...meaningful].filter((key) => keys.has(key)).length,
-      missing: story.filter((w) => !keys.has(w.key)),
-    };
-  });
+  const { quotes, everyone } = prepare(statements, objectName);
+  const candidates = quotes.map(({ statement, quote, keys }) => ({
+    statement,
+    quote,
+    keys,
+    run: findRun(quote, story),
+    shared: [...meaningful].filter((key) => keys.has(key)).length,
+    missing: story.filter((w) => !keys.has(w.key)),
+  }));
   type Candidate = (typeof candidates)[number];
   const isCloser = (a: Candidate, b: Candidate) =>
     Number(a.run >= 0) - Number(b.run >= 0) ||
@@ -308,25 +320,30 @@ export function closestStatement(
   const best = candidates.reduce<Candidate | null>((top, c) => (!top || isCloser(c, top) > 0 ? c : top), null);
   if (!best || (best.run < 0 && (best.shared === 0 || (best.shared < 2 && best.shared * 2 < meaningful.size)))) return null;
 
-  let { reasons } = best.statement;
+  let reasons = [...best.statement.reasons];
+  const add = (reason: CheckReason) => {
+    if (!reasons.includes(reason)) reasons.push(reason);
+  };
   const isWhole = best.run === 0 && story.length === best.quote.length;
-  // With nothing left out there is nothing to mix up.
+  // With nothing left out there is nothing to mix up. Any part left out can change the meaning:
+  // "I'm pretty sure Mom bought it", "Mom was happy until…".
   if (isWhole) reasons = reasons.filter((r) => r !== 'several');
-  const everyone = new Set(statements.flatMap((s) => [...readFacts(s.text).people]));
-  if (everyone.size > 1 && story.some((w) => PRONOUNS.has(w.key))) reasons = withReason(reasons, 'several');
+  if (everyone.size > 1 && story.some((w) => PRONOUNS.has(w.key))) add('several');
 
   if (best.missing.length > 0) {
-    reasons = withReason(reasons, 'new-words');
+    add('new-words');
     const isElsewhere = (word: Word) => candidates.some((c) => c.keys.has(word.key));
-    if (best.missing.every(isElsewhere)) reasons = withReason(reasons, 'several-quotes');
-  } else if (best.run < 0 || !isCleanCut(best.quote, best.run, story.length)) {
-    reasons = withReason(reasons, 'reordered');
+    const missing = best.missing.filter((w) => !isSmall(w));
+    if (missing.length > 0 && missing.every(isElsewhere)) add('several-quotes');
+  } else if (!isWhole) {
+    add('reordered');
   }
 
   const inRun = (i: number) => i >= best.run && i < best.run + story.length;
   return {
     statement: best.statement,
     highlights: highlight(best.quote, (word, i) => (best.run >= 0 ? inRun(i) : meaningful.has(word.key))),
+    newWords: [...new Set(best.missing.map((w) => w.raw))],
     reasons,
   };
 }

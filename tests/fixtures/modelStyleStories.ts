@@ -1,8 +1,7 @@
 /**
- * Hand-written story sentences in the style a language model uses for the three
- * reference conversations. `expected` was decided by reading the conversation, before
- * looking at what the tracer returns: the user turns (1-based) that back the sentence,
- * or 'none' when the owner did not say it.
+ * Hand-written story sentences in the style a language model uses for the three reference
+ * conversations. `expected` was decided by reading the conversation, before looking at any
+ * result: the user turns (1-based) the sentence follows from, or 'none' if it was not said.
  */
 export interface JudgedSentence {
   sentence: string;

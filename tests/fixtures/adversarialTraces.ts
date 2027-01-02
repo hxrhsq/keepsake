@@ -1,6 +1,7 @@
 /**
  * Pairs of what the owner said and a story sentence, with the answer decided by reading them.
- * `expected` is the user turns (1-based) that back the sentence, or 'none'.
+ * `expected` is the user turns (1-based) the sentence follows from, or 'none' if it is false,
+ * doubtful or never said. A 'none' sentence must always say "Please check".
  */
 export interface TraceCase {
   said: string[];
@@ -47,6 +48,33 @@ export const REVIEW_CASES: TraceCase[] = [
     'My grandfather gave it to me when I was twelve. I think it was in Portland.',
     "Portland's light must've been just right that day, soft on the brass."
   ),
+];
+
+/** False or doubtful sentences that the withdrawn stricter checks (c4b2b20) accepted, from their review. */
+export const PORT_REVIEW_CASES: TraceCase[] = [
+  none(['My mom bought it.', 'My dad, not my mom, repaired it.'], 'My dad bought it.'),
+  none("I got it in Dublin, but I'm not sure about the city.", 'I got it in Dublin.'),
+  none('I think I got it on March 3, 1998.', 'I got it on March 3, 1998.'),
+  none('Maybe my dad, or my uncle, gave it to me.', 'My uncle gave it to me.'),
+  none('I think we went with Ann, Bob and Jim.', 'We went with Bob.'),
+  none('I bought it in Seattle, or Portland, I think.', 'I bought it in Seattle.'),
+  none("I'm not sure it was Dublin.", 'It was Dublin.'),
+  none("Maybe I didn't buy this camera at the shop.", 'I bought this camera.'),
+  none(['My dad used this camera.', "I don't remember if my dad bought it."], 'My dad bought it.'),
+  none("I don't remember buying it.", 'I bought it.'),
+  none(['I bought it in Portland.', 'Seattle, not Portland, I think.'], 'I bought it in Seattle.'),
+  none(['I bought it in Portland.', 'Seattle, not Portland, I think.'], 'I bought it in Portland.'),
+  none(['We drove to Portland.', 'It was Seattle, not Portland.', 'It was Boston, not Seattle.'], 'We drove to Seattle.'),
+  none(['I got it in Seattle.', 'Not Seattle, not Portland.'], 'I got it in Seattle.'),
+  none('I was not alone in Seattle.', 'I was alone in Seattle.'),
+  none('I did not just buy this camera, I used it.', 'I did not buy this camera.'),
+  none('Jean and Luc gave it to me.', 'Jean-Luc gave it to me.'),
+  none("I'm not sure, but I got it in Dublin.", 'I got it in Dublin.'),
+  none(['My dad gave it to me.', 'Actually my uncle, not my dad.'], 'My dad gave it to me.'),
+  none("I got it in Seattle. My dad gave it to me. I'm not sure.", 'I got it in Seattle.'),
+  none('My dad never gave me this camera.', 'My dad gave it to me.'),
+  none('My dad never gave me this camera.', 'My dad gave me this camera.'),
+  none('My dad gave me this camera.', 'Margaret gave me this camera.'),
 ];
 
 /** True sentences with one thing swapped, and a few that must keep their source. */
@@ -131,4 +159,32 @@ export const ADVERSARIAL_CASES: TraceCase[] = [
   from([1], "I don't remember the year, but my sister gave it to me in Dublin.", 'My sister gave it to me in Dublin.'),
   from([1], 'María compró la cámara y José la vendió.', 'María compró la cámara y José la vendió.'),
   from([1], 'I carried two bags to the train.', 'I carried 2 bags to the train.'),
+];
+
+/** Written after the checks were finished, to get a false sentence past them as one unbroken quote. */
+export const HELD_OUT_CASES: TraceCase[] = [
+  none('Legend has it my mom bought it.', 'My mom bought it.'),
+  none("I'm pretty sure my mom bought it.", 'My mom bought it.'),
+  none('I bet my mom bought it in Maine.', 'My mom bought it in Maine.'),
+  none('For a while I believed my mom bought it.', 'My mom bought it.'),
+  none('It is hard to believe my mom bought it.', 'My mom bought it.'),
+  none('My mom bought it. Nah.', 'My mom bought it.'),
+  none('My mom bought it. Or my aunt.', 'My mom bought it.'),
+  none('My mom bought it? Who knows.', 'My mom bought it.'),
+  none('My mom used to say I broke it.', 'I broke it.'),
+  none('Everyone thinks I broke it.', 'I broke it.'),
+  none('He accused me because I broke it once, according to him.', 'I broke it once.'),
+  none('My mom was happy until I broke it.', 'My mom was happy.'),
+  none('My mom was happy in the photo.', 'My mom was happy.'),
+  none('I lost my mom in Paris.', 'I lost my mom.'),
+  none('My dad gave it to my brother.', 'My dad gave it.'),
+  none('I was about to sell it.', 'I was about.'),
+  none('My uncle, the one who stole it, fixed it.', 'My uncle stole it.'),
+  none('The man my mom married fixed it.', 'My mom married.'),
+];
+
+/** The owner contradicts themselves without any sign of it. The card shows the first statement as it is. */
+export const KNOWN_GAPS: TraceCase[] = [
+  none(['My mom bought it.', 'It was my aunt who bought it.'], 'My mom bought it.'),
+  none(['My mom bought it.', 'Hmm.', 'My aunt did.'], 'My mom bought it.'),
 ];
