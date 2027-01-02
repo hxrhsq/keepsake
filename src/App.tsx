@@ -680,12 +680,13 @@ export function App() {
     waitingStories.some((s) => isSameVersion(s, activeStory)) ? waitingStories : savedStories,
     hasChoices
   );
+  // What is being written into a story is not lost by leaving: the finished story waits. Only text
+  // typed into the edit form meanwhile is not in it.
+  const isOnItsWay = isSynthesizing && !isDraftDirty;
   const wouldLoseSomething = unsavedWork !== null || waitingStories.length > 0;
 
   /** Does something that gives up the current card or interview. Asks first when that loses work. */
   const leaveFor = (go: () => void) => {
-    // Answers and choices that are being written into a story are not lost: the finished story waits.
-    const isOnItsWay = isSynthesizing && (unsavedWork === 'answers' || unsavedWork === 'choices');
     if (!unsavedWork || isOnItsWay) go();
     else setLeaving({ work: unsavedWork, go, toOtherPage: false });
   };
@@ -701,7 +702,7 @@ export function App() {
   const handleNavigate = (target: AppView) => {
     // An unsaved card is asked about when it is left. An interview is not: the page leads back to it.
     const isCardUnsaved = unsavedWork === 'changes' || unsavedWork === 'new-card';
-    if (isOtherPage(target) && !isOtherPage(view) && unsavedWork && isCardUnsaved) {
+    if (isOtherPage(target) && !isOtherPage(view) && unsavedWork && isCardUnsaved && !isOnItsWay) {
       setLeaving({ work: unsavedWork, go: () => setView(target), toOtherPage: true });
       return;
     }
