@@ -47,11 +47,17 @@ describe('P1 · Reference conversation scenarios (Local Simulation Mode)', () =>
       }
 
       const story = (await engine.synthesizeStory({ object: scenario.object, messages })).data;
-      const fullText = `${story.title}\n${story.introduction}\n${story.body}`;
-      expect(story.verification?.passed).toBe(true);
+      const said = scenario.userTurns.join('\n');
       for (const forbidden of scenario.forbiddenInStory) {
-        expect(textContainsPhrase(fullText, forbidden)).toBe(false);
+        // The owner's own sentences stay, but a corrected place is not listed on the card.
+        if (!textContainsPhrase(said, forbidden)) {
+          expect(textContainsPhrase(story.body, forbidden)).toBe(false);
+        }
+        expect(textContainsPhrase([story.title, ...story.people, ...story.places].join('\n'), forbidden)).toBe(false);
       }
+      expect(story.title).toBe(scenario.object.name);
+      // Every sentence is there, in order: one paragraph for each answer.
+      expect(story.body.split('\n\n')).toHaveLength(scenario.userTurns.length);
     });
   }
 

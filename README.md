@@ -22,9 +22,9 @@ To see a finished card without an interview, choose "See an Example Card" on the
 
 The AI is **Google Gemini**. It describes the photo, writes the object's questions and writes the card.
 
-The object can't remember anything, so the backend rejects an answer in which it claims a memory. It also rejects names, places, numbers and relatives that you never mentioned. A rejected answer gets one more try. If that fails too, you get a standard question, or a card made of your own sentences, and the app says that AI did not write it.
+The object can't remember anything, so the backend usually rejects an answer in which it claims a memory. It also usually rejects names, places, numbers and relatives that you never mentioned. A rejected answer gets one more try. If that fails too, you get a standard question, or a card made of your own sentences, and the app says that AI did not write it.
 
-Without AI, the app runs in local simulation: built-in questions, and a card put together from your sentences in the browser. In that mode nothing looks at the photo.
+Without AI, the app runs in local simulation. The questions are built in, and the card holds the sentences you kept, in the order you said them. In that mode nothing looks at the photo.
 
 ## What happens to your photos and words
 
@@ -51,6 +51,7 @@ Without AI, the app runs in local simulation: built-in questions, and a card put
 - **Contradictions are not noticed.** If you say "Mom bought it" and later "Dad bought it", nothing points that out.
 - **"Worth a look" is a hint.** It finds only some signs, such as "I think", "never" or a correction. A sentence it doesn't point out can still be wrong.
 - **Local simulation is simple.** It turns "I wore you" into "I wore this jacket" only where a short list of patterns applies. Other sentences stay as you said them.
+- **The card's lists of people and places can be incomplete.** They leave out names from sentences that sound unsure, deny something or were corrected.
 - **English only.**
 
 ## Run it
@@ -120,7 +121,15 @@ AWS provides the hosting, the API, the server code and the storage. AI stays off
 | The daily limit | [backend/src/spendLimit.ts](backend/src/spendLimit.ts) |
 | The AWS resources | [backend/template.yaml](backend/template.yaml) |
 
-[docs/AWS_DEPLOYMENT.md](docs/AWS_DEPLOYMENT.md) covers deployment, costs, every API route, security, and what Google's terms require.
+## Deploy it
+
+The order matters, because the site tells visitors who receives their words, and it learns that from the backend:
+
+1. Deploy the backend with AWS SAM.
+2. Open `/ai-service` on the new API. With AI on, it must name Google Gemini.
+3. Set `VITE_KEEPSAKE_API_BASE_URL` to the API's address, then build and deploy the site.
+
+[docs/AWS_DEPLOYMENT.md](docs/AWS_DEPLOYMENT.md) has the exact steps. It also covers costs, every API route, security, and what Google's terms require.
 
 ## Contributing and license
 

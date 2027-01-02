@@ -1,4 +1,4 @@
-import { Plus } from 'lucide-react';
+import { Info, Plus } from 'lucide-react';
 import { formatEditorialDate } from '../services/storage';
 import type { KeepsakeStory } from '../types/keepsake';
 
@@ -73,6 +73,12 @@ export function CollectionPage({
               <div className="archive-card-photo">
                 <img src={story.imageUrl} alt={story.objectName} loading="lazy" />
               </div>
+              {story.isDemo && (
+                <span className="demo-status-pill archive-card-demo">
+                  <Info size={14} aria-hidden="true" />
+                  <span>Fictional demo</span>
+                </span>
+              )}
               <div className="archive-card-kicker">
                 <span>{story.objectName}</span>
                 <span>{formatEditorialDate(story.createdAt)}</span>

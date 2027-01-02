@@ -6,6 +6,7 @@ import type {
   KeepsakeObject,
 } from '../types/keepsake';
 import { usablePhotoObservations } from '../services/photoObservations';
+import { DemoDisclosure } from './DemoDisclosure';
 
 interface ConversationPageProps {
   object: KeepsakeObject;
@@ -19,6 +20,8 @@ interface ConversationPageProps {
   dataNotice: string;
   /** True while the user must first be told who receives the photo. */
   isPhotoNoticeOpen: boolean;
+  /** Set while the conversation belongs to a made-up example. */
+  demoDisclosure: string | null;
   onAnswerPhotoNotice: (usePhoto: boolean) => void;
   onReviewPhotoDetail: (id: string, status: 'confirmed' | 'dismissed') => void;
   activeEngineMode: EngineExecutionMode;
@@ -52,6 +55,7 @@ export function ConversationPage({
   aiRecipient,
   dataNotice,
   isPhotoNoticeOpen,
+  demoDisclosure,
   onAnswerPhotoNotice,
   onReviewPhotoDetail,
   activeEngineMode,
@@ -221,6 +225,7 @@ export function ConversationPage({
 
       <section className="dialogue-sheet" aria-label={`Conversation with ${object.name}`}>
         <div className="dialogue-scroll">
+          <DemoDisclosure text={demoDisclosure} />
           {isPhotoNoticeOpen && (
             <section className="photo-panel" aria-labelledby="photo-notice-heading">
               <h2 id="photo-notice-heading" className="photo-panel-heading">

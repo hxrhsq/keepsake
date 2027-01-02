@@ -8,8 +8,8 @@ welcome.
 ## Ground rules
 
 - **Truthfulness first.** Never weaken the checks in `src/services/answerCheck.ts`,
-  `src/services/modelValidation.ts`, `src/services/photoObservations.ts` or
-  `src/services/storyVerifier.ts` to make output "sound better". A story that invents a name, date, or feeling is a bug.
+  `src/services/modelValidation.ts` or `src/services/photoObservations.ts` to make
+  output "sound better". A story that invents a name, date, or feeling is a bug.
 - **The owner has the last word.** A sentence they left out on "Before we write" must
   never reach the AI's story request, the card or anyone else. See
   `src/services/beforeWeWrite.ts` and its tests.

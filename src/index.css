@@ -1839,6 +1839,12 @@ textarea {
   border-radius: var(--radius-sm);
 }
 
+/* The card is a button, so the pill keeps to its own line. */
+.archive-card-demo {
+  align-self: flex-start;
+  margin-bottom: 0.7rem;
+}
+
 .story-demo-disclosure {
   display: flex;
   align-items: flex-start;
