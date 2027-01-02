@@ -16,6 +16,7 @@
    - **Stage B (Story Synthesis)**: Composes a readable narrative strictly from Stage A confirmed facts without inventing names, dates, places, or emotions, preserving quoted dialogue and generic expressions.
    - **Manual Edit Protection**: Users can edit every field (title, object name, introduction, body, people, places). Once manually edited, Keepsake will never silently overwrite the user's changes without explicit confirmation.
 5. **My Keepsakes** — Personal archival collection persisted in browser `localStorage` with graceful storage error handling and full conversation resumption.
+6. **Family Archive** (optional, needs an account) — Keep a story across devices and invite relatives to add their own memory of the same object. Each person's words stay verbatim under their own name; when memories differ, both are shown side by side. Built with AWS Amplify Gen 3 sign-in, Postgres and the Data API. See [`docs/FAMILY_ARCHIVE.md`](docs/FAMILY_ARCHIVE.md).
 
 ---
 

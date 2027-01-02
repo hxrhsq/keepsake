@@ -48,7 +48,8 @@ export function FamilyArchivePage({ route, browserStories, onOpenStory, onNaviga
   );
   const [isUnreachable, setIsUnreachable] = useState(!isFamilyArchiveConfigured);
   const [notice, setNotice] = useState<string | null>(null);
-  const [inviteToken, setInviteToken] = useState(readPendingInvite);
+  // Part of what useFamilyRoute watches, so a new link redraws this page.
+  const inviteToken = readPendingInvite();
 
   useEffect(() => {
     const previous = document.title;
@@ -57,11 +58,6 @@ export function FamilyArchivePage({ route, browserStories, onOpenStory, onNaviga
       document.title = previous;
     };
   }, []);
-
-  // A link opened while this page is already showing changes the route object.
-  useEffect(() => {
-    setInviteToken(readPendingInvite());
-  }, [route]);
 
   useEffect(() => {
     if (!isFamilyArchiveConfigured) return;
@@ -77,11 +73,6 @@ export function FamilyArchivePage({ route, browserStories, onOpenStory, onNaviga
     return () => {
       cancelled = true;
     };
-  }, []);
-
-  const closeInvite = useCallback(() => {
-    setPendingInvite(null);
-    setInviteToken(null);
   }, []);
 
   const handleSignOut = async () => {
@@ -137,8 +128,9 @@ export function FamilyArchivePage({ route, browserStories, onOpenStory, onNaviga
           account={account}
           onSignedIn={setAccount}
           onDone={(storyId) => {
-            closeInvite();
+            setPendingInvite(null);
             if (storyId) openFamilyStory(storyId);
+            else openFamilyHome();
           }}
         />
       );

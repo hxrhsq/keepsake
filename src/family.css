@@ -187,6 +187,7 @@
   font-size: clamp(2rem, 4.6vw, 3.1rem);
   line-height: 1.1;
   letter-spacing: -0.02em;
+  text-wrap: balance;
   margin: 0 0 0.9rem;
 }
 
@@ -426,6 +427,10 @@
   display: flex;
   flex-wrap: wrap;
   gap: 0.65rem;
+}
+
+#family-no-memories {
+  margin-top: 1.5rem;
 }
 
 /* ---- who can see this ---- */
