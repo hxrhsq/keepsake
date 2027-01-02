@@ -1,56 +1,61 @@
 /**
- * Real-model evaluation for Keepsake. MAKES PAID CALLS to Gemini.
+ * Real-model evaluation for Keepsake. SENDS REQUESTS TO GEMINI, which cost money on a
+ * paid key and count towards the daily quota on a free one.
  *
- * Runs short interviews through the real StoryModelAdapter (opening, replies, story) and
- * reports how many answers were used, retried or replaced by the fallback, with reason
- * codes, time per call, number of calls and the estimated cost.
+ * Runs short interviews through the real StoryModelAdapter (photo, opening, replies,
+ * story) and reports how many answers were used, retried or replaced by the fallback,
+ * with reason codes, time per call, number of calls and the estimated cost.
  *
  * Usage (from backend/), with GEMINI_API_KEY in the environment:
- *   npm run eval:model -- --max-calls=44
+ *   npm run eval:model -- --max-calls=18
  *
- * --max-calls is a hard cap: the run stops before the call that would exceed it.
- * The conversations are invented. They go only to Gemini and to the local report file
- * docs/model-eval-report.md.
+ * --max-calls is a hard cap, retries included. An interview starts only if it is sure to
+ * finish within it. When Gemini stops answering, the run ends and reports what it has.
+ *
+ * Unlike the app, this may run on a free-tier key, because nothing in it is private: the
+ * conversations are invented (see evalPlan.ts) and the photo is the app's own sample.
+ * They go only to Gemini and to the local report file docs/model-eval-report.md.
  */
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import type { ConversationMessage } from '../../src/types/keepsake';
+import type { ConversationMessage, KeepsakeObject } from '../../src/types/keepsake';
 import { textContainsPhrase } from '../../src/services/evidence';
-import { CONVERSATION_SCENARIOS } from '../../tests/fixtures/conversationScenarios';
-import { DEFAULT_GEMINI_MODEL_ID } from '../src/geminiClient';
-import { createModelClient } from '../src/modelClient';
+import { createGeminiClient, DEFAULT_GEMINI_MODEL_ID } from '../src/geminiClient';
+import { ModelProviderError } from '../src/modelProviderError';
 import { StoryModelAdapter, type AiAttempt } from '../src/storyModelAdapter';
+import { callsFor, EVAL_INTERVIEWS, nextInterview, type EvalInterview } from './evalPlan';
 
 /** US dollars per million tokens: https://ai.google.dev/gemini-api/docs/pricing */
 const INPUT_PRICE = 1.5;
 const OUTPUT_PRICE = 7.5;
+/** Free keys allow few calls a minute. An answer may take two, so at most five start in one. */
+const CALLS_BEFORE_WAITING = 3;
+const MINUTE_MS = 61_000;
 
-const here = dirname(fileURLToPath(import.meta.url));
-const reportPath = resolve(here, '../../docs/model-eval-report.md');
+/** Reasons that come from our own checks. Any other one means that Gemini did not answer. */
+const REJECTIONS = new Set([
+  'memory_claim',
+  'invented_name',
+  'invented_number',
+  'invented_relative',
+  'photo_claim',
+  'malformed',
+]);
 
-/** The owner's side of the live run of 2 January 2027, where 4 of 7 calls failed. */
-const LIVE_RUN = {
-  ...CONVERSATION_SCENARIOS[0],
-  id: 'live-run',
-  label: 'Old Camera — the live run of 2 January 2027',
-  userTurns: [
-    'My grandfather gave it to me when I was twelve. I think it was in Portland.',
-    'Sorry, it was Seattle, not Portland. We took it to the harbor on Sunday mornings.',
-    "I don't remember what the first photo was. He taught me to wait before pressing the shutter.",
-  ],
-  forbiddenInStory: ['Paris', 'grandmother', '1998'],
-};
+// npm runs this from backend/.
+const projectRoot = resolve(process.cwd(), '..');
+const reportPath = resolve(projectRoot, 'docs/model-eval-report.md');
 
-class CallLimitError extends Error {}
+class StopRun extends Error {}
 
-const usage = { calls: 0, input: 0, output: 0 };
+const usage = { input: 0, output: 0 };
+const callTimes: number[] = [];
 
 /** Counts calls and tokens. Refuses the call that would go over the cap. */
 function countingFetch(maxCalls: number): typeof fetch {
   return async (input, init) => {
-    if (usage.calls >= maxCalls) throw new CallLimitError();
-    usage.calls += 1;
+    if (callTimes.length >= maxCalls) throw new StopRun('the cap was reached');
+    callTimes.push(Date.now());
     const response = await fetch(input, init);
     const body = (await response
       .clone()
@@ -63,11 +68,20 @@ function countingFetch(maxCalls: number): typeof fetch {
   };
 }
 
+/** Waits between answers, not inside one, where it would use up the answer's time. */
+async function waitForRoom(): Promise<void> {
+  const oldest = callTimes.at(-1 - CALLS_BEFORE_WAITING);
+  const wait = oldest === undefined ? 0 : oldest + MINUTE_MS - Date.now();
+  if (wait <= 0) return;
+  console.log(`Waiting ${Math.ceil(wait / 1000)} s to stay within a limit per minute…`);
+  await new Promise((done) => setTimeout(done, wait));
+}
+
 function readMaxCalls(): number {
   const arg = process.argv.find((a) => a.startsWith('--max-calls='));
   const value = Number(arg?.split('=')[1]);
   if (!Number.isInteger(value) || value < 1 || value > 200) {
-    console.error('Say how many paid calls are allowed at most, for example --max-calls=44.');
+    console.error('Say how many calls are allowed at most, for example --max-calls=18.');
     process.exit(2);
   }
   return value;
@@ -75,52 +89,101 @@ function readMaxCalls(): number {
 
 async function main(): Promise<void> {
   const maxCalls = readMaxCalls();
-  const client = createModelClient(process.env, countingFetch(maxCalls));
-  if (!client) {
-    console.error('AI is off: set GEMINI_API_KEY. No calls were made.');
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) {
+    console.error('Set GEMINI_API_KEY. No calls were made.');
     process.exit(2);
   }
+  const modelId = process.env.GEMINI_MODEL_ID?.trim() || DEFAULT_GEMINI_MODEL_ID;
+  const client = createGeminiClient({ apiKey, modelId, fetchImpl: countingFetch(maxCalls) });
   const attempts: AiAttempt[] = [];
   const adapter = new StoryModelAdapter({ client, onAttempt: (a) => attempts.push(a) });
   const lines: string[] = [];
   const problems: string[] = [];
   let answers = 0;
   let fallbacks = 0;
+  let finished = 0;
 
-  const isOverLimit = () => usage.calls >= maxCalls;
-  for (const scenario of [LIVE_RUN, ...CONVERSATION_SCENARIOS]) {
-    if (isOverLimit()) break;
-    const { object } = scenario;
+  const note = (label: string, text: string, reasons?: string[]) => {
+    answers += 1;
+    if (reasons) fallbacks += 1;
+    const mark = reasons ? ` (not from the AI: ${reasons.join(', ')})` : '';
+    lines.push(`- **${label}${mark}:** ${text.replace(/\s+/g, ' ')}`);
+    const failure = reasons?.find((reason) => !REJECTIONS.has(reason));
+    if (failure) throw new StopRun(`Gemini did not answer (${failure})`);
+  };
+
+  const lookAtPhoto = async (interview: EvalInterview): Promise<KeepsakeObject> => {
+    const { object, photo } = interview;
+    if (!photo) return object;
+    await waitForRoom();
+    try {
+      const photoObservations = await adapter.observePhoto({
+        objectName: object.name,
+        image: {
+          mimeType: 'image/jpeg',
+          base64: readFileSync(resolve(projectRoot, photo)).toString('base64'),
+        },
+      });
+      const details = photoObservations.map((o) => o.detail).join('; ') || 'nothing usable';
+      lines.push(`- **Seen in the sample photo:** ${details}`);
+      return { ...object, photoObservations };
+    } catch (err) {
+      if (!(err instanceof ModelProviderError)) throw err;
+      lines.push(`- **Photo analysis failed:** ${err.reason}`);
+      if (!REJECTIONS.has(err.reason)) throw new StopRun(`Gemini did not answer (${err.reason})`);
+      return object;
+    }
+  };
+
+  const run = async (interview: EvalInterview): Promise<void> => {
+    lines.push('', `## ${interview.label}`, '');
     const messages: ConversationMessage[] = [];
     const add = (sender: 'object' | 'person', text: string) =>
       messages.push({ id: `m${messages.length + 1}`, sender, text, timestamp: '' });
-    const note = (label: string, text: string, reasons?: string[]) => {
-      answers += 1;
-      if (reasons) fallbacks += 1;
-      lines.push(`- **${label}${reasons ? ` (fallback: ${reasons.join(', ')})` : ''}:** ${text.replace(/\s+/g, ' ')}`);
-    };
-    lines.push('', `## ${scenario.label}`, '');
 
+    const object = await lookAtPhoto(interview);
+    await waitForRoom();
     const opening = await adapter.generateOpening(object);
     add('object', opening.reply);
     note('Object', opening.reply, opening.fallback_reasons);
-    for (const turn of scenario.userTurns) {
-      if (isOverLimit()) break;
+    for (const turn of interview.userTurns) {
       add('person', turn);
-      lines.push(`- **Owner:** ${turn}`);
+      lines.push(`- **Owner (invented):** ${turn}`);
+      await waitForRoom();
       const reply = await adapter.generateReply({ object, messages });
       add('object', reply.reply);
       note('Object', reply.reply, reply.fallback_reasons);
-      if ((reply.reply.match(/\?/g) ?? []).length > 1) problems.push(`${scenario.id}: more than one question`);
+      if ((reply.reply.match(/\?/g) ?? []).length > 1) {
+        problems.push(`${interview.label}: more than one question`);
+      }
     }
-    if (isOverLimit()) break;
+    await waitForRoom();
     const story = await adapter.synthesizeStory({ object, messages });
     note('Story', `${story.title} / ${story.body}`, story.fallback_reasons);
-    for (const word of scenario.forbiddenInStory) {
-      const said = scenario.userTurns.some((t) => textContainsPhrase(t, word));
+    for (const word of interview.forbiddenInStory) {
+      const said = interview.userTurns.some((t) => textContainsPhrase(t, word));
       if (!said && textContainsPhrase(`${story.title}\n${story.body}`, word)) {
-        problems.push(`${scenario.id}: the story mentions "${word}"`);
+        problems.push(`${interview.label}: the story mentions "${word}"`);
       }
+    }
+  };
+
+  console.log('Everything sent is invented, and the photo is the app’s own sample.');
+  const waiting = [...EVAL_INTERVIEWS];
+  let stopped = '';
+  for (;;) {
+    const interview = nextInterview(waiting, maxCalls - callTimes.length);
+    if (!interview) break;
+    waiting.splice(waiting.indexOf(interview), 1);
+    console.log(`${interview.label} (${callsFor(interview).expected} calls or more)`);
+    try {
+      await run(interview);
+      finished += 1;
+    } catch (err) {
+      stopped = err instanceof StopRun ? err.message : 'an unexpected error';
+      lines.push('', `Stopped here: ${stopped}.`);
+      break;
     }
   }
 
@@ -132,25 +195,29 @@ async function main(): Promise<void> {
   const times = attempts.map((a) => a.ms).sort((a, b) => a - b);
   const cost = (usage.input * INPUT_PRICE + usage.output * OUTPUT_PRICE) / 1_000_000;
   const summary = [
-    `- Model: \`${process.env.GEMINI_MODEL_ID || DEFAULT_GEMINI_MODEL_ID}\``,
-    `- Answers needed: ${answers}`,
+    '- Content: invented conversations and the app’s own sample photo. No real memories.',
+    `- Model: \`${modelId}\``,
+    `- Interviews finished: ${finished}${stopped ? `. Stopped early: ${stopped}` : ''}`,
+    `- Not run${stopped ? '' : ' because the cap left no room'}: ${waiting.map((w) => w.label).join('; ') || 'none'}`,
+    `- Answers: ${answers}`,
     `- Used at the first try: ${count((a) => a.outcome === 'used' && a.attempt === 1)}`,
     `- Used at the second try: ${count((a) => a.outcome === 'used' && a.attempt === 2)}`,
     `- Replaced by the fallback: ${fallbacks}`,
     `- Reasons: ${[...reasons].map(([reason, n]) => `${reason} ${n}`).join(', ') || 'none'}`,
-    `- Time per call: median ${times[Math.floor(times.length / 2)] ?? 0} ms, longest ${times.at(-1) ?? 0} ms`,
-    `- Calls: ${usage.calls} of at most ${maxCalls}${isOverLimit() ? ' (stopped at the cap)' : ''}`,
+    `- Time per text call: median ${times[Math.floor(times.length / 2)] ?? 0} ms, longest ${times.at(-1) ?? 0} ms`,
+    `- Calls: ${callTimes.length} of at most ${maxCalls}`,
     `- Tokens: ${usage.input} in, ${usage.output} out, thinking included`,
-    `- Estimated cost: $${cost.toFixed(4)}`,
+    `- Estimated cost on a paid key: $${cost.toFixed(4)}`,
     `- To look at: ${problems.join('; ') || 'nothing noticed'}`,
   ];
-  console.log(summary.join('\n'));
+  console.log(`\n${summary.join('\n')}`);
   mkdirSync(dirname(reportPath), { recursive: true });
   writeFileSync(
     reportPath,
     ['# Keepsake real-model evaluation', '', `Run at ${new Date().toISOString()}`, '', ...summary, ...lines, ''].join('\n')
   );
   console.log(`\nReport written to ${reportPath}. Please read the conversations: no rule can judge them.`);
+  if (stopped) process.exitCode = 1;
 }
 
 main().catch((err) => {

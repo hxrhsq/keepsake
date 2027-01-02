@@ -54,7 +54,7 @@ function randomId(): string {
   return globalThis.crypto.randomUUID();
 }
 
-async function loadModule<T>(name: string): Promise<T> {
+export async function loadModule<T>(name: string): Promise<T> {
   return (await import(/* @vite-ignore */ name)) as T;
 }
 

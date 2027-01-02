@@ -2,17 +2,25 @@
  * Local HTTP wrapper around the Lambda handler, for end-to-end testing of the
  * real AI path without deploying:
  *
- *   (backend/)  npm run dev:api   with GEMINI_API_KEY in the environment; paid calls
+ *   (backend/)  npm run dev:api   with GEMINI_API_KEY and
+ *               GEMINI_PAID_TIER_CONFIRMED=yes and AI_DAILY_LIMIT_USD in the environment;
+ *               paid calls
  *   (root)      VITE_KEEPSAKE_API_BASE_URL=http://localhost:8787 npm run dev
  *
- * Uses the same validation, rate limiting and model adapter as production. The key
+ * Uses the same validation, rate limiting and model adapter as production. The daily
+ * limit is counted in this process, so it starts again when you restart it. The key
  * stays on this machine, never in the browser.
  */
 import { createServer } from 'node:http';
 import { createLambdaHandler } from '../src/handler';
+import { createModelClient } from '../src/modelClient';
+import { createMemorySpendStore } from '../src/spendLimit';
 
 const port = Number(process.env.PORT || 8787);
-const handle = createLambdaHandler();
+const store = createMemorySpendStore();
+const handle = createLambdaHandler({
+  getClient: async (visitorAddress) => createModelClient(process.env, { store, visitorAddress }),
+});
 
 const server = createServer((req, res) => {
   const chunks: Buffer[] = [];

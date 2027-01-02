@@ -28,7 +28,8 @@ npm --prefix backend run build   # typecheck + bundle Lambda handler
 The app runs in Local Simulation Mode with no configuration. To exercise the
 real backend locally, see `docs/AWS_DEPLOYMENT.md` and
 `backend/scripts/local-api.ts`. The AI is Google Gemini and needs `GEMINI_API_KEY`
-from a project with billing enabled. Without a key, AI is off.
+from a project with billing enabled, `GEMINI_PAID_TIER_CONFIRMED=yes` and a daily limit
+such as `AI_DAILY_LIMIT_USD=3`. Without all three, AI is off.
 
 ## Pull requests
 
