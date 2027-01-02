@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { BedrockConverseInput } from '../backend/src/bedrockAdapter';
+import type { ModelTextInput } from '../backend/src/storyModelAdapter';
 import { createLambdaHandler } from '../backend/src/handler';
 import { createModelClient } from '../backend/src/modelClient';
 import { createGeminiClient, THINKING_HEADROOM_TOKENS } from '../backend/src/geminiClient';
@@ -13,7 +13,7 @@ const GEMINI_URL =
   'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent';
 const PRIVATE_TEXT = 'My sister gave it to me in Dublin.';
 
-const textInput: BedrockConverseInput = {
+const textInput: ModelTextInput = {
   system: [{ text: 'You are an old camera. Return JSON.' }],
   messages: [
     { role: 'user', content: [{ text: 'Hi' }] },

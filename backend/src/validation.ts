@@ -7,7 +7,7 @@ import type {
 } from '../../src/types/keepsake';
 import { buildConversationMemoryState } from '../../src/services/memoryExtractor';
 import { parsePhotoObservations, usablePhotoObservations } from '../../src/services/photoObservations';
-import type { PhotoMimeType } from './bedrockAdapter';
+import type { PhotoMimeType } from './storyModelAdapter';
 
 export const MAX_BODY_BYTES = 64 * 1024; // 64 KB cap per request
 /** Decoded size cap for a photo sent for analysis. The browser sends about 100 to 300 KB. */

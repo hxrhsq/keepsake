@@ -1,8 +1,8 @@
 import type {
-  BedrockClientLike,
-  BedrockConverseInput,
+  ModelClient,
+  ModelTextInput,
   PhotoVisionInput,
-} from './bedrockAdapter';
+} from './storyModelAdapter';
 import { ModelProviderError, type ModelFailureReason } from './modelProviderError';
 import { PHOTO_DETAILS_SCHEMA, type JsonSchema } from './responseSchemas';
 
@@ -94,7 +94,7 @@ function readAnswer(data: GeminiResponse): string {
   return answer;
 }
 
-export function createGeminiClient(options: GeminiClientOptions): BedrockClientLike {
+export function createGeminiClient(options: GeminiClientOptions): ModelClient {
   const { apiKey } = options;
   const modelId = options.modelId || DEFAULT_GEMINI_MODEL_ID;
   const fetchImpl = options.fetchImpl ?? fetch;
@@ -160,7 +160,7 @@ export function createGeminiClient(options: GeminiClientOptions): BedrockClientL
       dataNotice:
         'Google says it keeps this for 55 days to check for misuse, and does not use what is sent on its paid tier to improve its products. For adults (18+) only.',
     },
-    converse: (input: BedrockConverseInput) =>
+    converse: (input: ModelTextInput) =>
       generate({
         system: input.system.map((s) => s.text).join('\n\n'),
         contents: input.messages.map((m) => ({

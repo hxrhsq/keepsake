@@ -1,4 +1,4 @@
-import { BedrockStoryModelAdapter, type BedrockClientLike } from './bedrockAdapter';
+import { StoryModelAdapter, type ModelClient } from './storyModelAdapter';
 import { createModelClient } from './modelClient';
 import { ModelProviderError } from './modelProviderError';
 import { createCloudStorageFromEnv, type CloudStorage } from './storage';
@@ -83,23 +83,23 @@ function jsonResponse(statusCode: number, payload: unknown): HttpApiResult {
 const AI_OFF = { error: 'AI is turned off for this deployment.', code: 'ai_off' };
 
 /**
- * Factory allowing dependency injection of BedrockClientLike and CloudStorage
+ * Factory allowing dependency injection of ModelClient and CloudStorage
  * for automated testing, while defaulting to Gemini and IAM-authenticated AWS storage.
  */
 export function createLambdaHandler(deps?: {
-  getClient?: () => Promise<BedrockClientLike | null>;
+  getClient?: () => Promise<ModelClient | null>;
   getStorage?: () => Promise<CloudStorage | null>;
   enableRateLimit?: boolean;
 }) {
-  let cachedAdapter: BedrockStoryModelAdapter | null = null;
+  let cachedAdapter: StoryModelAdapter | null = null;
   let cachedStorage: CloudStorage | null | undefined;
 
   /** Null when no model provider is configured, which means AI is off. */
-  const getAdapter = async (): Promise<BedrockStoryModelAdapter | null> => {
+  const getAdapter = async (): Promise<StoryModelAdapter | null> => {
     if (cachedAdapter) return cachedAdapter;
     const client = deps?.getClient ? await deps.getClient() : createModelClient(process.env);
     if (!client) return null;
-    cachedAdapter = new BedrockStoryModelAdapter({ client });
+    cachedAdapter = new StoryModelAdapter({ client });
     return cachedAdapter;
   };
 

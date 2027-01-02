@@ -23,7 +23,7 @@
 
 UI components communicate exclusively with [`ResilientStoryEngine`](src/services/aiEngine.ts):
 
-1. **Real AI Mode (`BackendStoryAdapter`)**: Enabled when `VITE_KEEPSAKE_API_BASE_URL` points to your deployed Amazon API Gateway endpoint. Calls the AWS Lambda backend (`backend/src/handler.ts`, `backend/src/bedrockAdapter.ts`), which calls Google Gemini, validates structured JSON outputs (`src/services/modelValidation.ts`), and enforces anti-fabrication guardrails.
+1. **Real AI Mode (`BackendStoryAdapter`)**: Enabled when `VITE_KEEPSAKE_API_BASE_URL` points to your deployed Amazon API Gateway endpoint. Calls the AWS Lambda backend (`backend/src/handler.ts`, `backend/src/storyModelAdapter.ts`), which calls Google Gemini, validates structured JSON outputs (`src/services/modelValidation.ts`), and enforces anti-fabrication guardrails.
 2. **Local Simulation Mode (`ContextualSimulatedEngine`)**: Active automatically when no backend URL is configured, and serves as a seamless fallback on network failure, timeout, or invalid model responses—displaying a calm in-character notice and an unobtrusive mode indicator (`Local simulation` / `Local simulation (fallback)` / `AI mode`).
 
 ### Security Principles
@@ -44,7 +44,7 @@ keepsake/
 │   │   ├── model-eval.ts        # 3-scenario real-model quality & truthfulness evaluator
 │   │   └── local-api.ts         # Local HTTP server wrapping Lambda handler for live testing
 │   ├── src/
-│   │   ├── bedrockAdapter.ts    # Model prompts, validation & Stage B retry
+│   │   ├── storyModelAdapter.ts    # Model prompts, validation & Stage B retry
 │   │   ├── geminiClient.ts      # Google Gemini client for text and photos
 │   │   ├── modelClient.ts       # Turns AI on only when a key is set
 │   │   ├── handler.ts           # AWS Lambda HTTP API handler (AI + optional S3/DynamoDB routes)

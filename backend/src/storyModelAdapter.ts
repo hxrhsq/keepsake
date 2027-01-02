@@ -34,7 +34,7 @@ import {
   verifyStoryAgainstRecord,
 } from '../../src/services/storyVerifier';
 
-export interface BedrockConverseInput {
+export interface ModelTextInput {
   system: Array<{ text: string }>;
   messages: Array<{
     role: 'user' | 'assistant';
@@ -65,8 +65,8 @@ export interface PhotoVisionProvider {
 export type ModelServiceInfo = Pick<AiServiceInfo, 'name' | 'dataNotice'>;
 
 /** A client that can see photos must say who receives them. */
-export type BedrockClientLike = {
-  converse(input: BedrockConverseInput): Promise<string>;
+export type ModelClient = {
+  converse(input: ModelTextInput): Promise<string>;
 } & (
   | { service: ModelServiceInfo; vision: PhotoVisionProvider }
   | { service?: ModelServiceInfo; vision?: undefined }
@@ -75,10 +75,10 @@ export type BedrockClientLike = {
 /** The interview waits for this call, so a slow answer is dropped instead of awaited. */
 export const PHOTO_VISION_TIMEOUT_MS = 9_000;
 
-export class BedrockStoryModelAdapter {
-  private readonly client: BedrockClientLike;
+export class StoryModelAdapter {
+  private readonly client: ModelClient;
 
-  constructor(params: { client: BedrockClientLike }) {
+  constructor(params: { client: ModelClient }) {
     this.client = params.client;
   }
 
@@ -178,20 +178,20 @@ export class BedrockStoryModelAdapter {
     });
 
     // The model expects alternating turns
-    const bedrockMessages: BedrockConverseInput['messages'] = [];
+    const turns: ModelTextInput['messages'] = [];
     for (const msg of params.messages) {
       const role: 'user' | 'assistant' = msg.sender === 'person' ? 'user' : 'assistant';
-      const last = bedrockMessages[bedrockMessages.length - 1];
+      const last = turns[turns.length - 1];
       if (last && last.role === role) {
         last.content[0].text += `\n\n${msg.text}`;
       } else {
-        bedrockMessages.push({ role, content: [{ text: msg.text }] });
+        turns.push({ role, content: [{ text: msg.text }] });
       }
     }
 
     // …starting with the user
-    if (bedrockMessages.length > 0 && bedrockMessages[0].role === 'assistant') {
-      bedrockMessages.unshift({
+    if (turns.length > 0 && turns[0].role === 'assistant') {
+      turns.unshift({
         role: 'user',
         content: [{ text: `[User picked up "${params.object.name}"]` }],
       });
@@ -200,7 +200,7 @@ export class BedrockStoryModelAdapter {
     const details = usablePhotoObservations(params.object.photoObservations);
     const raw = await this.client.converse({
       system: [{ text: systemPrompt }],
-      messages: bedrockMessages,
+      messages: turns,
       maxTokens: 550,
       responseSchema: conversationSchema(details.map((o) => o.id)),
     });

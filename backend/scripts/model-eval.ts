@@ -2,7 +2,7 @@
  * Real-model evaluation for Keepsake. Makes paid calls to the configured provider.
  *
  * Runs the three reference scenarios (tests/fixtures/conversationScenarios.ts)
- * through the real BedrockStoryModelAdapter — opening, replies, Stage A
+ * through the real StoryModelAdapter — opening, replies, Stage A
  * extraction, Stage B synthesis — and checks conversation and story quality.
  *
  * Usage (from backend/):
@@ -19,7 +19,7 @@ import { allContentWordsPresent, textContainsPhrase } from '../../src/services/e
 import { verifyStoryAgainstRecord } from '../../src/services/storyVerifier';
 import { containsFabricatedObjectMemoryClaim } from '../../src/services/modelValidation';
 import { CONVERSATION_SCENARIOS } from '../../tests/fixtures/conversationScenarios';
-import { BedrockStoryModelAdapter } from '../src/bedrockAdapter';
+import { StoryModelAdapter } from '../src/storyModelAdapter';
 import { DEFAULT_GEMINI_MODEL_ID } from '../src/geminiClient';
 import { createModelClient } from '../src/modelClient';
 
@@ -47,7 +47,7 @@ function sameEntity(a: string, b: string): boolean {
 }
 
 async function runScenario(
-  adapter: BedrockStoryModelAdapter,
+  adapter: StoryModelAdapter,
   scenario: (typeof CONVERSATION_SCENARIOS)[number]
 ): Promise<ScenarioReport> {
   const started = Date.now();
@@ -188,7 +188,7 @@ async function main(): Promise<void> {
   }
   const provider = client.service?.name ?? 'Unknown provider';
   const modelId = process.env.GEMINI_MODEL_ID || DEFAULT_GEMINI_MODEL_ID;
-  const adapter = new BedrockStoryModelAdapter({ client });
+  const adapter = new StoryModelAdapter({ client });
 
   const reports: ScenarioReport[] = [];
   for (const scenario of CONVERSATION_SCENARIOS) {

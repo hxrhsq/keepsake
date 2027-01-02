@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { parse } from 'yaml';
-import { BedrockStoryModelAdapter, type BedrockClientLike } from '../backend/src/bedrockAdapter';
+import { StoryModelAdapter, type ModelClient } from '../backend/src/storyModelAdapter';
 import { createLambdaHandler } from '../backend/src/handler';
 import { MAX_ANALYSIS_PHOTO_BYTES } from '../backend/src/validation';
 import { SAMPLE_OBJECTS } from '../src/data/sampleObjects';
@@ -443,12 +443,12 @@ describe('The photo route', () => {
 
   it('never sends a photo to a service without a name', async () => {
     const describePhoto = vi.fn(async () => '{"details":[]}');
-    const client: BedrockClientLike = {
+    const client: ModelClient = {
       converse: async () => '{}',
       service: { name: '' },
       vision: { describePhoto },
     };
-    const adapter = new BedrockStoryModelAdapter({ client });
+    const adapter = new StoryModelAdapter({ client });
     expect(adapter.seesPhotos).toBe(false);
     await adapter.observePhoto({
       objectName: 'Old Camera',

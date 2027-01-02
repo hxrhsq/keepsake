@@ -2,7 +2,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createLambdaHandler } from '../backend/src/handler';
-import type { BedrockClientLike } from '../backend/src/bedrockAdapter';
+import type { ModelClient } from '../backend/src/storyModelAdapter';
 
 function collectSourceFiles(dir: string): string[] {
   const entries = readdirSync(dir);
@@ -94,7 +94,7 @@ describe('Security & Backend Request Safety', () => {
   });
 
   it('executes /reply and hides internal stack traces on model errors', async () => {
-    const okClient: BedrockClientLike = {
+    const okClient: ModelClient = {
       async converse() {
         return JSON.stringify({
           reply: 'A road trip across Oregon sounds unforgettable. Who rode shotgun?',
@@ -125,7 +125,7 @@ describe('Security & Backend Request Safety', () => {
     expect(parsed.reply).toContain('Oregon');
 
     // A failing model client must not leak internal errors or stack traces
-    const failingClient: BedrockClientLike = {
+    const failingClient: ModelClient = {
       async converse() {
         throw new Error('AccessDeniedException: arn:aws:iam::123456789012:role/secret');
       },
@@ -192,7 +192,7 @@ describe('Security & Backend Request Safety', () => {
     ];
 
     let idx = 0;
-    const mockClient: BedrockClientLike = {
+    const mockClient: ModelClient = {
       async converse() {
         return responses[idx++] ?? '{}';
       },

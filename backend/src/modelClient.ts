@@ -1,4 +1,4 @@
-import type { BedrockClientLike } from './bedrockAdapter';
+import type { ModelClient } from './storyModelAdapter';
 import { createGeminiClient } from './geminiClient';
 
 /**
@@ -8,7 +8,7 @@ import { createGeminiClient } from './geminiClient';
 export function createModelClient(
   env: Record<string, string | undefined>,
   fetchImpl?: typeof fetch
-): BedrockClientLike | null {
+): ModelClient | null {
   const apiKey = env.GEMINI_API_KEY?.trim();
   if (!apiKey) return null;
   return createGeminiClient({ apiKey, modelId: env.GEMINI_MODEL_ID?.trim(), fetchImpl });

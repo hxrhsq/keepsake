@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { BedrockStoryModelAdapter, type BedrockClientLike } from '../backend/src/bedrockAdapter';
+import { StoryModelAdapter, type ModelClient } from '../backend/src/storyModelAdapter';
 import { createLambdaHandler } from '../backend/src/handler';
 import { MAX_ANALYSIS_PHOTO_BYTES, MAX_PHOTO_BODY_BYTES } from '../backend/src/validation';
 import { SAMPLE_OBJECTS } from '../src/data/sampleObjects';
@@ -55,7 +55,7 @@ const replyJson = (reply: string) =>
 
 function visionClient(answer: () => Promise<string>, converse = vi.fn(async () => '{}')) {
   const describePhoto = vi.fn(answer);
-  const client: BedrockClientLike = {
+  const client: ModelClient = {
     converse,
     service: { name: 'Stub AI' },
     vision: { describePhoto },
@@ -63,7 +63,7 @@ function visionClient(answer: () => Promise<string>, converse = vi.fn(async () =
   return { client, describePhoto, converse };
 }
 
-function observe(client: BedrockClientLike, body: unknown, sourceIp?: string) {
+function observe(client: ModelClient, body: unknown, sourceIp?: string) {
   const handler = createLambdaHandler({
     getClient: async () => client,
     enableRateLimit: Boolean(sourceIp),
@@ -156,7 +156,7 @@ describe('Photo analysis route', () => {
 
   it('reports no capability for a provider without vision and never calls a model', async () => {
     const converse = vi.fn(async () => '{}');
-    const client: BedrockClientLike = { converse, service: { name: 'Stub AI' } };
+    const client: ModelClient = { converse, service: { name: 'Stub AI' } };
     const res = await observe(client, photoBody({ mimeType: 'image/jpeg', data: jpeg() }));
     expect(JSON.parse(res.body)).toEqual({ available: false, observations: [] });
 
@@ -174,7 +174,7 @@ describe('Photo analysis route', () => {
 
   it('gives up on a slow vision call and aborts it', async () => {
     let signal: AbortSignal | undefined;
-    const adapter = new BedrockStoryModelAdapter({
+    const adapter = new StoryModelAdapter({
       client: {
         converse: async () => '{}',
         service: { name: 'Stub AI' },
@@ -331,7 +331,7 @@ describe('Photo details in prompts', () => {
 
   it('strips dismissed details server-side, and all details from story routes', async () => {
     const prompts: string[] = [];
-    const client: BedrockClientLike = {
+    const client: ModelClient = {
       async converse(input) {
         prompts.push(JSON.stringify(input));
         return '{}';
@@ -377,7 +377,7 @@ describe('Photo details in prompts', () => {
       replyJson('Well, here I am again. Where did you find me?'),
     ];
     const sent: string[] = [];
-    const adapter = new BedrockStoryModelAdapter({
+    const adapter = new StoryModelAdapter({
       client: {
         async converse(input) {
           sent.push(JSON.stringify(input));
