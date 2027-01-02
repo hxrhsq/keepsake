@@ -177,41 +177,24 @@ function readFacts(text: string): Facts {
 
 const withReason = (reasons: CheckReason[], reason: CheckReason) => (reasons.includes(reason) ? reasons : [...reasons, reason]);
 
-/**
- * The owner's sentences in order, each with its own warning signs. The object's messages are
- * left out. A sign of doubt, negation or correction also marks earlier sentences it may be about.
- */
-export function listOwnerStatements(messages: ConversationMessage[]): OwnerStatement[] {
-  const statements = (messages ?? [])
-    .filter((m) => m?.sender === 'person' && m.text?.trim())
-    .flatMap((message, order) =>
-      splitStorySentences(message.text, { casualPunctuation: true }).map((span, i) => ({
-        order,
-        facts: readFacts(span.text),
-        words: new Set(readWords(span.text, '').filter((w) => !isSmall(w)).map((w) => w.key)),
-        statement: {
-          id: `${message.id}:${i}`,
-          source: 'message' as const,
-          messageId: message.id,
-          text: span.text,
-          reasons: [] as CheckReason[],
-        },
-      }))
-    );
-
-  statements.forEach((current, i) => {
-    const { statement, facts } = current;
+/** Adds the warning signs. A sign also marks the earlier statements it may be about. */
+function readSigns(list: OwnerStatement[]): OwnerStatement[] {
+  const statements = list.map((statement) => ({
+    statement,
+    facts: readFacts(statement.text),
+    words: new Set(readWords(statement.text, '').filter((w) => !isSmall(w)).map((w) => w.key)),
+  }));
+  const mark = (target: OwnerStatement, reason: CheckReason) => {
+    if (!target.reasons.includes(reason)) target.reasons.push(reason);
+  };
+  statements.forEach(({ statement, facts, words }, i) => {
     const text = plain(statement.text);
-    const mark = (target: OwnerStatement, reason: CheckReason) => {
-      target.reasons = withReason(target.reasons, reason);
-    };
     if (REPORTED.test(text)) mark(statement, 'doubt');
     if (facts.people.size > 1 || facts.places.size > 1 || facts.numbers.size > 1) mark(statement, 'several');
 
-    const isDoubt = hasHedge(text) || DOUBT.test(text) || text.includes('?');
     const isCorrection = CORRECTION.test(text);
     const signs: Array<[boolean, CheckReason]> = [
-      [isDoubt, 'doubt'],
+      [hasHedge(text) || DOUBT.test(text) || text.includes('?'), 'doubt'],
       [NEGATION.test(text), 'negation'],
       [isCorrection, 'correction'],
     ];
@@ -219,8 +202,10 @@ export function listOwnerStatements(messages: ConversationMessage[]): OwnerState
       if (!isPresent) continue;
       mark(statement, reason);
       statements.slice(0, i).forEach((earlier, j) => {
-        const isJustBefore = j === i - 1 || (reason !== 'negation' && earlier.order >= statements[i - 1].order);
-        const sharesWord = [...current.words].some((w) => earlier.words.has(w));
+        // "I'm not sure, though" may be about the whole answer before it.
+        const isJustBefore =
+          j === i - 1 || (reason !== 'negation' && earlier.statement.messageId === statements[i - 1].statement.messageId);
+        const sharesWord = [...words].some((w) => earlier.words.has(w));
         // "Actually, it was Boston" may replace any earlier place.
         const sharesKind =
           isCorrection &&
@@ -229,7 +214,30 @@ export function listOwnerStatements(messages: ConversationMessage[]): OwnerState
       });
     }
   });
-  return statements.map((s) => s.statement);
+  return list;
+}
+
+/** The owner's sentences in order, with their warning signs. The object's messages are left out. */
+export function listOwnerStatements(messages: ConversationMessage[]): OwnerStatement[] {
+  return readSigns(
+    (messages ?? [])
+      .filter((m) => m?.sender === 'person' && m.text?.trim())
+      .flatMap((message) =>
+        splitStorySentences(message.text, { casualPunctuation: true }).map((span, i) => ({
+          id: `${message.id}:${i}`,
+          source: 'message' as const,
+          messageId: message.id,
+          text: span.text,
+          reasons: [],
+        }))
+      )
+  );
+}
+
+/** The statement after the owner reworded it. Only signs in the new wording count from here on. */
+export function rewordStatement(statement: OwnerStatement, text: string): OwnerStatement {
+  const [read] = readSigns([{ ...statement, source: 'edited', text: text.trim(), reasons: [] }]);
+  return read;
 }
 
 // ---------------------------------------------------------------------------

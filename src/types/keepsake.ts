@@ -1,3 +1,5 @@
+import type { OwnerStatement } from '../services/ownerWords';
+
 export type AppView =
   | 'landing'
   | 'choose-object'
@@ -231,6 +233,11 @@ export interface KeepsakeStory {
   provenanceLines?: StoryProvenanceLine[];
   photoObservations?: PhotoObservation[];
   textBeforeEdits?: StoryTextBeforeEdits;
+  /**
+   * The statements the owner kept or reworded before the story was written, in order. Left-out
+   * ones are not listed. Missing on stories written without that step; those use `conversation`.
+   */
+  ownerStatements?: OwnerStatement[];
 }
 
 export interface StoryEngineProvider {
