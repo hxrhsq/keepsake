@@ -96,7 +96,7 @@
   }
 }
 
-.source-note p {
+.story-traced .source-note p {
   margin: 0;
 }
 
@@ -149,7 +149,7 @@
   box-decoration-break: clone;
 }
 
-.source-note p.source-note-remark {
+.story-traced .source-note p.source-note-remark {
   margin-top: 0.15rem;
   font-size: 0.8rem;
 }

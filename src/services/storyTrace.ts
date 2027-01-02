@@ -185,6 +185,17 @@ const NEGATIONS = new Set([
   'not', 'no', 'never', 'without', 'cannot', 'nobody', 'nothing', 'neither', 'nor', 'none',
 ]);
 
+/** "I wanted to give it to her" does not mean I gave it to her. */
+const UNREALISED = new Set([
+  'want', 'wanted', 'wants', 'try', 'tried', 'trying', 'plan', 'planned', 'hope', 'hoped', 'meant', 'supposed',
+  'almost', 'nearly', 'wish', 'wished', 'if', 'promised', 'offered', 'refused', 'failed', 'should', 'thought',
+  'believed', 'assumed', 'claimed', 'dreamed', 'dreamt', 'pretended', 'joked', 'imagined', 'imagine',
+]);
+const ASKED_TO = new Set(['told', 'tells', 'tell', 'asked', 'asks', 'begged', 'invited', 'encouraged', 'wanted']);
+/** Negation and wishes do not reach past these words. */
+const CLAUSE_START = /^(?:but|and|because|so|when|while|who|that|where|which|after|before|until)$/;
+const REACH = 8;
+
 /** Different surface forms of the same plain word. Deliberately short. */
 const SAME_WORD: Record<string, string> = {
   gift: 'giv', gifts: 'giv', gifted: 'giv', handed: 'giv',
@@ -264,6 +275,8 @@ interface Word {
   isName: boolean;
   isVerb: boolean;
   negated: boolean;
+  /** Wanted, tried, imagined or advised rather than done; or a number given as approximate. */
+  unrealised: boolean;
   hedged: boolean;
   doer: Who | null;
   possessor: Who | null;
@@ -432,6 +445,7 @@ function readWords(text: string, lexicon: Lexicon): Word[] {
       isName: lexicon.names.has(norm) && /^\p{Lu}/u.test(raw),
       isVerb: looksLikeVerb(norm, key),
       negated: false,
+      unrealised: false,
       hedged: false,
       doer: null,
       possessor: null,
@@ -460,13 +474,15 @@ function isClaim(word: Word): boolean {
 /** Fills in everything that depends on the neighbouring words. */
 function annotate(text: string, words: Word[]): Word[] {
   words.forEach((word, i) => {
-    for (let j = i - 1; j >= Math.max(0, i - 4); j--) {
+    let sawTo = false;
+    for (let j = i - 1; j >= Math.max(0, i - REACH); j--) {
       if (/[,;:.!?\u2014\u2013]/.test(text.slice(words[j].end, words[j + 1].start))) break;
-      if (/^(?:but|and|because|so|when|while|who|that)$/.test(words[j].norm)) break;
-      if (isNegation(words[j].norm)) {
-        word.negated = true;
-        break;
-      }
+      const { norm } = words[j];
+      if (word.isVerb && (UNREALISED.has(norm) || (sawTo && ASKED_TO.has(norm)))) word.unrealised = true;
+      if (/^\d/.test(word.norm) && j === i - 1 && /^(?:almost|nearly|about|under|over)$/.test(norm)) word.unrealised = true;
+      if (isNegation(norm)) word.negated = true;
+      if (CLAUSE_START.test(norm)) break;
+      sawTo ||= norm === 'to';
     }
   });
   words.forEach((word, i) => {
@@ -495,7 +511,8 @@ function annotate(text: string, words: Word[]): Word[] {
   segmentText.push(text.slice(from));
   for (let s = segments.length - 1; s >= 0; s--) {
     const bare = isBareDoubt(segmentText[s]);
-    if (!bare && !soundsUnsure(segmentText[s])) continue;
+    const isQuestion = /\?["'\u201d\u2019)]*\s*$/.test(segmentText[s]);
+    if (!bare && !isQuestion && !soundsUnsure(segmentText[s])) continue;
     for (const word of segments[s]) word.hedged = true;
     if (s > 0 && bare) {
       for (const word of segments[s - 1]) word.hedged = true;
@@ -900,6 +917,7 @@ class StoryTracer {
       }
       const sameRoles =
         word.negated === storyWord.negated &&
+        (!word.unrealised || storyWord.unrealised) &&
         (!storyWord.isVerb && !/^gifts?$/.test(storyWord.norm) ? true : this.agree(storyWord.doer, word.doer, unit, word)) &&
         this.agree(storyWord.possessor, word.possessor, unit, word) &&
         this.agree(storyWord.recipient, word.recipient, unit, word);

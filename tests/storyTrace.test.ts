@@ -295,6 +295,11 @@ describe('meaning that word overlap alone would miss', () => {
   it.each([
     ['My dad never gave me this camera.', 'My dad gave me this camera.'],
     ['My dad gave you to my sister.', 'My sister gave it to my dad.'],
+    ['I wanted to give you to my sister.', 'I gave it to my sister.'],
+    ['He said I should start documenting my adventures.', 'I started documenting my adventures.'],
+    ['My mom thought my dad bought you in Maine.', 'My dad bought it in Maine.'],
+    ['I never once in all those years wore you to school.', 'I wore it to school.'],
+    ['Did my dad buy you in Maine?', 'My dad bought it in Maine.'],
     ['She laughed at the lake.', 'He laughed at the lake.'],
     ['Anna, she haggled the price down.', 'I haggled the price down.'],
     ['My mom said I looked like a criminal.', 'My mom looked like a criminal.'],
