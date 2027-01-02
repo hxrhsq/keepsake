@@ -124,10 +124,10 @@ describe('Photo analysis route', () => {
     expect(describePhoto).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps the 64 KB cap on every other route', async () => {
+  it('keeps the 64 KB cap on the other routes', async () => {
     const { client } = visionClient(async () => visionJson());
     const handler = createLambdaHandler({ getClient: async () => client, enableRateLimit: false });
-    for (const path of ['/opening', '/reply', '/story/synthesize', '/stories/save']) {
+    for (const path of ['/opening', '/reply', '/story/synthesize', '/stories/list']) {
       const res = await handler({
         requestContext: { http: { method: 'POST', path } },
         body: JSON.stringify(photoBody({ mimeType: 'image/jpeg', data: jpeg(70_000) })),

@@ -99,6 +99,45 @@ function throwIfFallback(raw: unknown): void {
   throw new NoUsableAnswerError(reasons);
 }
 
+/** The backend accepts 40 messages and 64 KB for /reply; this stays well below both. */
+const MAX_RECENT_MESSAGES = 30;
+const MAX_RECENT_BYTES = 36 * 1024;
+const MAX_EARLIER_BYTES = 14 * 1024;
+
+const bytesOf = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
+
+/** The newest items that fit, oldest first. */
+function newestWithin<T>(items: T[], maxCount: number, maxBytes: number): T[] {
+  let bytes = 0;
+  let start = items.length;
+  while (start > 0 && items.length - start < maxCount) {
+    bytes += bytesOf(items[start - 1]);
+    if (bytes > maxBytes) break;
+    start -= 1;
+  }
+  return items.slice(start);
+}
+
+/**
+ * A long interview is sent from its most recent messages. What the owner said before goes
+ * along separately: the AI does not read it, but a name from the first answer is still a name
+ * they mentioned.
+ */
+export function splitForReply(messages: ConversationMessage[]): {
+  recent: ConversationMessage[];
+  earlierOwnerWords?: string;
+} {
+  const recent = newestWithin(messages, MAX_RECENT_MESSAGES, MAX_RECENT_BYTES);
+  const isShortened = recent.length < messages.length;
+  while (isShortened && recent[0]?.sender === 'object') recent.shift();
+  const earlier = messages
+    .slice(0, messages.length - recent.length)
+    .filter((m) => m.sender === 'person')
+    .map((m) => m.text);
+  const kept = newestWithin(earlier, Infinity, MAX_EARLIER_BYTES);
+  return { recent, ...(kept.length > 0 ? { earlierOwnerWords: kept.join('\n') } : {}) };
+}
+
 export interface BackendAdapterOptions {
   apiBaseUrl: string;
   timeoutMs?: number;
@@ -224,10 +263,15 @@ export class BackendStoryAdapter {
   async requestReply(params: {
     object: KeepsakeObject;
     messages: ConversationMessage[];
+    unsentIds?: ReadonlySet<string>;
   }): Promise<StructuredConversationResponse> {
+    const { recent, earlierOwnerWords } = splitForReply(
+      params.messages.filter((m) => !params.unsentIds?.has(m.id))
+    );
     const raw = await this.postJson<unknown>('/reply', {
       object: this.buildInterviewObjectPayload(params.object),
-      messages: params.messages,
+      messages: recent,
+      earlierOwnerWords,
       language: 'en',
     });
     return this.readReply(raw, params.object, ownerTextOf(params.messages));
@@ -443,16 +487,15 @@ export class ResilientStoryEngine implements StoryEngineProvider {
     object: KeepsakeObject;
     messages: ConversationMessage[];
     memoryState?: ConversationMemoryState;
+    /** Messages that must not leave this device. */
+    unsentIds?: ReadonlySet<string>;
   }): Promise<EngineActionResult<StructuredConversationResponse>> {
     if (!this.backendAdapter) {
       return this.fallbackSimulator.generateNextReply(params);
     }
 
     try {
-      const data = await this.backendAdapter.requestReply({
-        object: params.object,
-        messages: params.messages,
-      });
+      const data = await this.backendAdapter.requestReply(params);
       return { data, activeMode: 'live-llm' };
     } catch (err) {
       if (err instanceof NoUsableAnswerError) {

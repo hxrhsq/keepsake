@@ -294,6 +294,8 @@ export class StoryModelAdapter {
   generateReply(params: {
     object: KeepsakeObject;
     messages: ConversationMessage[];
+    /** What the owner said before these messages. The model does not see it. */
+    earlierOwnerWords?: string;
     language?: string;
   }): Promise<StructuredConversationResponse> {
     // The model expects alternating turns, starting with the user.
@@ -313,7 +315,7 @@ export class StoryModelAdapter {
     return this.askAsObject('reply', {
       object: params.object,
       language: params.language ?? 'en',
-      ownerText: ownerTextOf(params.messages),
+      ownerText: [params.earlierOwnerWords ?? '', ownerTextOf(params.messages)].join('\n'),
       turnsFor: () => turns,
       fallback: standardQuestion(params.messages),
     });

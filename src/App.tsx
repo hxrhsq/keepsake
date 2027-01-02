@@ -15,7 +15,12 @@ import {
   type AiServiceInfo,
   type AiServiceStatus,
 } from './services/aiService';
-import { interviewKey, takeStoryChoices, writeReviewedStory } from './services/beforeWeWrite';
+import {
+  interviewKey,
+  takeStoryChoices,
+  wordsForReply,
+  writeReviewedStory,
+} from './services/beforeWeWrite';
 import { cloudStorySync } from './services/cloudSync';
 import { OWN_SENTENCES_NOTICE, STANDARD_OPENING } from './services/ownerStory';
 import {
@@ -104,6 +109,8 @@ export function App() {
 
   // The owner's choices on "Before we write", by interview, so they survive going back.
   const [choicesByInterview, setChoicesByInterview] = useState<Record<string, OwnerChoice[]>>({});
+  // How long each interview was when the owner last settled something in it.
+  const [reviewedCounts, setReviewedCounts] = useState<Record<string, number>>({});
   const choicesKey = interviewKey(messages);
   const ownerChoices = choicesByInterview[choicesKey] ?? activeStory?.ownerChoices ?? [];
 
@@ -388,9 +395,18 @@ export function App() {
     setIsObjectThinking(true);
 
     try {
+      const words = wordsForReply(
+        { messages: updatedHistory, note: activeObject.userDescription },
+        ownerChoices,
+        Math.max(
+          reviewedCounts[choicesKey] ?? 0,
+          activeStory?.ownerChoices ? activeStory.conversation.length : 0
+        )
+      );
       const result = await storyEngine.generateNextReply({
-        object: activeObject,
-        messages: updatedHistory,
+        object: { ...activeObject, userDescription: words.note },
+        messages: words.messages,
+        unsentIds: words.unsentIds,
       });
       if (!isCurrent()) return;
 
@@ -625,9 +641,10 @@ export function App() {
             previousStory={activeStory}
             isWriting={isSynthesizing}
             notice={calmNotice}
-            onChangeChoices={(choices) =>
-              setChoicesByInterview((prev) => ({ ...prev, [choicesKey]: choices }))
-            }
+            onChangeChoices={(choices) => {
+              setChoicesByInterview((prev) => ({ ...prev, [choicesKey]: choices }));
+              setReviewedCounts((prev) => ({ ...prev, [choicesKey]: messages.length }));
+            }}
             onWriteStory={handleGenerateStory}
             onBack={() => setView('conversation')}
           />

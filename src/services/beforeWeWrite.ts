@@ -270,3 +270,31 @@ export async function writeReviewedStory(
     },
   };
 }
+
+/**
+ * What the next interview turn may know once the owner has settled their sentences: those, and
+ * everything they said since. Left-out sentences are gone and edited ones read as edited, in
+ * the note too. The object's turns up to the review may repeat something that was left out, so
+ * they stay on this device; they are only good for not asking the same question twice.
+ */
+export function wordsForReply(
+  words: OwnerWords,
+  choices: OwnerChoice[],
+  /** How many messages there were when the owner last settled their sentences. */
+  reviewedCount: number
+): OwnerWords & { unsentIds: ReadonlySet<string> } {
+  if (choices.every((c) => c.action === 'keep')) return { ...words, unsentIds: new Set() };
+  const settled = new Map(
+    messagesForStory(words, settleStatements(words, choices)).map((m) => [m.id, m])
+  );
+  return {
+    note: settled.get(NOTE_MESSAGE_ID)?.text,
+    messages: words.messages.flatMap((m) => (m.sender === 'person' ? (settled.get(m.id) ?? []) : m)),
+    unsentIds: new Set(
+      words.messages
+        .slice(0, reviewedCount)
+        .filter((m) => m.sender === 'object')
+        .map((m) => m.id)
+    ),
+  };
+}
