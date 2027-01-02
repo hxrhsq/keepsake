@@ -16,9 +16,11 @@ import {
   interviewKey,
   settleStatements,
   takeStoryChoices,
+  wordsForReply,
   writeReviewedStory,
 } from '../src/services/beforeWeWrite';
 import type { ConversationMessage, KeepsakeStory, OwnerChoice } from '../src/types/keepsake';
+import { GEMINI } from './fixtures/aiService';
 
 const msg = (id: string, sender: 'person' | 'object', text: string): ConversationMessage => ({
   id,
@@ -129,6 +131,7 @@ describe('Before we write: what the story step receives', () => {
   it('never sends a left-out sentence or the object\u2019s replies to the backend', async () => {
     const requests: Array<{ path: string; body: string }> = [];
     const engine = new ResilientStoryEngine({
+      disclosedService: GEMINI,
       apiBaseUrl: 'https://api.test',
       simulatorDelayMs: 0,
       fetchImpl: (async (url: string, init: RequestInit) => {
@@ -150,6 +153,7 @@ describe('Before we write: what the story step receives', () => {
 
   it('keeps a left-out sentence out of the local story used after a failed request', async () => {
     const engine = new ResilientStoryEngine({
+      disclosedService: GEMINI,
       apiBaseUrl: 'https://api.test',
       simulatorDelayMs: 0,
       fetchImpl: (async () => new Response('{}', { status: 502 })) as unknown as typeof fetch,
@@ -258,6 +262,16 @@ describe('Before we write: answers like "Yes."', () => {
     const old = asSaved({ ...data, ownerChoices: [], ownerStatements: listReviewSentences({ messages: SHORT }, []).map((s) => s.statement) });
     expect(actionsOf(SHORT, [], old)).toEqual([undefined, undefined, undefined, undefined]);
     expect((await writeShort([], old)).data.body).toContain('Yes.');
+  });
+
+  it('is still heard in the interview, unless the owner left it out', () => {
+    const later = [...MESSAGES, msg('u3', 'person', 'Yes.'), msg('u4', 'person', "I don't know.")];
+    const heard = (choices: OwnerChoice[]) =>
+      wordsForReply({ messages: later }, choices, MESSAGES.length).messages.filter((m) => m.sender === 'person').map((m) => m.text);
+    const choices = choose([], 'zeppelin', 'leave-out');
+    expect(heard(choices).slice(-2)).toEqual(['Yes.', "I don't know."]);
+    expect(heard(choices).join(' ')).not.toContain('zeppelin');
+    expect(heard(choose(choices, 'Yes.', 'leave-out', undefined, later))).not.toContain('Yes.');
   });
 
   it('is counted in the folded line and can be kept with one click', () => {
@@ -420,6 +434,7 @@ describe('Before we write: the note about the object', () => {
     const choices = pick([], 'marigold', 'leave-out');
     const bodies: string[] = [];
     const live = new ResilientStoryEngine({
+      disclosedService: GEMINI,
       apiBaseUrl: 'https://api.test',
       simulatorDelayMs: 0,
       fetchImpl: (async (_url: string, init: RequestInit) => {

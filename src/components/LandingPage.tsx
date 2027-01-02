@@ -1,12 +1,12 @@
 import { ArrowRight, BookOpen } from 'lucide-react';
 import { EXAMPLE_OBJECT, EXAMPLE_STORY, DEMO_STORY_DISCLOSURE } from '../data/exampleStory';
 import { SAMPLE_OBJECTS } from '../data/sampleObjects';
-import { canSeePhotos, describeAiService, type AiServiceStatus } from '../services/aiService';
+import { describeAiService, isNamedService, type AiServiceStatus } from '../services/aiService';
 import { builtInOpening } from '../services/builtInInterview';
 import type { KeepsakeObject } from '../types/keepsake';
 
 interface LandingPageProps {
-  /** What the backend says about its AI. Undefined while asking, null when it did not say. */
+  /** Undefined while asking. Null when the backend names nobody, and then nothing is sent to an AI. */
   aiService: AiServiceStatus | undefined;
   onStartStory: () => void;
   onQuickSelectObject: (object: KeepsakeObject) => void;
@@ -58,17 +58,17 @@ export function LandingPage({
             <p className="landing-reassurance">
               For adults (18+) · No account needed · You have the last word on every card.
             </p>
-            {aiService === 'off' && (
+            {aiService !== undefined && !isNamedService(aiService) && (
               <p className="landing-reassurance" id="landing-ai-status">
                 Live AI is not switched on here right now. The object asks built-in questions, and your
                 card holds your own sentences. With live AI, the object can also look at its photo and
                 ask about what it sees.
               </p>
             )}
-            {aiService && aiService !== 'off' && (
+            {isNamedService(aiService) && (
               <p className="landing-reassurance" id="landing-ai-status">
                 The object's questions and the card are written by {describeAiService(aiService)}.
-                {canSeePhotos(aiService) &&
+                {aiService.seesPhotos &&
                   ' If you agree, the object also looks at its photo and asks about what it sees.'}
               </p>
             )}

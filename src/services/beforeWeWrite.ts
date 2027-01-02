@@ -44,6 +44,8 @@ export interface ReviewSentence {
   action?: OwnerChoice['action'];
   /** Part of an answer like "Yes." or "Thanks.", which says nothing without the question. */
   isEmptyAnswer: boolean;
+  /** Left out because it is an empty answer, and not by the owner. */
+  isLeftOutByDefault: boolean;
   /** The owner's new wording, when they edited it. */
   edited?: string;
   /** Why it is worth a look. Missing means nothing was noticed, not that it is right. */
@@ -150,10 +152,12 @@ export function listReviewSentences(
     const { choice, isStale = false } = matched.get(statement.id) ?? {};
     const isEmptyAnswer = Boolean(statement.messageId && emptyAnswerIds.has(statement.messageId));
     const startsLeftOut = isEmptyAnswer && !usedBefore.has(statement.id);
+    const isLeftOutByDefault = startsLeftOut && !choice;
     return {
       statement,
-      action: choice?.action ?? (startsLeftOut ? 'leave-out' : undefined),
+      action: isLeftOutByDefault ? 'leave-out' : choice?.action,
       isEmptyAnswer,
+      isLeftOutByDefault,
       edited: choice?.edited,
       reason: isStale
         ? 'This answer changed after you last looked.'
@@ -287,7 +291,7 @@ export async function writeReviewedStory(
   const settled = settleStatements(words, choices, previousStory);
   // Saved like any other choice, so the card opens the same way later.
   const allChoices = listReviewSentences(words, choices, previousStory)
-    .filter((s) => s.isEmptyAnswer && s.action === 'leave-out')
+    .filter((s) => s.isLeftOutByDefault)
     .reduce((all, s) => chooseForSentence(words, all, s.statement, 'leave-out'), choices);
   const result = await engine.synthesizeStory({
     // The note travels as settled sentences. The object repeats it in full, also as its subtitle.
@@ -312,5 +316,37 @@ export async function writeReviewedStory(
         ? { isDemo: true, demoDisclosure: previousStory.demoDisclosure }
         : {}),
     },
+  };
+}
+
+/**
+ * What the next interview turn may know once the owner has settled their sentences: those, and
+ * everything they said since. Left-out sentences are gone and edited ones read as edited, in
+ * the note too. The object's turns up to the review may repeat something that was left out, so
+ * they stay on this device; they are only good for not asking the same question twice.
+ */
+export function wordsForReply(
+  words: OwnerWords,
+  choices: OwnerChoice[],
+  /** How many messages there were when the owner last settled their sentences. */
+  reviewedCount: number
+): OwnerWords & { unsentIds: ReadonlySet<string> } {
+  if (choices.every((c) => c.action === 'keep')) return { ...words, unsentIds: new Set() };
+  // "Yes." says little on a card, but the object must hear it. Only the owner's own choices count.
+  const heard = listReviewSentences(words, choices)
+    .filter((s) => s.isLeftOutByDefault)
+    .reduce((all, s) => chooseForSentence(words, all, s.statement, 'keep'), choices);
+  const settled = new Map(
+    messagesForStory(words, settleStatements(words, heard)).map((m) => [m.id, m])
+  );
+  return {
+    note: settled.get(NOTE_MESSAGE_ID)?.text,
+    messages: words.messages.flatMap((m) => (m.sender === 'person' ? (settled.get(m.id) ?? []) : m)),
+    unsentIds: new Set(
+      words.messages
+        .slice(0, reviewedCount)
+        .filter((m) => m.sender === 'object')
+        .map((m) => m.id)
+    ),
   };
 }

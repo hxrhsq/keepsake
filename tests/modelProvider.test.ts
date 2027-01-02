@@ -8,10 +8,10 @@ import { createMemorySpendStore } from '../backend/src/spendLimit';
 import { createGeminiClient, THINKING_HEADROOM_TOKENS } from '../backend/src/geminiClient';
 import { SAMPLE_OBJECTS } from '../src/data/sampleObjects';
 import { ResilientStoryEngine } from '../src/services/aiEngine';
-import { dataNoticeOf, describeAiService, parseAiServiceStatus } from '../src/services/aiService';
+import { describeAiService, parseAiServiceStatus, type AiServiceInfo } from '../src/services/aiService';
 
 const GEMINI_URL =
-  'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent';
+  'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent';
 const PAID = { GEMINI_PAID_TIER_CONFIRMED: 'yes', AI_DAILY_LIMIT_USD: '3' };
 const store = createMemorySpendStore();
 const PRIVATE_TEXT = 'My sister gave it to me in Dublin.';
@@ -295,24 +295,22 @@ describe('Telling the user who receives their words and photo', () => {
   };
 
   it('names Gemini, quotes Google on data use, and says it is for adults', async () => {
-    const service = await status(createModelClient({ ...PAID, GEMINI_API_KEY: 'test-key' }, { store }));
+    const service = (await status(
+      createModelClient({ ...PAID, GEMINI_API_KEY: 'test-key' }, { store })
+    )) as AiServiceInfo;
     expect(describeAiService(service)).toBe('Google Gemini, an external AI service');
-    expect(dataNoticeOf(service)).toBe(
+    expect(service.dataNotice).toBe(
       'Google says it keeps this for 55 days to check for misuse, and does not use what is sent on its paid tier to improve its products. For adults (18+) only.'
     );
   });
 
   it('gives no processing location', async () => {
-    const service = await status(createModelClient({ ...PAID, GEMINI_API_KEY: 'test-key' }, { store }));
-    expect(`${describeAiService(service)} ${dataNoticeOf(service)}`).not.toMatch(
+    const service = (await status(
+      createModelClient({ ...PAID, GEMINI_API_KEY: 'test-key' }, { store })
+    )) as AiServiceInfo;
+    expect(`${describeAiService(service)} ${service.dataNotice}`).not.toMatch(
       /\b(?:united states|us|eu|europe|region|country|servers?|located|processed in)\b/i
     );
-  });
-
-  it('says nothing about a location when the backend gave none', async () => {
-    const service = await status({ converse: async () => '{}', service: { name: 'Other AI' } });
-    expect(dataNoticeOf(service)).toBe('');
-    expect(describeAiService(null)).toBe('an external AI service');
   });
 
   it('reports a deployment without a provider as off', async () => {
@@ -355,13 +353,13 @@ describe('A deployment without AI', () => {
     expect(paths).toEqual(['/ai-service']);
   });
 
-  it('does not call it a timeout when the interview starts before the answer arrives', async () => {
+  it('sends nothing, and does not call it a timeout, when the interview starts before the answer arrives', async () => {
     const { engine, paths } = engineFor(null);
     const messages = [{ id: 'm1', sender: 'person' as const, text: PRIVATE_TEXT, timestamp: '' }];
     const reply = await engine.generateNextReply({ object: camera, messages });
     expect(reply.activeMode).toBe('contextual-simulation');
     expect(reply.fallbackNotice).toBeUndefined();
     await engine.generateNextReply({ object: camera, messages });
-    expect(paths).toEqual(['/reply']);
+    expect(paths).toEqual([]);
   });
 });

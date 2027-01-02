@@ -37,7 +37,7 @@ To see a finished card without an interview, choose "See an Example Card" on the
 
 The AI is **Google Gemini**. When it is switched on, it describes the photo, writes the object's questions and writes the card.
 
-The object can't remember anything, so the backend usually rejects an answer in which it claims a memory. It also usually rejects names, places, numbers and relatives that you never mentioned. A rejected answer gets one more try. If that fails too, you get a standard question, or a card made of your own sentences, and the app says that AI did not write it.
+The object can't remember anything, so the backend usually rejects an answer in which it claims a memory. It also usually rejects names, places, numbers and relatives that you never mentioned. In a story it also rejects a sentence when most of its meaningful words aren't yours, or when it clearly turns what you said into its opposite. A rejected answer gets one more try. If that fails too, you get a standard question, or a card made of your own sentences, and the app says that AI did not write it.
 
 Without AI, the app runs in local simulation, as the public demo does now.
 
@@ -62,7 +62,7 @@ Without AI, the app runs in local simulation, as the public demo does now.
 
 - **Not yet tried with the real Gemini model.** The automated tests use made-up model answers. How good the real questions and stories are is still unknown.
 - **The checks compare words, not meaning.** A story can use only your words and still be wrong, for example by swapping who did what.
-- **The AI check misses things.** It looks for names, places, numbers, relatives and claimed memories. It doesn't notice an invented event, feeling or reason, and can miss an unfamiliar name at the start of a sentence.
+- **The AI check misses things.** It can miss an invented event, feeling or reason when enough words of the sentence are yours, and an unfamiliar name at the start of a sentence.
 - **Contradictions are not noticed.** If you say "Mom bought it" and later "Dad bought it", nothing points that out.
 - **"Worth a look" is a hint.** It finds only some signs, such as "I think", "never" or a correction. A sentence it doesn't point out can still be wrong.
 - **Local simulation is simple.** Its questions are fixed and only partly follow what you say. It turns "I wore you" into "I wore this jacket" only where a short list of patterns applies. Other sentences stay as you said them.

@@ -17,13 +17,13 @@ interface ConversationPageProps {
   isLookingAtPhoto: boolean;
   /** Describes who receives the user's answers, or null when nothing leaves the browser. */
   aiRecipient: string | null;
-  /** What the recipient does with the data, or empty when it did not say. */
+  /** What the recipient does with the data. */
   dataNotice: string;
-  /** True while the user must first be told who receives the photo. */
-  isPhotoNoticeOpen: boolean;
+  /** What the user must first be told about: the photo and their words, or only their words. */
+  openNotice: 'photo' | 'words' | null;
+  onAnswerNotice: (answer: 'with-photo' | 'without-photo' | 'without-ai') => void;
   /** Set while the conversation belongs to a made-up example. */
   demoDisclosure: string | null;
-  onAnswerPhotoNotice: (usePhoto: boolean) => void;
   onReviewPhotoDetail: (id: string, status: 'confirmed' | 'dismissed') => void;
   activeEngineMode: EngineExecutionMode;
   calmNotice: string | null;
@@ -55,9 +55,9 @@ export function ConversationPage({
   isLookingAtPhoto,
   aiRecipient,
   dataNotice,
-  isPhotoNoticeOpen,
+  openNotice,
+  onAnswerNotice,
   demoDisclosure,
-  onAnswerPhotoNotice,
   onReviewPhotoDetail,
   activeEngineMode,
   calmNotice,
@@ -69,6 +69,7 @@ export function ConversationPage({
   onViewExistingDraft,
   onChangeObject,
 }: ConversationPageProps) {
+  const isNoticeOpen = openNotice !== null;
   const [draftInput, setDraftInput] = useState('');
   const [showOverwritePrompt, setShowOverwritePrompt] = useState(false);
   const endOfMessagesRef = useRef<HTMLDivElement | null>(null);
@@ -77,7 +78,7 @@ export function ConversationPage({
   const userTurnCount = messages.filter((m) => m.sender === 'person').length;
   const photoDetails = usablePhotoObservations(object.photoObservations);
   const isComposerDisabled =
-    isObjectThinking || isSynthesizing || isPhotoNoticeOpen;
+    isObjectThinking || isSynthesizing || isNoticeOpen;
   const canGenerateStory = userTurnCount >= 1 && !isObjectThinking && !isSynthesizing;
 
   useEffect(() => {
@@ -226,39 +227,41 @@ export function ConversationPage({
       <section className="dialogue-sheet" aria-label={`Conversation with ${object.name}`}>
         <div className="dialogue-scroll">
           <DemoDisclosure text={demoDisclosure} />
-          {!aiRecipient && !demoDisclosure && (
+          {/* Waits for the first message: until then the app is still asking who would answer. */}
+          {!aiRecipient && !demoDisclosure && messages.length > 0 && (
             <p className="ai-disclosure builtin-note" id="builtin-questions-note">
-              Live AI is not switched on right now, so the object asks built-in questions. What you
-              write is not sent to an AI. It becomes your card, in your own words.
+              The object is asking built-in questions, without live AI. What you write is not sent to
+              an AI. It becomes your card, in your own words.
             </p>
           )}
-          {isPhotoNoticeOpen && (
+          {isNoticeOpen && (
             <section className="photo-panel" aria-labelledby="photo-notice-heading">
               <h2 id="photo-notice-heading" className="photo-panel-heading">
                 <Eye size={15} aria-hidden="true" />
                 <span>Before we start</span>
               </h2>
               <p className="photo-panel-text">
-                This photo will be sent to {aiRecipient}, so the object can ask about marks and
-                materials it sees. The AI is never asked to identify people. Your answers are sent
-                to it too. {dataNotice}
+                {openNotice === 'photo'
+                  ? `This photo will be sent to ${aiRecipient}, so the object can ask about marks and materials it sees. The AI is never asked to identify people. Your answers are sent to it too.`
+                  : `The object’s replies are written by ${aiRecipient}. The object’s name, your note and your answers are sent to it.`}{' '}
+                {dataNotice}
               </p>
               <div className="photo-panel-actions">
                 <button
                   id="use-photo-btn"
                   type="button"
                   className="btn-primary"
-                  onClick={() => onAnswerPhotoNotice(true)}
+                  onClick={() => onAnswerNotice(openNotice === 'photo' ? 'with-photo' : 'without-photo')}
                 >
-                  Send photo and start
+                  {openNotice === 'photo' ? 'Send photo and start' : 'Start'}
                 </button>
                 <button
                   id="skip-photo-btn"
                   type="button"
                   className="btn-secondary"
-                  onClick={() => onAnswerPhotoNotice(false)}
+                  onClick={() => onAnswerNotice(openNotice === 'photo' ? 'without-photo' : 'without-ai')}
                 >
-                  Start without the photo
+                  {openNotice === 'photo' ? 'Start without the photo' : 'Start without AI'}
                 </button>
               </div>
             </section>
@@ -343,7 +346,7 @@ export function ConversationPage({
             </div>
           )}
 
-          {aiRecipient && !isPhotoNoticeOpen && (
+          {aiRecipient && !isNoticeOpen && (
             <p id="ai-recipient-note" className="ai-disclosure composer-disclosure">
               Your answers are sent to {aiRecipient}, which writes the replies. {dataNotice}
             </p>
@@ -359,13 +362,13 @@ export function ConversationPage({
             <textarea
               ref={textareaRef}
               id="conversation-reply-input"
-              aria-describedby={aiRecipient && !isPhotoNoticeOpen ? 'ai-recipient-note' : undefined}
+              aria-describedby={aiRecipient && !isNoticeOpen ? 'ai-recipient-note' : undefined}
               className="textarea-input"
               rows={2}
               placeholder={
                 userTurnCount === 0
-                  ? 'Type a sentence or a quick detail—or say "I don\'t remember"...'
-                  : 'Add a detail, or compile your card whenever you\'re ready...'
+                  ? 'Your answer, or “I don’t remember”'
+                  : 'Add a detail, or compile your card'
               }
               value={draftInput}
               onChange={(e) => setDraftInput(e.target.value)}

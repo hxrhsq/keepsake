@@ -82,8 +82,8 @@ describe('Quotes', () => {
     const story = await write(messages);
     expect(sentencesOf(story).some((s) => s.closest?.statement.text === text)).toBe(true);
     expect(checkStory({ title: 'Camera', body: text }, { messages, objectName: 'Camera' }).value?.body).toBe(text);
-    // The name is unknown, so "constructor" must be read as a word and not as a number.
-    expect(checkStory({ title: 'Camera', body: 'A constructor.' }, { messages: answers('I sold it.'), objectName: 'Camera' }).problems ?? []).toEqual([]);
+    // Nobody said this, but "constructor" must still be read as a word and not as a number.
+    expect(checkStory({ title: 'Camera', body: 'A constructor.' }, { messages: answers('I sold it.'), objectName: 'Camera' }).problems?.map((p) => p.kind)).toEqual(['unsupported_sentence']);
     const html = renderToStaticMarkup(
       createElement(BeforeWeWritePage, {
         object: CAMERA, messages, choices: [], previousStory: null, isWriting: false, notice: null,

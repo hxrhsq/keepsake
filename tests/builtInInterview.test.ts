@@ -74,23 +74,24 @@ describe('The interview without AI', () => {
 });
 
 describe('What the site says about its AI', () => {
+  const OPENING: ConversationMessage = { id: 'o', sender: 'object', text: 'Hello. Who carried me first?', timestamp: '' };
   const landing = (aiService: AiServiceStatus | undefined) =>
     renderToStaticMarkup(
       createElement(LandingPage, { aiService, onStartStory: () => {}, onQuickSelectObject: () => {}, onOpenExampleStory: () => {} })
     );
-  const conversation = (aiRecipient: string | null) =>
+  const conversation = (aiRecipient: string | null, messages = [OPENING]) =>
     renderToStaticMarkup(
       createElement(ConversationPage, {
         object: CUSTOM,
-        messages: [],
+        messages,
         isObjectThinking: false,
         isSynthesizing: false,
         isLookingAtPhoto: false,
         aiRecipient,
         dataNotice: '',
-        isPhotoNoticeOpen: false,
+        openNotice: null,
         demoDisclosure: null,
-        onAnswerPhotoNotice: () => {},
+        onAnswerNotice: () => {},
         onReviewPhotoDetail: () => {},
         activeEngineMode: aiRecipient ? 'live-llm' : 'contextual-simulation',
         calmNotice: null,
@@ -107,18 +108,22 @@ describe('What the site says about its AI', () => {
   it('follows what the backend says on the landing page', () => {
     expect(landing('off')).toContain('Live AI is not switched on here right now.');
 
-    const on = landing({ name: 'Google Gemini', seesPhotos: true });
+    // The backend names nobody, so the interview is built in as well.
+    expect(landing(null)).toContain('Live AI is not switched on here right now.');
+
+    const on = landing({ name: 'Google Gemini', dataNotice: 'Kept for 55 days.', seesPhotos: true });
     expect(on).toContain('written by Google Gemini, an external AI service.');
     expect(on).toContain('looks at its photo');
     expect(on).not.toContain('not switched on');
-    expect(landing({ name: 'Google Gemini', seesPhotos: false })).not.toContain('looks at its photo');
+    expect(landing({ name: 'Google Gemini', dataNotice: 'Kept for 55 days.', seesPhotos: false })).not.toContain('looks at its photo');
 
-    // Nothing is claimed while the backend has not answered.
-    for (const unknown of [undefined, null]) expect(landing(unknown)).not.toContain('landing-ai-status');
+    // Nothing is claimed while the app is still asking.
+    expect(landing(undefined)).not.toContain('landing-ai-status');
   });
 
   it('says in the interview that the questions are built in, only when they are', () => {
-    expect(conversation(null)).toContain('the object asks built-in questions');
+    expect(conversation(null)).toContain('The object is asking built-in questions, without live AI.');
+    expect(conversation(null, [])).not.toContain('without live AI');
     expect(conversation(null)).toContain('<span>Built-in questions</span>');
     expect(conversation('Google Gemini, an external AI service')).not.toMatch(/built-in questions/i);
   });
