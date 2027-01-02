@@ -154,6 +154,15 @@ describe('Recheck of the owner\u2019s words', () => {
     expect(hasNewChoices(words, [], again)).toBe(true);
   });
 
+  it('notices that a short answer an earlier card used is now left out', async () => {
+    const messages = answers('I took it home.', 'Yes.');
+    const yes = listReviewSentences({ messages }, []).find((s) => s.statement.text === 'Yes.')!.statement;
+    const kept = chooseForSentence({ messages }, [], yes, 'keep');
+    // Cards from before short answers started as left out have no record of a choice.
+    const card = { ...(await write(messages, kept)), ownerChoices: [] };
+    expect(hasNewChoices({ messages }, chooseForSentence({ messages }, [], yes, 'leave-out'), card)).toBe(true);
+  });
+
   it('does not ask about choices that change nothing', async () => {
     const messages = answers('I took it home.', 'Yes.');
     const card = await write(messages);

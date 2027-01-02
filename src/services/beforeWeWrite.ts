@@ -341,6 +341,15 @@ export function settledCopyOf(story: KeepsakeStory): KeepsakeStory {
 }
 
 /**
+ * How many messages the owner has been through on "Before we write". Everything in a card counts,
+ * also when the card no longer says so: an older backend drops the owner's choices.
+ */
+export const reviewedUpTo = (
+  seenCount: number | undefined,
+  card: Pick<KeepsakeStory, 'conversation'> | null
+): number => Math.max(seenCount ?? 0, card?.conversation?.length ?? 0);
+
+/**
  * What the next interview turn may know once the owner has settled their sentences: those, and
  * everything they said since. Left-out sentences are gone and edited ones read as edited, in
  * the note too. The object's turns up to the review may repeat something that was left out, or a

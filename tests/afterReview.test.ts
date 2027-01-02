@@ -4,6 +4,8 @@ import { ResilientStoryEngine } from '../src/services/aiEngine';
 import {
   chooseForSentence,
   listReviewSentences,
+  reviewedUpTo,
+  settledCopyOf,
   wordsForReply,
   writeReviewedStory,
 } from '../src/services/beforeWeWrite';
@@ -72,6 +74,30 @@ describe('A wording that was taken back', () => {
     expect([...wordsForReply({ messages }, [], 3).unsentIds]).toEqual(['o1', 'o2']);
     // Before the first review there is nothing to keep back.
     expect([...wordsForReply({ messages }, [], 0).unsentIds]).toEqual([]);
+  });
+});
+
+describe('A card that came back from an older backend', () => {
+  it('still counts as reviewed, so the object’s old turns are not sent', async () => {
+    const { engine, sent, reply } = recordingEngine();
+    const messages = [spoken('o1', 'Where did we meet?'), person('u1', 'We met in Leeds.'), spoken('o2', 'Zanzibar in the rain?')];
+    // The owner reworded the sentence and took that back, so nothing looks changed.
+    const [{ statement }] = listReviewSentences({ messages }, []);
+    const undone = chooseForSentence({ messages }, [], statement, 'keep');
+    const story = await writeReviewedStory(engine, { object, messages, choices: undone, previousStory: null });
+    const copy = settledCopyOf({ ...story.data, id: 's1', createdAt: '', updatedAt: '' } as KeepsakeStory);
+    // The older backend drops what it does not know.
+    const restored = { ...copy, ownerChoices: undefined, ownerStatements: undefined };
+    sent.length = 0;
+    await reply([...restored.conversation, person('u2', 'It rained.')], [], reviewedUpTo(undefined, restored));
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).not.toContain('Zanzibar');
+    expect(sent[0]).toContain('We met in Leeds.');
+  });
+
+  it('copes with a card without a conversation', () => {
+    expect(reviewedUpTo(4, null)).toBe(4);
+    expect(reviewedUpTo(undefined, {} as KeepsakeStory)).toBe(0);
   });
 });
 
