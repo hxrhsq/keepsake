@@ -6,6 +6,7 @@
  *   npm run build                      (the last check reads dist/)
  *   npm run test:family
  *   npm run test:family -- --mutate    (slow: also breaks each rule in turn, and expects a check to fail)
+ *   npm run test:family -- --mutate --minutes 10    (stops starting new ones after 10 minutes, and lists the rest)
  */
 import { spawnSync } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -23,10 +24,14 @@ if (!['localhost', '127.0.0.1'].includes(new URL(URL_).hostname)) {
 
 let results = [];
 let isQuiet = false;
+/** While a rule is broken on purpose, one failed check is the answer: no need to run the rest. */
+class Caught extends Error {}
+let stopAtFirstFailure = false;
 const say = (line) => isQuiet || console.log(line);
 function check(name, ok, detail = '') {
   results.push({ name, ok: Boolean(ok) });
   say(`${ok ? 'PASS' : 'FAIL'}  ${name}${ok || !detail ? '' : `\n      ${JSON.stringify(detail)}`}`);
+  if (!ok && stopAtFirstFailure) throw new Caught(name);
 }
 const empty = (r) => !r.error && Array.isArray(r.data) && r.data.length === 0;
 /** Refused for the reason we expect: an error code, or the message of a function's own error. */
@@ -534,37 +539,48 @@ function mutations() {
       `${p.qual ? ` using (${using})` : ''}${p.with_check ? ` with check (${withCheck})` : ''};`;
     const drop = `drop policy if exists "${p.policyname}" on public.${p.tablename};`;
     const restore = `${drop} ${create(p.qual, p.with_check)}`;
-    list.push({ name: `${p.policyname}: dropped`, apply: drop, restore });
-    list.push({ name: `${p.policyname}: open to everyone signed in`, apply: `${drop} ${create('true', 'true')}`, restore });
+    list.push({ name: `${p.policyname}: dropped`, apply: drop, restore, rank: 2 });
+    list.push({ name: `${p.policyname}: open to everyone signed in`, apply: `${drop} ${create('true', 'true')}`, restore, rank: 0 });
   }
   const triggers = admin(`select t.tgname, c.relname, pg_get_triggerdef(t.oid) as def from pg_trigger t join pg_class c on c.oid = t.tgrelid
     where not t.tgisinternal and c.relnamespace = 'public'::regnamespace and t.tgname <> 'archive_stories_touch' order by 1`);
   for (const t of triggers) {
-    list.push({ name: `${t.tgname}: dropped`, apply: `drop trigger ${t.tgname} on public.${t.relname};`, restore: `${t.def};` });
+    list.push({ name: `${t.tgname}: dropped`, apply: `drop trigger ${t.tgname} on public.${t.relname};`, restore: `${t.def};`, rank: 1 });
   }
-  return list;
+  // An opened policy is the dangerous mistake, so those go first. A dropped one mostly locks people out.
+  return list.sort((a, b) => a.rank - b.rank);
 }
 
 async function mutate(users) {
   const list = mutations();
   console.log(`\nBreaking ${list.length} rules, one at a time. Each should make a check fail.`);
   const unnoticed = [];
+  const skipped = [];
+  const limit = Number(process.argv[process.argv.indexOf('--minutes') + 1]);
+  const until = process.argv.includes('--minutes') && limit > 0 ? Date.now() + limit * 60_000 : Infinity;
   for (const { name, apply, restore } of list) {
+    if (Date.now() > until) {
+      skipped.push(name);
+      continue;
+    }
     results = [];
     adminDo(apply);
     try {
       isQuiet = true;
+      stopAtFirstFailure = true;
       await main(users);
     } catch (error) {
-      results.push({ name: `stopped: ${error.message}`, ok: false });
+      if (!(error instanceof Caught)) results.push({ name: `stopped: ${error.message}`, ok: false });
     } finally {
       isQuiet = false;
+      stopAtFirstFailure = false;
       adminDo(restore);
     }
     const caught = results.filter((r) => !r.ok).map((r) => r.name);
     if (caught.length === 0) unnoticed.push(name);
-    console.log(`${caught.length ? 'CAUGHT    ' : 'UNNOTICED '} ${name}${caught.length ? `\n            by: ${caught[0]}${caught.length > 1 ? ` (and ${caught.length - 1} more)` : ''}` : ''}`);
+    console.log(`${caught.length ? 'CAUGHT    ' : 'UNNOTICED '} ${name}${caught.length ? `\n            by: ${caught[0]}` : ''}`);
   }
+  if (skipped.length) console.log(`\nOut of time. Not tried (${skipped.length}): ${skipped.join('; ')}`);
   return unnoticed;
 }
 
@@ -577,9 +593,11 @@ try {
     stranger: await createUser('stranger'),
   };
   await once();
+  const startedAt = Date.now();
   await main(users);
+  console.log(`\nOne pass of the checks took ${Math.round((Date.now() - startedAt) / 1000)} seconds.`);
   const failed = results.filter((r) => !r.ok).length;
-  console.log(`\n${results.length - failed} passed, ${failed} failed`);
+  console.log(`${results.length - failed} passed, ${failed} failed`);
   exitCode = failed ? 1 : 0;
   if (process.argv.includes('--mutate') && !failed) {
     const unnoticed = await mutate(users);

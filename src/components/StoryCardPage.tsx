@@ -488,7 +488,7 @@ export function StoryCardPage({
         )}
       </div>
 
-      {isSavedInCollection && <FamilyStoryPanel story={story} />}
+      {(isSavedInCollection || story.isDemo) && <FamilyStoryPanel story={story} />}
 
       {storageError && (
         <div className="error-banner" role="alert">

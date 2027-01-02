@@ -518,18 +518,20 @@ export function restoreStory(snapshot: unknown, localId: string, imageUrl: strin
   };
 }
 
-const EXAMPLE_MESSAGE_IDS = new Set(EXAMPLE_STORY.conversation.map((m) => m.id));
-
 /**
- * The fictional example, whatever has happened to its card since. Recompiling it used to
- * drop isDemo, so cards already saved without the flag are recognized by where they came from.
+ * A fictional example, whatever has happened to its card since. Recompiling one used to drop
+ * isDemo, so cards already saved without the flag are recognized by where they came from. The
+ * prefixes cover every example the site has had, the earlier sewing machine included; the app
+ * gives a person's own stories and messages ids that start with "story-" and "msg-".
  */
 export function isFictionalExample(story: KeepsakeStory): boolean {
   return (
     Boolean(story.isDemo) ||
     story.id === EXAMPLE_STORY.id ||
+    story.id.startsWith('example-') ||
     story.objectId === EXAMPLE_OBJECT.id ||
-    (story.conversation ?? []).some((m) => EXAMPLE_MESSAGE_IDS.has(m.id))
+    story.objectId.startsWith('demo-') ||
+    (story.conversation ?? []).some((m) => m.id.startsWith('example-'))
   );
 }
 
@@ -712,6 +714,21 @@ export async function saveMemory(
 
 export async function deleteMemory(contributionId: string): Promise<void> {
   requireRow(await ask((b) => b.from('story_contributions').delete().eq('id', contributionId).select('id')));
+}
+
+/** Where a story page reads and writes: the archive, or this browser for the built-in example. */
+export interface StoryStore {
+  load(): Promise<ArchiveStory>;
+  saveMemory(existing: Contribution | null, body: string, quotedLine: string | null): Promise<void>;
+  deleteMemory(contributionId: string): Promise<void>;
+}
+
+export function archiveStore(storyId: string, accountId: string): StoryStore {
+  return {
+    load: () => getArchiveStory(storyId, accountId),
+    saveMemory: (existing, body, quotedLine) => saveMemory(storyId, existing, body, quotedLine),
+    deleteMemory,
+  };
 }
 
 // ---------------------------------------------------------------- text helpers

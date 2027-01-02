@@ -2,6 +2,7 @@ import { ArrowRight, BookOpen } from 'lucide-react';
 import { EXAMPLE_OBJECT, EXAMPLE_STORY, DEMO_STORY_DISCLOSURE } from '../data/exampleStory';
 import { SAMPLE_OBJECTS } from '../data/sampleObjects';
 import type { KeepsakeObject } from '../types/keepsake';
+import { ExampleFamilyLink } from './ExampleFamilyLink';
 
 interface LandingPageProps {
   onStartStory: () => void;
@@ -164,6 +165,7 @@ export function LandingPage({
             <span>Open Rose&apos;s Example Card</span>
             <ArrowRight size={16} strokeWidth={1.9} />
           </button>
+          <ExampleFamilyLink />
         </div>
       </aside>
 

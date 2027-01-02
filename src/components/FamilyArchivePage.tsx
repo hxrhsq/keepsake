@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { EXAMPLE_VISITOR_ID, exampleStore } from '../services/exampleFamily';
 import {
   acceptInvite,
+  archiveStore,
   deleteMemory,
   getAccount,
   INVITE_CLOSED_MESSAGE,
@@ -29,6 +31,7 @@ import {
 } from '../services/familyRoute';
 import { formatEditorialDate } from '../services/storage';
 import type { AppView, KeepsakeStory } from '../types/keepsake';
+import { ExampleFamilyLink } from './ExampleFamilyLink';
 import { FamilyAuthForm, FamilyResetForm } from './FamilyAuthForm';
 import { FamilyStoryView } from './FamilyStoryView';
 import { SiteHeader } from './SiteHeader';
@@ -52,17 +55,22 @@ export function FamilyArchivePage({ route, browserStories, onOpenStory, onNaviga
   const [attempt, setAttempt] = useState(0);
   // Part of what useFamilyRoute watches, so a new link redraws this page.
   const inviteToken = readPendingInvite();
+  const isExample = route.kind === 'example';
+  const storyId = route.kind === 'story' ? route.storyId : null;
+  const accountId = account?.id ?? null;
+  const store = useMemo(() => (storyId && accountId ? archiveStore(storyId, accountId) : null), [storyId, accountId]);
 
   useEffect(() => {
     const previous = document.title;
-    document.title = 'Family Archive — Keepsake';
+    document.title = isExample ? 'Example family story (fictional demo) — Keepsake' : 'Family Archive — Keepsake';
     return () => {
       document.title = previous;
     };
-  }, []);
+  }, [isExample]);
 
   useEffect(() => {
-    if (!isFamilyArchiveConfigured) return;
+    // The example makes no request at all, not even to ask who is signed in.
+    if (!isFamilyArchiveConfigured || isExample) return;
     let cancelled = false;
     getAccount().then(
       (found) => !cancelled && setAccount(found),
@@ -75,7 +83,7 @@ export function FamilyArchivePage({ route, browserStories, onOpenStory, onNaviga
     return () => {
       cancelled = true;
     };
-  }, [attempt]);
+  }, [attempt, isExample]);
 
   const handleSignOut = async () => {
     try {
@@ -89,7 +97,25 @@ export function FamilyArchivePage({ route, browserStories, onOpenStory, onNaviga
     }
   };
 
+  const openInBrowser = (story: KeepsakeStory) => {
+    leaveFamily();
+    onOpenStory(story);
+  };
+
   const renderContent = () => {
+    if (isExample) {
+      return (
+        <FamilyStoryView
+          key="example"
+          isExample
+          store={exampleStore}
+          viewerId={EXAMPLE_VISITOR_ID}
+          browserStories={browserStories}
+          onOpenInBrowser={openInBrowser}
+          onBack={leaveFamily}
+        />
+      );
+    }
     if (isUnreachable) {
       return (
         <div className="family-gate">
@@ -114,6 +140,7 @@ export function FamilyArchivePage({ route, browserStories, onOpenStory, onNaviga
             <button type="button" className="btn-secondary" onClick={() => onNavigate('collection')}>
               Go to My Keepsakes
             </button>
+            <ExampleFamilyLink />
           </div>
         </div>
       );
@@ -167,22 +194,21 @@ export function FamilyArchivePage({ route, browserStories, onOpenStory, onNaviga
             <p className="family-quiet">
               You don’t need an account to talk to an object or keep its story in this browser.
             </p>
+            <ExampleFamilyLink />
           </div>
           <FamilyAuthForm onSignedIn={setAccount} />
         </div>
       );
     }
-    if (route.kind === 'story') {
+    if (store) {
       return (
         <FamilyStoryView
-          key={route.storyId}
-          storyId={route.storyId}
-          account={account}
+          key={storyId}
+          store={store}
+          viewerId={account.id}
           browserStories={browserStories}
-          onOpenInBrowser={(story) => {
-            leaveFamily();
-            onOpenStory(story);
-          }}
+          onOpenInBrowser={openInBrowser}
+          onBack={openFamilyHome}
         />
       );
     }
@@ -198,7 +224,7 @@ export function FamilyArchivePage({ route, browserStories, onOpenStory, onNaviga
         onNavigate={onNavigate}
       />
       <main className="family-container page-transition" id="family-archive">
-        {account && !isUnreachable && (
+        {account && !isUnreachable && !isExample && (
           <div className="family-account">
             <span>
               Signed in as <strong>{account.name}</strong> ({account.email})
@@ -208,7 +234,7 @@ export function FamilyArchivePage({ route, browserStories, onOpenStory, onNaviga
             </button>
           </div>
         )}
-        {notice && (
+        {notice && !isExample && (
           <p className="family-notice" role="status">
             {notice}
           </p>

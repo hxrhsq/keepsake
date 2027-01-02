@@ -9,6 +9,7 @@
     "lint": "oxlint",
     "test": "vitest run",
     "test:family": "node scripts/family-security-check.mjs",
+    "demo:accounts": "node scripts/family-demo-accounts.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

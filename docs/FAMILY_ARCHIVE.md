@@ -10,7 +10,18 @@ with row level security, and the Data API. There is no server code: the browser 
 Data API as the signed-in person, and the database decides what that person may do.
 
 Without an account, everything else works as before. A site deployed without a backend doesn't
-show the archive at all.
+show the archive.
+
+## The example anyone can open
+
+`#family/example` shows a fictional family remembering the example card's teddy bear, two of them differently.
+It uses the same page as a real shared story, and is part of the site: it needs no account or backend and
+makes no request. Every invented voice is marked "Fictional demo". A visitor can add a memory of their own,
+which is kept only in their browser's storage (`keepsake.example_memory.v1`), where they can edit or delete it.
+
+It opens from the home page, from the example card, from the sign-in page, and from the page shown when the
+archive can't be reached. It can't be saved into the real archive. [DEMO_ACCOUNTS.md](DEMO_ACCOUNTS.md)
+describes accounts for judges, which are not in use.
 
 ## Who can see what
 

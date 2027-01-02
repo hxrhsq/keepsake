@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
-import { ArrowLeft, Check, Copy, Link2, Lock, Pencil } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { ArrowLeft, Check, Copy, Info, Link2, Lock, Pencil } from 'lucide-react';
+import { DEMO_STORY_DISCLOSURE } from '../data/exampleStory';
 import {
   asReplacementFor,
   asSeparateCard,
@@ -7,18 +8,15 @@ import {
   countPeople,
   createInvite,
   deleteArchiveStory,
-  deleteMemory,
-  getArchiveStory,
   joinNames,
   loadOwnStory,
   MAX_MEMORY_LENGTH,
   rememberArchiveVersion,
   removeMember,
   revokeInvite,
-  saveMemory,
-  type Account,
   type ArchiveStory,
   type Contribution,
+  type StoryStore,
 } from '../services/familyArchive';
 import { buildInviteUrl, openFamilyHome } from '../services/familyRoute';
 import { formatEditorialDate, loadSavedStories } from '../services/storage';
@@ -26,45 +24,65 @@ import { splitIntoLines } from '../services/storyLines';
 import type { KeepsakeStory } from '../types/keepsake';
 
 interface FamilyStoryViewProps {
-  storyId: string;
-  account: Account;
+  store: StoryStore;
+  viewerId: string;
+  /** The built-in fictional example: says so throughout, and has no owner's controls. */
+  isExample?: boolean;
   browserStories: KeepsakeStory[];
   onOpenInBrowser: (story: KeepsakeStory) => void;
+  onBack: () => void;
 }
 
-export function FamilyStoryView({ storyId, account, browserStories, onOpenInBrowser }: FamilyStoryViewProps) {
+/** Moves the keyboard and screen reader to something that just appeared or changed. */
+function focusSoon(id: string): void {
+  setTimeout(() => document.getElementById(id)?.focus(), 0);
+}
+
+function goToMemory(id: string): void {
+  const memory = document.getElementById(`memory-${id}`);
+  const isCalm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  memory?.scrollIntoView({ behavior: isCalm ? 'auto' : 'smooth', block: 'center' });
+  memory?.focus({ preventScroll: true });
+}
+
+/** One shared story. The example uses this same page, so a visitor sees the real thing. */
+export function FamilyStoryView({
+  store,
+  viewerId,
+  isExample = false,
+  browserStories,
+  onOpenInBrowser,
+  onBack,
+}: FamilyStoryViewProps) {
   const [story, setStory] = useState<ArchiveStory | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isBusy, setIsBusy] = useState(false);
   const [isWriting, setIsWriting] = useState(false);
+  const [announcement, setAnnouncement] = useState('');
   // Set when the browser and the archive hold different versions of this card.
   const [differingCopy, setDifferingCopy] = useState<KeepsakeStory | null>(null);
 
-  const reload = useCallback(
-    () => getArchiveStory(storyId, account.id).then(setStory),
-    [storyId, account.id]
-  );
-
   useEffect(() => {
     let cancelled = false;
-    getArchiveStory(storyId, account.id).then(
+    store.load().then(
       (loaded) => !cancelled && setStory(loaded),
       (err: Error) => !cancelled && setError(err.message)
     );
     return () => {
       cancelled = true;
     };
-  }, [storyId, account.id]);
+  }, [store]);
 
   /** Runs one change, then shows the story as the backend now has it. */
   const act = async (change: () => Promise<unknown>, then: 'reload' | 'home' = 'reload'): Promise<boolean> => {
     if (isBusy) return false;
     setIsBusy(true);
     setError(null);
+    setAnnouncement('');
     try {
       await change();
       if (then === 'home') openFamilyHome();
-      else await reload();
+      else setStory(await store.load());
       return true;
     } catch (err) {
       setError((err as Error).message);
@@ -75,9 +93,9 @@ export function FamilyStoryView({ storyId, account, browserStories, onOpenInBrow
   };
 
   const backButton = (
-    <button type="button" className="btn-ghost" id="family-back-btn" onClick={openFamilyHome}>
+    <button type="button" className="btn-ghost" id="family-back-btn" onClick={onBack}>
       <ArrowLeft size={15} />
-      <span>Family Archive</span>
+      <span>{isExample ? 'Back to Keepsake' : 'Family Archive'}</span>
     </button>
   );
 
@@ -98,9 +116,11 @@ export function FamilyStoryView({ storyId, account, browserStories, onOpenInBrow
     );
   }
 
-  const isOwner = story.ownerId === account.id;
-  const me = story.members.find((m) => m.userId === account.id) ?? null;
-  const mine = story.contributions.find((c) => c.authorId === account.id) ?? null;
+  const isOwner = story.ownerId === viewerId;
+  const me = story.members.find((m) => m.userId === viewerId) ?? null;
+  const mine = story.contributions.find((c) => c.authorId === viewerId) ?? null;
+  // The visitor's own memory is the one thing in the example that isn't made up.
+  const isInvented = (userId: string) => isExample && userId !== viewerId;
   const nameOf = (c: Contribution) => story.members.find((m) => m.userId === c.authorId)?.displayName ?? 'A relative';
   const relationOf = (c: Contribution) => story.members.find((m) => m.userId === c.authorId)?.relation ?? '';
   const differing = story.contributions.filter((c) => c.quotedLine);
@@ -135,11 +155,22 @@ export function FamilyStoryView({ storyId, account, browserStories, onOpenInBrow
   };
 
   const myActions = (c: Contribution) =>
-    c.authorId === account.id && (
+    c.authorId === viewerId && (
       <MyMemoryActions
         isBusy={isBusy}
-        onEdit={() => setIsWriting(true)}
-        onDelete={() => void act(() => deleteMemory(c.id))}
+        onEdit={() => {
+          setIsWriting(true);
+          // The form appears below the memories; bring the person to it.
+          focusSoon('memory-body');
+        }}
+        onDelete={() =>
+          void act(() => store.deleteMemory(c.id)).then((done) => {
+            if (!done) return;
+            setIsWriting(false);
+            setAnnouncement('Your memory is deleted.');
+            focusSoon('memory-form-title');
+          })
+        }
       />
     );
 
@@ -147,6 +178,12 @@ export function FamilyStoryView({ storyId, account, browserStories, onOpenInBrow
     <>
       <div className="family-top-bar">
         {backButton}
+        {isExample && (
+          <span className="demo-status-pill">
+            <Info size={15} aria-hidden="true" />
+            <span>Fictional demo</span>
+          </span>
+        )}
         {isOwner && (
           <button
             id="family-open-in-browser"
@@ -184,6 +221,12 @@ export function FamilyStoryView({ storyId, account, browserStories, onOpenInBrow
           <p className="family-rememberers" id="family-rememberers">
             {joinNames(rememberers)}
           </p>
+          {isExample && (
+            <p className="story-demo-disclosure" id="example-family-disclosure">
+              <Info size={15} aria-hidden="true" />
+              <span>{DEMO_STORY_DISCLOSURE} It’s part of the site, not a page from someone’s archive.</span>
+            </p>
+          )}
           <p className="family-verbatim-note">
             Relatives’ memories appear exactly as they typed them, never merged or rewritten. When memories
             differ, both stay.
@@ -196,11 +239,15 @@ export function FamilyStoryView({ storyId, account, browserStories, onOpenInBrow
           {error}
         </div>
       )}
+      <p className="visually-hidden" role="status">
+        {announcement}
+      </p>
 
       <article className="voice-card voice-original" aria-label={`${story.ownerName}’s story`}>
         <VoiceHeader
           name={story.ownerName}
           isOwner
+          isInvented={isInvented(story.ownerId)}
           detail={formatEditorialDate(story.toldAt)}
         />
         <h2 className="voice-story-title">{story.title}</h2>
@@ -234,17 +281,28 @@ export function FamilyStoryView({ storyId, account, browserStories, onOpenInBrow
           </h2>
           {differing.map((c) => {
             return (
-              <article key={c.id} id={`memory-${c.id}`} className="memory-pair">
+              <article
+                key={c.id}
+                id={`memory-${c.id}`}
+                tabIndex={-1}
+                aria-label={`${nameOf(c)} remembers a line differently`}
+                className="memory-pair"
+              >
                 <div className="memory-pair-side">
                   <VoiceHeader
                     name={story.ownerName}
                     isOwner
+                    isInvented={isInvented(story.ownerId)}
                     detail={storyLines.has(c.quotedLine!) ? 'From the story' : 'From an earlier version of the story'}
                   />
                   <blockquote className="memory-words">{c.quotedLine}</blockquote>
                 </div>
                 <div className="memory-pair-side">
-                  <VoiceHeader name={nameOf(c)} detail={describe(c, relationOf(c))} />
+                  <VoiceHeader
+                    name={nameOf(c)}
+                    isInvented={isInvented(c.authorId)}
+                    detail={describe(c, relationOf(c))}
+                  />
                   <blockquote className="memory-words memory-verbatim">{c.body}</blockquote>
                   {myActions(c)}
                 </div>
@@ -261,8 +319,18 @@ export function FamilyStoryView({ storyId, account, browserStories, onOpenInBrow
           </h2>
           <div className="memory-grid">
             {alongside.map((c) => (
-              <article key={c.id} id={`memory-${c.id}`} className="voice-card">
-                <VoiceHeader name={nameOf(c)} detail={describe(c, relationOf(c))} />
+              <article
+                key={c.id}
+                id={`memory-${c.id}`}
+                tabIndex={-1}
+                aria-label={`${nameOf(c)}’s memory`}
+                className="voice-card"
+              >
+                <VoiceHeader
+                  name={nameOf(c)}
+                  isInvented={isInvented(c.authorId)}
+                  detail={describe(c, relationOf(c))}
+                />
                 <blockquote className="memory-words memory-verbatim">{c.body}</blockquote>
                 {myActions(c)}
               </article>
@@ -277,10 +345,22 @@ export function FamilyStoryView({ storyId, account, browserStories, onOpenInBrow
           story={story}
           displayName={me.displayName}
           existing={mine}
+          isExample={isExample}
           isBusy={isBusy}
-          onCancel={mine ? () => setIsWriting(false) : undefined}
+          onCancel={
+            mine
+              ? () => {
+                  setIsWriting(false);
+                  focusSoon(`memory-${mine.id}`);
+                }
+              : undefined
+          }
           onSave={async (body, quotedLine) => {
-            if (await act(() => saveMemory(story.id, mine, body, quotedLine))) setIsWriting(false);
+            if (!(await act(() => store.saveMemory(mine, body, quotedLine)))) return;
+            setIsWriting(false);
+            setAnnouncement(isExample ? 'Your memory is saved in this browser.' : 'Your memory is saved.');
+            // A new memory's id comes with the reloaded story; this marker finds it either way.
+            setTimeout(() => document.querySelector<HTMLElement>('[data-mine]')?.closest('article')?.focus(), 0);
           }}
         />
       )}
@@ -296,12 +376,20 @@ export function FamilyStoryView({ storyId, account, browserStories, onOpenInBrow
           <Lock size={17} aria-hidden="true" />
           Who can see this
         </h2>
+        {isExample ? (
+          <p>
+            In a real archive, only the people named here could open this page, and {story.ownerName}’s interview
+            would stay with {story.ownerName}. This one is a fictional demo built into the site, so anyone can see
+            it. A memory you add to it stays in this browser.
+          </p>
+        ) : (
         <p>
           Only the people named here. They see the photo, the story, each other’s names and everyone’s memories.
           The interview itself stays with {isOwner ? 'you' : story.ownerName}. There is no public page. Someone
           holding an unused invite link sees {isOwner ? 'your' : `${story.ownerName}’s`} name, what the object is
           and who the link is for, until they join.
         </p>
+        )}
 
         <ul className="family-people">
           <li>
@@ -315,7 +403,7 @@ export function FamilyStoryView({ storyId, account, browserStories, onOpenInBrow
             <li key={member.userId}>
               <span>
                 <strong>{member.displayName}</strong>
-                {member.userId === account.id ? ' (you)' : ''}
+                {member.userId === viewerId && !isExample ? ' (you)' : ''}
                 {member.relation && <span className="family-person-detail"> · {member.relation}</span>}
               </span>
               {isOwner && (
@@ -327,7 +415,7 @@ export function FamilyStoryView({ storyId, account, browserStories, onOpenInBrow
                   onConfirm={() => void act(() => removeMember(story.id, member.userId))}
                 />
               )}
-              {member.userId === account.id && (
+              {member.userId === viewerId && !isExample && (
                 <ConfirmButton
                   label="Leave"
                   question="Leave this story? You won’t be able to open it, and your memory comes off it. You can still delete your memory from the Family Archive page."
@@ -425,7 +513,17 @@ function describe(c: Contribution, relation: string): string {
   return `${relation ? `${relation} · ` : ''}${formatEditorialDate(c.createdAt)}${edited}`;
 }
 
-function VoiceHeader({ name, detail, isOwner = false }: { name: string; detail: string; isOwner?: boolean }) {
+function VoiceHeader({
+  name,
+  detail,
+  isOwner = false,
+  isInvented = false,
+}: {
+  name: string;
+  detail: string;
+  isOwner?: boolean;
+  isInvented?: boolean;
+}) {
   return (
     <div className="voice-header">
       <span className="voice-initial" aria-hidden="true">
@@ -435,6 +533,7 @@ function VoiceHeader({ name, detail, isOwner = false }: { name: string; detail: 
         <div className="voice-name">
           {name}
           {isOwner && <span className="owner-badge">Keeps this story</span>}
+          {isInvented && <span className="invented-badge">Fictional demo</span>}
         </div>
         <div className="voice-detail">{detail}</div>
       </div>
@@ -467,9 +566,7 @@ function MarkedText({ text, marks }: { text: string; marks: Array<{ line: string
           type="button"
           className="marked-by"
           aria-label={`${name} remembers this differently. Go to their memory.`}
-          onClick={() =>
-            document.getElementById(`memory-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-          }
+          onClick={() => goToMemory(id)}
         >
           {name}
         </button>
@@ -482,16 +579,12 @@ function MarkedText({ text, marks }: { text: string; marks: Array<{ line: string
 
 function MyMemoryActions({ isBusy, onEdit, onDelete }: { isBusy: boolean; onEdit: () => void; onDelete: () => void }) {
   return (
-    <div className="my-memory-actions">
+    <div className="my-memory-actions" data-mine>
       <button
         type="button"
         className="family-text-link"
         disabled={isBusy}
-        onClick={() => {
-          onEdit();
-          // The form appears below the memories; bring the person to it.
-          setTimeout(() => document.getElementById('memory-body')?.focus(), 0);
-        }}
+        onClick={onEdit}
       >
         Edit my memory
       </button>
@@ -520,15 +613,24 @@ function ConfirmButton({
   onConfirm: () => void;
 }) {
   const [isAsking, setIsAsking] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const group = useRef<HTMLDivElement>(null);
+
+  // The button and the question replace each other, so focus has to be carried across.
+  const switchTo = (asking: boolean) => {
+    setIsAsking(asking);
+    setTimeout(() => (asking ? group : trigger).current?.focus(), 0);
+  };
+
   if (!isAsking) {
     return (
-      <button type="button" className="family-text-link" onClick={() => setIsAsking(true)}>
+      <button ref={trigger} type="button" className="family-text-link" onClick={() => switchTo(true)}>
         {label}
       </button>
     );
   }
   return (
-    <div className="family-confirm" role="group" aria-label={confirmLabel}>
+    <div ref={group} tabIndex={-1} className="family-confirm" role="group" aria-label={question}>
       <p>{question}</p>
       <div>
         <button
@@ -542,7 +644,7 @@ function ConfirmButton({
         >
           {confirmLabel}
         </button>
-        <button type="button" className="btn-ghost" onClick={() => setIsAsking(false)}>
+        <button type="button" className="btn-ghost" onClick={() => switchTo(false)}>
           Cancel
         </button>
       </div>
@@ -554,6 +656,7 @@ function MemoryForm({
   story,
   displayName,
   existing,
+  isExample,
   isBusy,
   onSave,
   onCancel,
@@ -561,6 +664,7 @@ function MemoryForm({
   story: ArchiveStory;
   displayName: string;
   existing: Contribution | null;
+  isExample: boolean;
   isBusy: boolean;
   onSave: (body: string, quotedLine: string | null) => Promise<void>;
   onCancel?: () => void;
@@ -582,17 +686,27 @@ function MemoryForm({
         void onSave(body, isPicking ? quotedLine : null);
       }}
     >
-      <h2 className="family-section-title">{existing ? 'Edit your memory' : 'What do you remember?'}</h2>
+      <h2 id="memory-form-title" tabIndex={-1} className="family-section-title">
+        {existing ? 'Edit your memory' : isExample ? 'Try it: what would you add?' : 'What do you remember?'}
+      </h2>
       <p className="family-quiet">
-        Who was holding it? Where was it kept? What did it sound like, or smell like? Write it the way you’d
-        say it. It appears under your name, {displayName}, exactly as you type it.
+        {isExample
+          ? 'Play a relative who knew this bear, or write about one of your own. It appears beside the others, exactly as you type it.'
+          : `Who was holding it? Where was it kept? What did it sound like, or smell like? Write it the way you’d say it. It appears under your name, ${displayName}, exactly as you type it.`}
       </p>
 
       <label htmlFor="memory-body" className="field-label">
         Your memory
       </label>
+      {isExample && (
+        <p id="memory-stays-here" className="family-hint memory-stays-here">
+          What you write stays in this browser. It isn’t sent to Keepsake, to anyone else or to an AI. You can edit
+          or delete it.
+        </p>
+      )}
       <textarea
         id="memory-body"
+        aria-describedby={isExample ? 'memory-stays-here' : undefined}
         className="textarea-input story-body-textarea"
         value={body}
         maxLength={MAX_MEMORY_LENGTH}
@@ -614,7 +728,7 @@ function MemoryForm({
         <fieldset className="memory-lines">
           <legend>Which line? It will sit next to your words, unchanged.</legend>
           {lines.map((line, idx) => (
-            <label key={`${idx}-${line}`} className={quotedLine === line ? 'is-picked' : ''}>
+            <label key={`${idx}-${line}`} className={quotedLine === line ? 'is-picked' : undefined}>
               <input
                 type="radio"
                 name="quoted-line"

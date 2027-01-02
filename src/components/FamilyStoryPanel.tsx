@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Users } from 'lucide-react';
+import { EXAMPLE_STORY } from '../data/exampleStory';
 import {
   findArchivedCopy,
   getAccount,
@@ -15,11 +16,13 @@ import {
 import { openFamilyHome, openFamilyStory } from '../services/familyRoute';
 import { formatEditorialDate } from '../services/storage';
 import type { KeepsakeStory } from '../types/keepsake';
+import { ExampleFamilyLink } from './ExampleFamilyLink';
 import '../family.css';
 
 /**
  * Sits under a saved story card and offers the family archive. It draws nothing when
- * the site has no backend, or when the backend can't be reached.
+ * the site has no backend, or when the backend can't be reached. Under the fictional example
+ * it points to the example family story instead, which needs neither.
  */
 export function FamilyStoryPanel({ story }: { story: KeepsakeStory }) {
   const [account, setAccount] = useState<Account | null>(null);
@@ -46,6 +49,21 @@ export function FamilyStoryPanel({ story }: { story: KeepsakeStory }) {
     };
   }, [story.id, isExample]);
 
+  // Cards saved from an earlier example aren't about this bear.
+  if (story.id === EXAMPLE_STORY.id) {
+    return (
+      <aside className="family-panel" id="example-family-panel" aria-label="Example family story">
+        <Users size={20} aria-hidden="true" />
+        <div>
+          <h2>Who else remembers this bear?</h2>
+          <p>This card is one person’s story. See it with Helen, Frank and Ines beside it. They’re fictional too.</p>
+        </div>
+        <div className="family-panel-actions">
+          <ExampleFamilyLink />
+        </div>
+      </aside>
+    );
+  }
   if (!isReady || isExample) return null;
 
   const isBehind = copy !== null && Date.parse(copy.sourceUpdatedAt) < Date.parse(story.updatedAt);

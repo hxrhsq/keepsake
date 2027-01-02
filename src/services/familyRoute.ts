@@ -7,6 +7,7 @@ import { useSyncExternalStore } from 'react';
  *
  *   #family            the archive
  *   #family/<id>       one story
+ *   #family/example    the built-in example, which needs no account and no backend
  *   #invite=<token>    an invite link; the token is moved out of the URL at once
  *   ?family=reset&token=<token>   the link in a password reset email; also moved out at once
  *   ?family=confirmed             back from the link in a confirmation email
@@ -14,6 +15,7 @@ import { useSyncExternalStore } from 'react';
 export type FamilyRoute =
   | { kind: 'home' }
   | { kind: 'confirmed' }
+  | { kind: 'example' }
   | { kind: 'story'; storyId: string }
   | { kind: 'reset'; token: string };
 
@@ -37,6 +39,7 @@ export function parseFamilyRoute(hash: string, search = ''): FamilyRoute | null 
   if (params.has('amplifygen3_code')) return { kind: 'home' };
   if (hash.startsWith('#invite=')) return { kind: 'home' };
   if (hash === '#family') return { kind: 'home' };
+  if (hash === '#family/example') return { kind: 'example' };
   if (hash.startsWith('#family/')) {
     const storyId = hash.slice('#family/'.length);
     return UUID.test(storyId) ? { kind: 'story', storyId } : { kind: 'home' };
@@ -148,6 +151,10 @@ export function openFamilyHome(): void {
 
 export function openFamilyStory(storyId: string): void {
   go(`${window.location.pathname}#family/${storyId}`);
+}
+
+export function openExampleFamily(): void {
+  go(`${window.location.pathname}#family/example`);
 }
 
 export function leaveFamily(): void {

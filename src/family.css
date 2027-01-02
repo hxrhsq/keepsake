@@ -299,6 +299,19 @@
   vertical-align: 0.1em;
 }
 
+.invented-badge {
+  display: inline-block;
+  margin-left: 0.5rem;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  background: var(--accent-terracotta-soft);
+  color: var(--accent-terracotta);
+  font-family: var(--font-sans);
+  font-size: 0.7rem;
+  font-weight: 600;
+  vertical-align: 0.1em;
+}
+
 .voice-detail,
 .voice-source {
   font-size: 0.8rem;
@@ -402,6 +415,40 @@
 }
 
 /* ---- writing a memory ---- */
+
+.memory-form .memory-stays-here {
+  margin: 0;
+  color: var(--ink-secondary);
+}
+
+/* These take focus so a keyboard or screen reader lands on them; they aren't controls. */
+.memory-pair:focus,
+.voice-card:focus,
+.family-confirm:focus,
+#memory-form-title:focus {
+  outline: 2px solid var(--accent-olive);
+  outline-offset: 3px;
+}
+
+.family-container .visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.landing-demo-card .example-family-link {
+  margin: 0.6rem 0 0 0.6rem;
+}
+
+@media (max-width: 520px) {
+  .landing-demo-card .example-family-link {
+    margin-left: 0;
+  }
+}
 
 .memory-form {
   margin-top: 3rem;
@@ -636,26 +683,6 @@
 
   .family-panel-actions {
     grid-column: 3;
-  }
-}
-
-/* Three links and the wordmark share a narrow header. */
-@media (max-width: 519px) {
-  .site-header-inner:has(#nav-family) {
-    padding-inline: 0.85rem;
-    gap: 0.4rem;
-  }
-
-  .header-nav:has(#nav-family) {
-    gap: 0;
-  }
-
-  .header-nav:has(#nav-family) .nav-link-btn {
-    padding-inline: 0.45rem;
-  }
-
-  .header-nav:has(#nav-family) .nav-link-btn svg {
-    display: none;
   }
 }
 
