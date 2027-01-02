@@ -46,6 +46,7 @@ const STATUS: Record<OwnerChoice['action'], string> = {
   edit: 'We’ll use your new wording.',
   'leave-out': 'Left out. What you said stays as it was, but this won’t be in your story.',
 };
+const EMPTY_ANSWER_STATUS = 'Left out, because it says little without the question.';
 
 export function BeforeWeWritePage({
   object,
@@ -79,7 +80,7 @@ export function BeforeWeWritePage({
   const all = listReviewSentences(words, choices, previousStory);
   // Decided once, so a sentence does not jump to the other list when the owner chooses.
   const [toCheckIds] = useState(
-    () => new Set(all.filter((s) => s.reason || s.isNew).map((s) => s.statement.id))
+    () => new Set(all.filter((s) => s.reason || (s.isNew && !s.isEmptyAnswer)).map((s) => s.statement.id))
   );
   const toCheck = all.filter((s) => toCheckIds.has(s.statement.id));
   const rest = all.filter((s) => !toCheckIds.has(s.statement.id));
@@ -88,7 +89,17 @@ export function BeforeWeWritePage({
 
   const restAsSaid = rest.filter((s) => s.action !== 'edit' && s.action !== 'leave-out').length;
   const restEdited = rest.filter((s) => s.action === 'edit').length;
-  const restLeftOut = rest.length - restAsSaid - restEdited;
+  const emptyLeftOut = rest.filter((s) => s.isEmptyAnswer && s.action === 'leave-out').length;
+  const restLeftOut = rest.length - restAsSaid - restEdited - emptyLeftOut;
+  const restSummary = [
+    restAsSaid > 0 &&
+      `${restAsSaid}${toCheck.length > 0 ? ' more' : ''} ${restAsSaid === 1 ? 'sentence' : 'sentences'} we’ll use as you said ${restAsSaid === 1 ? 'it' : 'them'}`,
+    restAsSaid === 0 && restEdited + restLeftOut > 0 && 'The rest of your sentences',
+    restEdited > 0 && `${restEdited} edited`,
+    restLeftOut > 0 && `${restLeftOut} left out`,
+    emptyLeftOut > 0 && `${emptyLeftOut} short ${emptyLeftOut === 1 ? 'answer is' : 'answers are'} left out`,
+  ].filter(Boolean);
+  const hasOnlyEmptyAnswers = usedCount === 0 && all.every((s) => s.isEmptyAnswer);
 
   const choose = (
     sentence: ReviewSentence,
@@ -109,6 +120,8 @@ export function BeforeWeWritePage({
     const shown = action === 'edit' && edited ? edited : statement.text;
     const showsActions = !isRow || openRowId === statement.id;
     const isNote = !statement.messageId;
+    // One click brings a short answer back. After that it has the same button as the others.
+    const offersKeep = sentence.isEmptyAnswer && action === 'leave-out' && !showsActions;
     return (
       <li
         key={statement.id}
@@ -191,12 +204,14 @@ export function BeforeWeWritePage({
               <button
                 type="button"
                 className="owner-sentence-change"
-                aria-expanded={showsActions}
-                aria-label={`Change: ${shown}`}
+                aria-expanded={offersKeep ? undefined : showsActions}
+                aria-label={`${offersKeep ? 'Keep' : 'Change'}: ${shown}`}
                 disabled={isWriting}
-                onClick={() => setOpenRowId(showsActions ? null : statement.id)}
+                onClick={() =>
+                  offersKeep ? choose(sentence, 'keep') : setOpenRowId(showsActions ? null : statement.id)
+                }
               >
-                Change
+                {offersKeep ? 'Keep' : 'Change'}
               </button>
             )}
           </div>
@@ -248,7 +263,11 @@ export function BeforeWeWritePage({
           </button>
         </div>
 
-        {action && !isEditing && <p className="owner-sentence-status">{STATUS[action]}</p>}
+        {action && !isEditing && (
+          <p className="owner-sentence-status">
+            {sentence.isEmptyAnswer && action === 'leave-out' ? EMPTY_ANSWER_STATUS : STATUS[action]}
+          </p>
+        )}
       </li>
     );
   };
@@ -277,6 +296,8 @@ export function BeforeWeWritePage({
         <p className="before-write-lead">
           {toCheck.length > 0
             ? `Your story is written from the sentences you keep. Take a look at ${toCheck.length === 1 ? 'this one' : `these ${inWords(toCheck.length)}`}, or leave ${toCheck.length === 1 ? 'it' : 'them'} just as you said ${toCheck.length === 1 ? 'it' : 'them'}.`
+            : hasOnlyEmptyAnswers
+            ? 'Your story is written from the sentences you keep. So far there are only short answers, which say little without the question.'
             : 'Your story is written from the sentences you keep. Nothing stood out to us, so you can go ahead or look through them first.'}
         </p>
       </header>
@@ -295,13 +316,7 @@ export function BeforeWeWritePage({
       {rest.length > 0 && (
         <details className="before-write-rest">
           <summary>
-            <span>
-              {restAsSaid > 0
-                ? `${restAsSaid}${toCheck.length > 0 ? ' more' : ''} ${restAsSaid === 1 ? 'sentence' : 'sentences'} we’ll use as you said ${restAsSaid === 1 ? 'it' : 'them'}`
-                : 'The rest of your sentences'}
-              {restEdited > 0 && ` · ${restEdited} edited`}
-              {restLeftOut > 0 && ` · ${restLeftOut} left out`}
-            </span>
+            <span>{restSummary.join(' · ')}</span>
             <ChevronDown size={18} aria-hidden="true" />
           </summary>
           <ul className="owner-sentence-list">{rest.map((s) => renderSentence(s, true))}</ul>
@@ -318,6 +333,8 @@ export function BeforeWeWritePage({
         <p id="before-write-tally" role="status">
           {isEmptyEdit
             ? 'One sentence is empty. Finish or cancel that edit first.'
+            : hasOnlyEmptyAnswers
+            ? 'Everything is left out. Go back and tell a little more, or keep one of your short answers.'
             : usedCount === 0
             ? 'Everything is left out. Keep at least one sentence to write a story.'
             : leftOutCount > 0

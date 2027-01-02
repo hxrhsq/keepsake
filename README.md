@@ -17,7 +17,7 @@ In the public demo this means:
 - The object asks built-in questions, and it doesn't look at its photo.
 - The card holds your own sentences, in the order you said them. No AI writes it.
 - Everything else works the same, including your last word on every sentence.
-- Nothing you write or upload is sent to an AI.
+- With live AI switched off, this version sends nothing you write or upload to an AI.
 
 The home page and the interview say so too. Live AI needs a key on Google's paid tier, set up on the backend as described in [Deploy it](#deploy-it). The app then shows who receives your words, without a change to its code.
 
@@ -65,7 +65,7 @@ Without AI, the app runs in local simulation, as the public demo does now.
 - **The AI check misses things.** It looks for names, places, numbers, relatives and claimed memories. It doesn't notice an invented event, feeling or reason, and can miss an unfamiliar name at the start of a sentence.
 - **Contradictions are not noticed.** If you say "Mom bought it" and later "Dad bought it", nothing points that out.
 - **"Worth a look" is a hint.** It finds only some signs, such as "I think", "never" or a correction. A sentence it doesn't point out can still be wrong.
-- **Local simulation is simple.** Its questions are fixed and only partly follow what you say. If you answer just "Yes.", the card says "Yes." too, unless you leave it out. It turns "I wore you" into "I wore this jacket" only where a short list of patterns applies. Other sentences stay as you said them.
+- **Local simulation is simple.** Its questions are fixed and only partly follow what you say. It turns "I wore you" into "I wore this jacket" only where a short list of patterns applies. Other sentences stay as you said them.
 - **The card's lists of people and places can be incomplete.** They leave out names from sentences that sound unsure, deny something or were corrected.
 - **English only.**
 
