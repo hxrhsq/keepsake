@@ -39,7 +39,9 @@ To try live AI with invented content, [run it on your own computer](#run-it).
 
 To see a finished card without an interview, choose "See an Example Card" on the home page. It is fictional and labelled as such.
 
-<!-- FAMILY ARCHIVE: add one bullet here when feature/family-archive is merged. -->
+- **One object, several memories** (not on the live site yet). You can keep a story in a family archive and invite relatives to add their own memory of the same object. Every memory stays word for word under its author's name. When two people remember something differently, both versions stay, side by side. A relative's words are never sent to an AI.
+
+To see how that looks, choose "See how a family remembers it" on the home page. That family is fictional too, needs no account, and uses the same page as a real shared story.
 
 ## How it uses AI
 
@@ -68,6 +70,18 @@ Without AI, the app runs in local simulation, as the public demo does now.
 - While AI is on, the backend stores a scrambled form of your network address, to share out the daily AI limit. It is set to expire after two days.
 - The page loads its fonts from Google Fonts.
 
+**In the family archive,** which needs an account and is not on the live site yet:
+
+| | You, the owner | A relative you invited | Someone with an unused invite link | Anyone else |
+| --- | --- | --- | --- | --- |
+| The story and its photo | read, change, remove | read | your name, the object's name, who the link is for and when it ends | nothing |
+| Everyone's memories | read | read, and change only their own | nothing | nothing |
+| The sentences you kept from the interview | read | nothing | nothing | nothing |
+
+- A story goes there only when you add it. Sentences you left out never do, not even into the copy that only you can read.
+- It is a separate copy. Removing a card from My Keepsakes doesn't remove it from the archive, and changes reach the archive only when you choose "Update the archive copy".
+- Whoever runs the site can read its database, as with any hosted app.
+
 ## Known limits
 
 - **Not yet tried with the real Gemini model.** The automated tests use made-up model answers. How good the real questions and stories are is still unknown.
@@ -77,6 +91,7 @@ Without AI, the app runs in local simulation, as the public demo does now.
 - **"Worth a look" is a hint.** It finds only some signs, such as "I think", "never" or a correction. A sentence it doesn't point out can still be wrong.
 - **Local simulation is simple.** Its questions are fixed and only partly follow what you say. It turns "I wore you" into "I wore this jacket" only where a short list of patterns applies. Other sentences stay as you said them.
 - **The card's lists of people and places can be incomplete.** They leave out names from sentences that sound unsure, deny something or were corrected.
+- **The family archive hasn't been deployed.** The public site runs the built-in fictional family demo (`#family/example`) without a cloud database for now. On the Amplify Gen 3 local stack, 135 direct Data API RLS/access tests and 37 two-person browser walkthrough checks passed; a follow-up migration (`20270102122606`) fixing user-delete cascades and `--mutate` rule mutations were not re-run in Docker. More limits are listed in [its documentation](docs/FAMILY_ARCHIVE.md#known-limits).
 - **English only.**
 
 ## Run it
@@ -116,7 +131,13 @@ VITE_KEEPSAKE_API_BASE_URL=http://localhost:8787 npm run dev
 
 The key stays in the backend. Anything in a `VITE_` variable ends up in the browser, so never put a secret there.
 
-<!-- FAMILY ARCHIVE: add its setup here when feature/family-archive is merged. -->
+**With the family archive.** You need Docker and the AWS CLI, version 2. No AWS account is used, and emails go to a test mailbox on your computer:
+
+```bash
+aws amplifygen3 local run    # sign-in and database on port 3001; it prints the site's address
+```
+
+Without it, the site works as usual and the archive stays hidden. [docs/FAMILY_ARCHIVE.md](docs/FAMILY_ARCHIVE.md) covers the rules, the tests and what deploying it would take.
 
 ## Test it
 
@@ -125,6 +146,7 @@ npm test                         # no key needed, no requests to an AI
 npm run lint
 npm run build
 npm --prefix backend run build   # needs "npm ci" in backend/ first
+npm run test:family              # the archive's access rules; needs the local family archive above
 ```
 
 `npm run eval:model`, in `backend/`, holds three short invented interviews with the real model. It sends paid requests, so read [Local Evaluation](docs/AWS_DEPLOYMENT.md#local-evaluation--live-ui-testing-before-deploying) first.
@@ -142,7 +164,12 @@ Browser: React and TypeScript, built with Vite, hosted on AWS Amplify
                                     └─► Amazon DynamoDB and Amazon S3: cloud saving (optional)
 ```
 
-<!-- FAMILY ARCHIVE: add Amplify sign-in, Postgres and the Data API here when feature/family-archive is merged. -->
+The family archive is built with AWS Amplify Gen 3 and the Amplify skill from the AWS Agent Toolkit ([log of its use](docs/AMPLIFY_SKILL_LOG.md)). It has no server code of its own, and it is not deployed yet:
+
+```text
+Browser ─► Amplify sign-in: email and password, with a confirmed address
+        └► Amplify Data API ─► Postgres: row level security decides what each person may read and write
+```
 
 AWS Amplify hosts the site, Amazon API Gateway provides the API, and AWS Lambda runs the server code. Amazon DynamoDB keeps the daily spending limit. Cloud saving is optional and adds a DynamoDB table for stories and Amazon S3 for photos. AI stays off unless the backend has a Gemini key, a confirmation that it is on the paid tier, and a daily limit in dollars.
 
@@ -155,6 +182,8 @@ AWS Amplify hosts the site, Amazon API Gateway provides the API, and AWS Lambda 
 | The retry and the fallback | [backend/src/storyModelAdapter.ts](backend/src/storyModelAdapter.ts) |
 | The daily limit | [backend/src/spendLimit.ts](backend/src/spendLimit.ts) |
 | The AWS resources | [backend/template.yaml](backend/template.yaml) |
+| Who can read what in the family archive | [migrations/](migrations/20270102074831_family_archive.sql) |
+| What an archived story takes with it | [src/services/archiveSnapshot.ts](src/services/archiveSnapshot.ts) |
 
 ## Deploy it
 
@@ -163,6 +192,8 @@ The order matters, because the site tells visitors who receives their words, and
 1. Deploy the backend with AWS SAM.
 2. Open `/ai-service` on the new API. With AI on, it must name Google Gemini.
 3. Set `VITE_KEEPSAKE_API_BASE_URL` to the API's address, then build and deploy the site.
+
+The family archive is deployed separately, and needs the account owner's approval: see [Deploying it](docs/FAMILY_ARCHIVE.md#deploying-it).
 
 [docs/AWS_DEPLOYMENT.md](docs/AWS_DEPLOYMENT.md) has the exact steps. It also covers costs, every API route, security, and what Google's terms require.
 

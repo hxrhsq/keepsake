@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { DEMO_STORY_DISCLOSURE } from '../data/exampleStory';
 import { applyDraft, draftOf, type CardDraft } from '../services/cardDraft';
+import { FamilyStoryPanel } from './FamilyStoryPanel';
 import { isOnlyObjectName } from '../services/retelling';
 import { formatEditorialDate } from '../services/storage';
 import { traceStory } from '../services/storyTrace';
@@ -438,7 +439,7 @@ export function StoryCardPage({
                 onClick={() => setConfirmDelete(true)}
               >
                 <Trash2 size={14} />
-                <span>Remove from Archive</span>
+                <span>Remove from My Keepsakes</span>
               </button>
             ) : (
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
@@ -463,6 +464,8 @@ export function StoryCardPage({
           </div>
         )}
       </div>
+
+      <FamilyStoryPanel story={story} isSaved={isSavedInCollection} hasUnsavedChanges={hasUnsavedChanges} />
 
       {storageError && (
         <div className="error-banner" role="alert">
