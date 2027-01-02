@@ -1905,3 +1905,18 @@ textarea {
 .provenance-user-note {
   color: var(--accent-terracotta);
 }
+
+.not-ai-card-note {
+  max-width: 720px;
+  margin: 24px auto 0;
+  padding: 0 24px;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  text-align: center;
+}
+
+@media print {
+  .not-ai-card-note {
+    margin-top: 0;
+  }
+}

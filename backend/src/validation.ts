@@ -1,11 +1,8 @@
 import type {
-  ConfirmedMemoryRecord,
-  ConversationMemoryState,
   ConversationMessage,
   KeepsakeObject,
   ObjectArchetype,
 } from '../../src/types/keepsake';
-import { buildConversationMemoryState } from '../../src/services/memoryExtractor';
 import { parsePhotoObservations, usablePhotoObservations } from '../../src/services/photoObservations';
 import type { PhotoMimeType } from './storyModelAdapter';
 
@@ -39,18 +36,13 @@ export interface ValidatedOpeningRequest {
 export interface ValidatedReplyRequest {
   object: KeepsakeObject;
   messages: ConversationMessage[];
-  memoryState?: ConversationMemoryState;
   language: string;
 }
 
-export interface ValidatedExtractRequest {
+export interface ValidatedStoryRequest {
   object: KeepsakeObject;
+  /** From the owner only. */
   messages: ConversationMessage[];
-}
-
-export interface ValidatedSynthesizeRequest {
-  object: KeepsakeObject;
-  memoryRecord: ConfirmedMemoryRecord;
 }
 
 export class RequestValidationError extends Error {
@@ -166,7 +158,7 @@ function validateMessagesField(input: unknown): ConversationMessage[] {
 }
 
 /**
- * Only the interview routes may see photo details. Extraction and synthesis use
+ * Only the interview routes may see photo details. The story route uses
  * validateObjectField alone, so a detail cannot be mistaken for the owner's words.
  */
 function validateInterviewObject(input: unknown): KeepsakeObject {
@@ -244,9 +236,6 @@ export function validateReplyRequest(body: Record<string, unknown>): ValidatedRe
   return {
     object,
     messages,
-    // Derived here, not taken from the request: it goes into the system prompt as what
-    // the owner confirmed.
-    memoryState: buildConversationMemoryState(messages),
     language:
       typeof body.language === 'string' && body.language.trim()
         ? body.language.trim().slice(0, 40)
@@ -254,33 +243,13 @@ export function validateReplyRequest(body: Record<string, unknown>): ValidatedRe
   };
 }
 
-export function validateExtractRequest(body: Record<string, unknown>): ValidatedExtractRequest {
+export function validateSynthesizeRequest(body: Record<string, unknown>): ValidatedStoryRequest {
   const object = validateObjectField(body.object);
-  const messages = validateMessagesField(body.messages);
-  const hasPersonMessage = messages.some((m) => m.sender === 'person');
-  if (!hasPersonMessage) {
-    throw new RequestValidationError('Story extraction requires at least one user message.', 400);
+  const messages = validateMessagesField(body.messages).filter((m) => m.sender === 'person');
+  if (messages.length === 0) {
+    throw new RequestValidationError('A story needs at least one message from the user.', 400);
   }
   return { object, messages };
-}
-
-export function validateSynthesizeRequest(
-  body: Record<string, unknown>
-): ValidatedSynthesizeRequest {
-  const object = validateObjectField(body.object);
-  const rawRecord = body.memoryRecord;
-  if (!rawRecord || typeof rawRecord !== 'object' || Array.isArray(rawRecord)) {
-    throw new RequestValidationError('A Stage A confirmed memoryRecord is required.', 400);
-  }
-  const rec = rawRecord as Record<string, unknown>;
-  if (!Array.isArray(rec.directStatements)) {
-    throw new RequestValidationError('memoryRecord.directStatements must be an array.', 400);
-  }
-
-  return {
-    object,
-    memoryRecord: rawRecord as ConfirmedMemoryRecord,
-  };
 }
 
 // ---------------------------------------------------------------------------

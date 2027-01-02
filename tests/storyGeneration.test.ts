@@ -6,12 +6,12 @@ import {
   transformStatementPreservingMeaning,
 } from '../src/services/contextualSimulator';
 import { extractConfirmedMemoryRecord } from '../src/services/memoryExtractor';
-import { validateStorySynthesisOutput } from '../src/services/modelValidation';
+import { checkStory } from '../src/services/modelValidation';
 import type { ConversationMessage, KeepsakeStory } from '../src/types/keepsake';
 
 const oldCamera = SAMPLE_OBJECTS[0];
 
-describe('Story Truthfulness & Two-Stage Generation', () => {
+describe('Story Truthfulness', () => {
   it('never introduces unsupported names or locations during synthesis or model validation', async () => {
     const messages: ConversationMessage[] = [
       { id: 'm1', sender: 'object', text: 'Where did we go together?', timestamp: '2026-12-22T01:00:00Z' },
@@ -27,22 +27,18 @@ describe('Story Truthfulness & Two-Stage Generation', () => {
     expect(record.confirmedPeople.map((p) => p.value)).toEqual(['My sister']);
     expect(record.confirmedLocations.map((l) => l.value)).toEqual(['Boston']);
 
-    // Even if a remote LLM tries to hallucinate "Uncle Marco" or "Paris" in people/places arrays,
-    // validateStorySynthesisOutput filters them strictly against Stage A confirmed facts.
-    const validated = validateStorySynthesisOutput(
+    // People and places come from the owner's messages, whatever the model lists.
+    const checked = checkStory(
       {
         title: 'The Old Camera & Boston',
-        introduction: 'An old camera passed from sister to sibling.',
         body: 'My sister handed me this old camera before I moved to Boston.',
         people: ['My sister', 'Uncle Marco'],
         places: ['Boston', 'Paris'],
       },
-      record
+      { messages, objectName: oldCamera.name }
     );
 
-    expect(validated).not.toBeNull();
-    expect(validated?.people).toEqual(['My sister']);
-    expect(validated?.places).toEqual(['Boston']);
+    expect(checked).toMatchObject({ value: { people: ['My sister'], places: ['Boston'] } });
   });
 
   it('gives user corrections priority over earlier statements', async () => {

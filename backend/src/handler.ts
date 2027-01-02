@@ -1,4 +1,4 @@
-import { StoryModelAdapter, type ModelClient } from './storyModelAdapter';
+import { StoryModelAdapter, type AiAttempt, type ModelClient } from './storyModelAdapter';
 import { createModelClient } from './modelClient';
 import { ModelProviderError } from './modelProviderError';
 import { createCloudStorageFromEnv, type CloudStorage } from './storage';
@@ -6,7 +6,6 @@ import {
   MAX_PHOTO_BODY_BYTES,
   parseAndCheckBodySize,
   RequestValidationError,
-  validateExtractRequest,
   validateOpeningRequest,
   validatePhotoObserveRequest,
   validatePhotoUploadRequest,
@@ -82,6 +81,12 @@ function jsonResponse(statusCode: number, payload: unknown): HttpApiResult {
 /** The browser reads this code and uses local simulation instead of retrying. */
 const AI_OFF = { error: 'AI is turned off for this deployment.', code: 'ai_off' };
 
+/** Holds reason codes, never what the user or the model wrote. */
+function logAttempt(attempt: AiAttempt): void {
+  if (attempt.outcome === 'used') return;
+  console.error(JSON.stringify({ event: 'keepsake_ai_attempt', ...attempt }));
+}
+
 /**
  * Factory allowing dependency injection of ModelClient and CloudStorage
  * for automated testing, while defaulting to Gemini and IAM-authenticated AWS storage.
@@ -99,7 +104,7 @@ export function createLambdaHandler(deps?: {
     if (cachedAdapter) return cachedAdapter;
     const client = deps?.getClient ? await deps.getClient() : createModelClient(process.env);
     if (!client) return null;
-    cachedAdapter = new StoryModelAdapter({ client });
+    cachedAdapter = new StoryModelAdapter({ client, onAttempt: logAttempt });
     return cachedAdapter;
   };
 
@@ -183,14 +188,6 @@ export function createLambdaHandler(deps?: {
         return jsonResponse(200, result);
       }
 
-      if (normalizedPath === '/story/extract') {
-        const req = validateExtractRequest(body);
-        const adapter = await getAdapter();
-        if (!adapter) return jsonResponse(503, AI_OFF);
-        const result = await adapter.extractConfirmedMemory(req);
-        return jsonResponse(200, result);
-      }
-
       if (normalizedPath === '/story/synthesize') {
         const req = validateSynthesizeRequest(body);
         const adapter = await getAdapter();
@@ -265,19 +262,20 @@ export function createLambdaHandler(deps?: {
       if (err instanceof RequestValidationError) {
         return jsonResponse(err.statusCode, { error: err.message });
       }
+      const reason = err instanceof ModelProviderError ? err.reason : 'internal_error';
       // Privacy & security: never log user conversation bodies or return stack traces
       console.error(
         JSON.stringify({
           event: 'keepsake_backend_error',
           route: normalizedPath,
           errorName: err instanceof Error ? err.name : 'UnknownError',
-          ...(err instanceof ModelProviderError
-            ? { reason: err.reason, status: err.status }
-            : {}),
+          reason,
+          ...(err instanceof ModelProviderError ? { status: err.status } : {}),
         })
       );
       return jsonResponse(502, {
         error: 'The storytelling service is temporarily unavailable.',
+        code: reason,
       });
     }
   };

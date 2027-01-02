@@ -1,5 +1,4 @@
 import type {
-  ConfirmedMemoryRecord,
   ConversationMemoryState,
   ConversationMessage,
   EngineActionResult,
@@ -9,22 +8,22 @@ import type {
   PhotoObservation,
   StoryEngineProvider,
   StructuredConversationResponse,
+  StructuredStorySynthesisOutput,
 } from '../types/keepsake';
 import {
   ContextualSimulatedEngine,
   synthesizeGroundedStoryFromRecord,
 } from './contextualSimulator';
+import { extractConfirmedMemoryRecord } from './memoryExtractor';
+import { checkInterviewReply, checkStory } from './modelValidation';
 import {
-  buildConversationMemoryState,
-  extractConfirmedMemoryRecord,
-} from './memoryExtractor';
-import {
-  buildUserMessageEvidence,
-  validateConfirmedMemoryRecord,
-  withPhotoSources,
-  validateStorySynthesisOutput,
-} from './modelValidation';
-import { verifyStoryAgainstRecord } from './storyVerifier';
+  ownerTextOf,
+  ownSentencesStory,
+  OWN_SENTENCES_NOTICE,
+  STANDARD_OPENING,
+  STANDARD_QUESTION_NOTICE,
+  standardQuestion,
+} from './ownerStory';
 import { getObjectPersonality } from './promptArchitecture';
 import {
   findPhotoDetailInStoryText,
@@ -35,7 +34,7 @@ import { parseAiServiceStatus, type AiServiceStatus } from './aiService';
 import { preparePhotoForAnalysis, type AnalysisPhoto } from '../utils/imageUpload';
 
 export const CALM_FALLBACK_NOTICE =
-  'AI connection timed out—switched to local demo mode so you can keep going without losing this conversation.';
+  'The AI could not be reached in time, so a local simulation wrote this. Your conversation is safe, and your next answer goes to the AI again.';
 
 /** Total wait for photo analysis, including preparing the image, before opening without it. */
 const PHOTO_ANALYSIS_TIMEOUT_MS = 10_000;
@@ -55,6 +54,15 @@ function withDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
 
 /** The backend has no AI provider configured, which is a setting and not a failure. */
 class AiOffError extends Error {}
+
+/** The backend answered, but the AI gave it nothing usable, even on a second try. */
+class NoUsableAnswerError extends Error {}
+
+function throwIfFallback(raw: unknown): void {
+  if (Array.isArray((raw as { fallback_reasons?: unknown } | null)?.fallback_reasons)) {
+    throw new NoUsableAnswerError();
+  }
+}
 
 export interface BackendAdapterOptions {
   apiBaseUrl: string;
@@ -175,118 +183,65 @@ export class BackendStoryAdapter {
       object: this.buildInterviewObjectPayload(object),
       language: 'en',
     });
-    const validated = withPhotoSources(
-      raw,
-      '',
-      object.name,
-      usablePhotoObservations(object.photoObservations)
-    );
-    if (!validated) {
-      throw new Error('Invalid opening response from AI backend');
-    }
-    return validated;
+    return this.readReply(raw, object, '');
   }
 
   async requestReply(params: {
     object: KeepsakeObject;
     messages: ConversationMessage[];
-    memoryState: ConversationMemoryState;
   }): Promise<StructuredConversationResponse> {
-    const userTranscript = params.messages
-      .filter((m) => m.sender === 'person')
-      .map((m) => m.text)
-      .join(' ');
-
     const raw = await this.postJson<unknown>('/reply', {
       object: this.buildInterviewObjectPayload(params.object),
       messages: params.messages,
-      memoryState: params.memoryState,
       language: 'en',
     });
-
-    const validated = withPhotoSources(
-      raw,
-      userTranscript,
-      params.object.name,
-      usablePhotoObservations(params.object.photoObservations)
-    );
-    if (!validated) {
-      throw new Error('Invalid reply response from AI backend');
-    }
-    return validated;
+    return this.readReply(raw, params.object, ownerTextOf(params.messages));
   }
 
-  async requestFactExtraction(params: {
-    object: KeepsakeObject;
-    messages: ConversationMessage[];
-  }): Promise<ConfirmedMemoryRecord> {
-    const userMessageEvidence = buildUserMessageEvidence(params.messages);
-    const raw = await this.postJson<unknown>('/story/extract', {
-      object: this.buildObjectPayload(params.object),
-      messages: params.messages,
+  private readReply(
+    raw: unknown,
+    object: KeepsakeObject,
+    ownerText: string
+  ): StructuredConversationResponse {
+    throwIfFallback(raw);
+    const checked = checkInterviewReply(raw, {
+      ownerText,
+      objectName: object.name,
+      ownerNote: object.userDescription,
+      photoObservations: usablePhotoObservations(object.photoObservations),
     });
-    const validated = validateConfirmedMemoryRecord(raw, userMessageEvidence);
-    if (!validated) {
-      throw new Error('Invalid Stage A memory extraction response');
-    }
-    return validated;
+    if ('problems' in checked) throw new NoUsableAnswerError();
+    return checked.value;
   }
 
-  async requestStorySynthesis(params: {
+  /** Sends the owner's messages only. What the object said is not a source for the story. */
+  async requestStory(params: {
     object: KeepsakeObject;
     messages: ConversationMessage[];
-    memoryRecord: ConfirmedMemoryRecord;
-  }): Promise<Omit<KeepsakeStory, 'id' | 'createdAt' | 'updatedAt'>> {
+  }): Promise<StructuredStorySynthesisOutput> {
+    const { object } = params;
+    const messages = params.messages.filter((m) => m.sender === 'person');
     const raw = await this.postJson<unknown>('/story/synthesize', {
-      object: this.buildObjectPayload(params.object),
-      memoryRecord: params.memoryRecord,
+      object: this.buildObjectPayload(object),
+      messages,
     });
-    const validated = validateStorySynthesisOutput(raw, params.memoryRecord);
-    if (!validated) {
-      throw new Error('Invalid Stage B story synthesis response');
-    }
-
-    // Independent client-side check: never show a story with unsourced specifics.
-    const verification = verifyStoryAgainstRecord(validated, params.memoryRecord, params.object.name, {
-      extraUserText: params.object.userDescription,
+    throwIfFallback(raw);
+    const checked = checkStory(raw, {
+      messages,
+      objectName: object.name,
+      ownerNote: object.userDescription,
     });
-    if (!verification.passed) {
-      throw new Error('Stage B story failed evidence verification');
-    }
-    // A photo detail in the prose would read as the owner's own words.
-    if (
-      findPhotoDetailInStoryText(
-        validated,
-        params.memoryRecord,
-        params.object.photoObservations,
-        `${params.object.name} ${params.object.userDescription ?? ''}`
-      )
-    ) {
-      throw new Error('Stage B story presents a photo detail as the owner\'s words');
-    }
-
-    return {
-      objectId: params.object.id,
-      objectName: params.object.name,
-      imageUrl: params.object.imageUrl,
-      title: validated.title,
-      introduction: validated.introduction,
-      body: validated.body,
-      people: validated.people,
-      places: validated.places,
-      conversation: params.messages,
-      engineMode: 'live-llm',
-      memoryRecord: params.memoryRecord,
-      verification,
-    };
+    if ('problems' in checked) throw new NoUsableAnswerError();
+    return checked.value;
   }
 }
 
 /**
  * Dual-mode orchestrator:
  * - Uses Real AI mode when a backend API base URL is configured.
- * - Automatically falls back to ContextualSimulatedEngine on timeout, network failure,
- *   or malformed model output without interrupting the user or falsely claiming live AI.
+ * - When the AI gives no usable answer, asks a standard question or shows the owner's own
+ *   sentences; when the backend cannot be reached, ContextualSimulatedEngine replies.
+ *   Both are labelled as not written by AI, and the next request goes to the AI again.
  */
 export class ResilientStoryEngine implements StoryEngineProvider {
   readonly providerLabel: string;
@@ -379,9 +334,18 @@ export class ResilientStoryEngine implements StoryEngineProvider {
       const data = await this.backendAdapter.requestOpening(object);
       return { data, activeMode: 'live-llm' };
     } catch (err) {
+      if (err instanceof NoUsableAnswerError) return this.standardReply(STANDARD_OPENING);
       const fallback = await this.fallbackSimulator.getOpeningGreeting(object);
       return { data: fallback.data, ...this.labelSimulated(err) };
     }
+  }
+
+  private standardReply(reply: string): EngineActionResult<StructuredConversationResponse> {
+    return {
+      data: { reply },
+      activeMode: 'fallback-simulation',
+      fallbackNotice: STANDARD_QUESTION_NOTICE,
+    };
   }
 
   async generateNextReply(params: {
@@ -389,45 +353,21 @@ export class ResilientStoryEngine implements StoryEngineProvider {
     messages: ConversationMessage[];
     memoryState?: ConversationMemoryState;
   }): Promise<EngineActionResult<StructuredConversationResponse>> {
-    const memoryState =
-      params.memoryState ?? buildConversationMemoryState(params.messages);
-
     if (!this.backendAdapter) {
-      return this.fallbackSimulator.generateNextReply({
-        ...params,
-        memoryState,
-      });
+      return this.fallbackSimulator.generateNextReply(params);
     }
 
     try {
       const data = await this.backendAdapter.requestReply({
         object: params.object,
         messages: params.messages,
-        memoryState,
       });
       return { data, activeMode: 'live-llm' };
     } catch (err) {
-      const fallback = await this.fallbackSimulator.generateNextReply({
-        ...params,
-        memoryState,
-      });
-      return { data: fallback.data, ...this.labelSimulated(err) };
-    }
-  }
-
-  async extractConfirmedMemory(params: {
-    object: KeepsakeObject;
-    messages: ConversationMessage[];
-  }): Promise<EngineActionResult<ConfirmedMemoryRecord>> {
-    if (!this.backendAdapter) {
-      return this.fallbackSimulator.extractConfirmedMemory(params);
-    }
-
-    try {
-      const data = await this.backendAdapter.requestFactExtraction(params);
-      return { data, activeMode: 'live-llm' };
-    } catch (err) {
-      const fallback = await this.fallbackSimulator.extractConfirmedMemory(params);
+      if (err instanceof NoUsableAnswerError) {
+        return this.standardReply(standardQuestion(params.messages));
+      }
+      const fallback = await this.fallbackSimulator.generateNextReply(params);
       return { data: fallback.data, ...this.labelSimulated(err) };
     }
   }
@@ -470,29 +410,46 @@ export class ResilientStoryEngine implements StoryEngineProvider {
       return this.fallbackSimulator.synthesizeStory(params);
     }
 
+    // Only what the owner said, and only what they kept: both for the card and for people
+    // and places.
+    const { object } = params;
+    const memoryRecord = extractConfirmedMemoryRecord(params.messages);
+    const base = {
+      objectId: object.id,
+      objectName: object.name,
+      imageUrl: object.imageUrl,
+      conversation: params.messages,
+      memoryRecord,
+    };
     try {
-      // Stage A: Extract strictly confirmed, traceable facts
-      const memoryRecord = await this.backendAdapter.requestFactExtraction({
-        object: params.object,
-        messages: params.messages,
-      });
-      // Stage B: Generate readable narrative grounded solely in Stage A facts
-      const story = await this.backendAdapter.requestStorySynthesis({
-        object: params.object,
-        messages: params.messages,
-        memoryRecord,
-      });
-      return { data: story, activeMode: 'live-llm' };
+      const story = await this.backendAdapter.requestStory(params);
+      // The model never saw the photo details, but in the prose one would read as the
+      // owner's own words.
+      const ownerText = `${object.name} ${object.userDescription ?? ''}`;
+      if (findPhotoDetailInStoryText(story, memoryRecord, object.photoObservations, ownerText)) {
+        throw new NoUsableAnswerError();
+      }
+      return { data: { ...base, ...story, engineMode: 'live-llm' }, activeMode: 'live-llm' };
     } catch (err) {
       const label = this.labelSimulated(err);
-      const localRecord = extractConfirmedMemoryRecord(params.messages);
-      const fallbackStory = synthesizeGroundedStoryFromRecord(
-        params.object,
-        params.messages,
-        localRecord,
-        label.activeMode === 'contextual-simulation' ? label.activeMode : 'fallback-simulation'
-      );
-      return { data: fallbackStory, ...label };
+      if (label.activeMode === 'contextual-simulation') {
+        const data = synthesizeGroundedStoryFromRecord(
+          object,
+          params.messages,
+          memoryRecord,
+          label.activeMode
+        );
+        return { data, ...label };
+      }
+      return {
+        data: {
+          ...base,
+          ...ownSentencesStory(object.name, params.messages),
+          engineMode: 'fallback-simulation',
+        },
+        activeMode: 'fallback-simulation',
+        fallbackNotice: OWN_SENTENCES_NOTICE,
+      };
     }
   }
 }

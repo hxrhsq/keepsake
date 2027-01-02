@@ -20,9 +20,6 @@ import { PHOTO_DETAILS_SCHEMA, type JsonSchema } from './responseSchemas';
 export const DEFAULT_GEMINI_MODEL_ID = 'gemini-3.6-flash';
 const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
 
-/** Two calls, the most any text route makes, must fit the browser's 15 second limit. */
-export const GEMINI_TEXT_TIMEOUT_MS = 7_000;
-
 /**
  * maxOutputTokens counts thinking as well as the answer, and thinking cannot be turned
  * off on this model, so it gets room of its own on top of the answer's limit:
@@ -60,7 +57,6 @@ export interface GeminiClientOptions {
   apiKey: string;
   modelId?: string;
   fetchImpl?: typeof fetch;
-  textTimeoutMs?: number;
 }
 
 function reasonForStatus(status: number): ModelFailureReason {
@@ -98,7 +94,6 @@ export function createGeminiClient(options: GeminiClientOptions): ModelClient {
   const { apiKey } = options;
   const modelId = options.modelId || DEFAULT_GEMINI_MODEL_ID;
   const fetchImpl = options.fetchImpl ?? fetch;
-  const textTimeoutMs = options.textTimeoutMs ?? GEMINI_TEXT_TIMEOUT_MS;
 
   const generate = async (params: {
     system: string;
@@ -169,7 +164,7 @@ export function createGeminiClient(options: GeminiClientOptions): ModelClient {
         })),
         maxAnswerTokens: input.maxTokens,
         schema: input.responseSchema,
-        signal: AbortSignal.timeout(textTimeoutMs),
+        signal: AbortSignal.timeout(input.timeoutMs),
       }),
     vision: {
       describePhoto: (input: PhotoVisionInput) =>

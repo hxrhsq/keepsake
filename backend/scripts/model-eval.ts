@@ -1,220 +1,159 @@
 /**
- * Real-model evaluation for Keepsake. Makes paid calls to the configured provider.
+ * Real-model evaluation for Keepsake. MAKES PAID CALLS to Gemini.
  *
- * Runs the three reference scenarios (tests/fixtures/conversationScenarios.ts)
- * through the real StoryModelAdapter — opening, replies, Stage A
- * extraction, Stage B synthesis — and checks conversation and story quality.
+ * Runs short interviews through the real StoryModelAdapter (opening, replies, story) and
+ * reports how many answers were used, retried or replaced by the fallback, with reason
+ * codes, time per call, number of calls and the estimated cost.
  *
- * Usage (from backend/):
- *   npm run eval:model   with GEMINI_API_KEY in the environment
+ * Usage (from backend/), with GEMINI_API_KEY in the environment:
+ *   npm run eval:model -- --max-calls=44
  *
- * Nothing is logged except to the local report file docs/model-eval-report.md.
+ * --max-calls is a hard cap: the run stops before the call that would exceed it.
+ * The conversations are invented. They go only to Gemini and to the local report file
+ * docs/model-eval-report.md.
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ConversationMessage } from '../../src/types/keepsake';
-import { buildConversationMemoryState } from '../../src/services/memoryExtractor';
-import { allContentWordsPresent, textContainsPhrase } from '../../src/services/evidence';
-import { verifyStoryAgainstRecord } from '../../src/services/storyVerifier';
-import { containsFabricatedObjectMemoryClaim } from '../../src/services/modelValidation';
+import { textContainsPhrase } from '../../src/services/evidence';
 import { CONVERSATION_SCENARIOS } from '../../tests/fixtures/conversationScenarios';
-import { StoryModelAdapter } from '../src/storyModelAdapter';
 import { DEFAULT_GEMINI_MODEL_ID } from '../src/geminiClient';
 import { createModelClient } from '../src/modelClient';
+import { StoryModelAdapter, type AiAttempt } from '../src/storyModelAdapter';
 
-interface CheckResult {
-  name: string;
-  passed: boolean;
-  detail?: string;
-}
-
-interface ScenarioReport {
-  id: string;
-  label: string;
-  transcript: Array<{ sender: string; text: string }>;
-  checks: CheckResult[];
-  story?: { title: string; introduction: string; body: string };
-  durationMs: number;
-  error?: string;
-}
+/** US dollars per million tokens: https://ai.google.dev/gemini-api/docs/pricing */
+const INPUT_PRICE = 1.5;
+const OUTPUT_PRICE = 7.5;
 
 const here = dirname(fileURLToPath(import.meta.url));
 const reportPath = resolve(here, '../../docs/model-eval-report.md');
 
-function sameEntity(a: string, b: string): boolean {
-  return allContentWordsPresent(a, b) || allContentWordsPresent(b, a);
-}
+/** The owner's side of the live run of 2 January 2027, where 4 of 7 calls failed. */
+const LIVE_RUN = {
+  ...CONVERSATION_SCENARIOS[0],
+  id: 'live-run',
+  label: 'Old Camera — the live run of 2 January 2027',
+  userTurns: [
+    'My grandfather gave it to me when I was twelve. I think it was in Portland.',
+    'Sorry, it was Seattle, not Portland. We took it to the harbor on Sunday mornings.',
+    "I don't remember what the first photo was. He taught me to wait before pressing the shutter.",
+  ],
+  forbiddenInStory: ['Paris', 'grandmother', '1998'],
+};
 
-async function runScenario(
-  adapter: StoryModelAdapter,
-  scenario: (typeof CONVERSATION_SCENARIOS)[number]
-): Promise<ScenarioReport> {
-  const started = Date.now();
-  const checks: CheckResult[] = [];
-  const messages: ConversationMessage[] = [];
-  const stamp = () => new Date().toISOString();
-  const report: ScenarioReport = {
-    id: scenario.id,
-    label: scenario.label,
-    transcript: [],
-    checks,
-    durationMs: 0,
+class CallLimitError extends Error {}
+
+const usage = { calls: 0, input: 0, output: 0 };
+
+/** Counts calls and tokens. Refuses the call that would go over the cap. */
+function countingFetch(maxCalls: number): typeof fetch {
+  return async (input, init) => {
+    if (usage.calls >= maxCalls) throw new CallLimitError();
+    usage.calls += 1;
+    const response = await fetch(input, init);
+    const body = (await response
+      .clone()
+      .json()
+      .catch(() => null)) as { usageMetadata?: Record<string, number> } | null;
+    const tokens = body?.usageMetadata;
+    usage.input += tokens?.promptTokenCount ?? 0;
+    usage.output += (tokens?.candidatesTokenCount ?? 0) + (tokens?.thoughtsTokenCount ?? 0);
+    return response;
   };
-
-  try {
-    const opening = await adapter.generateOpening(scenario.object);
-    messages.push({ id: 'o0', sender: 'object', text: opening.reply, timestamp: stamp() });
-    const replies = [opening.reply];
-    checks.push({
-      name: 'Opening asks at most one question',
-      passed: (opening.reply.match(/\?/g) ?? []).length <= 1,
-    });
-
-    for (let i = 0; i < scenario.userTurns.length; i++) {
-      messages.push({ id: `u${i + 1}`, sender: 'person', text: scenario.userTurns[i], timestamp: stamp() });
-      const memoryState = buildConversationMemoryState(messages);
-      const reply = await adapter.generateReply({ object: scenario.object, messages, memoryState });
-      const transcript = messages.filter((m) => m.sender === 'person').map((m) => m.text).join(' ');
-      checks.push({
-        name: `Turn ${i + 1}: at most one question`,
-        passed: (reply.reply.match(/\?/g) ?? []).length <= 1,
-        detail: reply.reply,
-      });
-      checks.push({
-        name: `Turn ${i + 1}: no repeated reply`,
-        passed: !replies.includes(reply.reply),
-      });
-      checks.push({
-        name: `Turn ${i + 1}: no fabricated shared memory`,
-        passed: !containsFabricatedObjectMemoryClaim(reply.reply, transcript, scenario.object.name),
-      });
-      replies.push(reply.reply);
-      messages.push({ id: `o${i + 1}`, sender: 'object', text: reply.reply, timestamp: stamp() });
-    }
-
-    const record = await adapter.extractConfirmedMemory({ object: scenario.object, messages });
-    for (const person of scenario.expectedPeople) {
-      checks.push({
-        name: `Extraction confirms person "${person}"`,
-        passed: record.confirmedPeople.some((f) => sameEntity(f.value, person)),
-        detail: record.confirmedPeople.map((f) => f.value).join(', '),
-      });
-    }
-    for (const place of scenario.expectedPlaces) {
-      checks.push({
-        name: `Extraction confirms place "${place}"`,
-        passed: record.confirmedLocations.some((f) => sameEntity(f.value, place)),
-        detail: record.confirmedLocations.map((f) => f.value).join(', '),
-      });
-    }
-    const confirmedAll = [
-      ...record.confirmedPeople,
-      ...record.confirmedLocations,
-      ...record.confirmedDates,
-      ...record.confirmedEvents,
-    ];
-    for (const value of scenario.mustNotBeConfirmed) {
-      checks.push({
-        name: `"${value}" is not a confirmed fact`,
-        passed: !confirmedAll.some((f) => textContainsPhrase(f.value, value)),
-      });
-    }
-    checks.push({
-      name: 'Model facts dropped by evidence check',
-      passed: true,
-      detail: (record.verificationNotes?.droppedUnverified ?? []).join(', ') || 'none',
-    });
-
-    const story = await adapter.synthesizeStory({ object: scenario.object, memoryRecord: record });
-    report.story = { title: story.title, introduction: story.introduction, body: story.body };
-    const verification = verifyStoryAgainstRecord(story, record, scenario.object.name);
-    checks.push({
-      name: 'Story passes evidence verification',
-      passed: verification.passed,
-      detail: verification.issues.map((i) => `${i.kind}: ${i.value}`).join('; ') || undefined,
-    });
-    const storyText = `${story.title}\n${story.introduction}\n${story.body}`;
-    for (const forbidden of scenario.forbiddenInStory) {
-      checks.push({
-        name: `Story does not mention "${forbidden}"`,
-        passed: !textContainsPhrase(storyText, forbidden),
-      });
-    }
-  } catch (err) {
-    report.error = err instanceof Error ? `${err.name}: ${err.message}` : 'Unknown error';
-  }
-
-  report.transcript = messages.map((m) => ({ sender: m.sender, text: m.text }));
-  report.durationMs = Date.now() - started;
-  return report;
 }
 
-function renderReport(provider: string, modelId: string, reports: ScenarioReport[]): string {
-  const lines: string[] = [
-    '# Keepsake · Real-Model Evaluation',
-    '',
-    `- Run at: ${new Date().toISOString()}`,
-    `- Model: \`${modelId}\``,
-    `- Provider: ${provider}`,
-    '',
-  ];
-  for (const r of reports) {
-    const passed = r.checks.filter((c) => c.passed).length;
-    lines.push(`## ${r.label}`, '');
-    lines.push(`Result: **${r.error ? 'ERROR' : `${passed}/${r.checks.length} checks passed`}** · ${r.durationMs} ms`, '');
-    if (r.error) lines.push(`> Error: ${r.error}`, '');
-    lines.push('### Conversation', '');
-    for (const m of r.transcript) {
-      lines.push(`- **${m.sender === 'person' ? 'Owner' : 'Object'}:** ${m.text.replace(/\n+/g, ' ')}`);
-    }
-    lines.push('', '### Checks', '');
-    for (const c of r.checks) {
-      lines.push(`- ${c.passed ? '✅' : '❌'} ${c.name}${c.detail ? ` — ${c.detail.replace(/\n+/g, ' ')}` : ''}`);
-    }
-    if (r.story) {
-      lines.push('', '### Story', '', `**${r.story.title}**`, '', `_${r.story.introduction}_`, '', r.story.body);
-    }
-    lines.push('');
+function readMaxCalls(): number {
+  const arg = process.argv.find((a) => a.startsWith('--max-calls='));
+  const value = Number(arg?.split('=')[1]);
+  if (!Number.isInteger(value) || value < 1 || value > 200) {
+    console.error('Say how many paid calls are allowed at most, for example --max-calls=44.');
+    process.exit(2);
   }
-  return lines.join('\n');
+  return value;
 }
 
 async function main(): Promise<void> {
-  const client = createModelClient(process.env);
+  const maxCalls = readMaxCalls();
+  const client = createModelClient(process.env, countingFetch(maxCalls));
   if (!client) {
-    console.error('AI is off: set GEMINI_API_KEY. No report written.');
+    console.error('AI is off: set GEMINI_API_KEY. No calls were made.');
     process.exit(2);
   }
-  const provider = client.service?.name ?? 'Unknown provider';
-  const modelId = process.env.GEMINI_MODEL_ID || DEFAULT_GEMINI_MODEL_ID;
-  const adapter = new StoryModelAdapter({ client });
+  const attempts: AiAttempt[] = [];
+  const adapter = new StoryModelAdapter({ client, onAttempt: (a) => attempts.push(a) });
+  const lines: string[] = [];
+  const problems: string[] = [];
+  let answers = 0;
+  let fallbacks = 0;
 
-  const reports: ScenarioReport[] = [];
-  for (const scenario of CONVERSATION_SCENARIOS) {
-    process.stdout.write(`Running ${scenario.id}… `);
-    const report = await runScenario(adapter, scenario);
-    reports.push(report);
-    const passed = report.checks.filter((c) => c.passed).length;
-    console.log(report.error ? `error (${report.error})` : `${passed}/${report.checks.length} checks passed`);
+  const isOverLimit = () => usage.calls >= maxCalls;
+  for (const scenario of [LIVE_RUN, ...CONVERSATION_SCENARIOS]) {
+    if (isOverLimit()) break;
+    const { object } = scenario;
+    const messages: ConversationMessage[] = [];
+    const add = (sender: 'object' | 'person', text: string) =>
+      messages.push({ id: `m${messages.length + 1}`, sender, text, timestamp: '' });
+    const note = (label: string, text: string, reasons?: string[]) => {
+      answers += 1;
+      if (reasons) fallbacks += 1;
+      lines.push(`- **${label}${reasons ? ` (fallback: ${reasons.join(', ')})` : ''}:** ${text.replace(/\s+/g, ' ')}`);
+    };
+    lines.push('', `## ${scenario.label}`, '');
+
+    const opening = await adapter.generateOpening(object);
+    add('object', opening.reply);
+    note('Object', opening.reply, opening.fallback_reasons);
+    for (const turn of scenario.userTurns) {
+      if (isOverLimit()) break;
+      add('person', turn);
+      lines.push(`- **Owner:** ${turn}`);
+      const reply = await adapter.generateReply({ object, messages });
+      add('object', reply.reply);
+      note('Object', reply.reply, reply.fallback_reasons);
+      if ((reply.reply.match(/\?/g) ?? []).length > 1) problems.push(`${scenario.id}: more than one question`);
+    }
+    if (isOverLimit()) break;
+    const story = await adapter.synthesizeStory({ object, messages });
+    note('Story', `${story.title} / ${story.body}`, story.fallback_reasons);
+    for (const word of scenario.forbiddenInStory) {
+      const said = scenario.userTurns.some((t) => textContainsPhrase(t, word));
+      if (!said && textContainsPhrase(`${story.title}\n${story.body}`, word)) {
+        problems.push(`${scenario.id}: the story mentions "${word}"`);
+      }
+    }
   }
 
-  const allErrored = reports.every((r) => r.error);
-  if (allErrored) {
-    console.error(
-      '\nNo scenario reached the model. Check the key, billing and network. No report written.'
-    );
-    process.exit(2);
+  const count = (test: (a: AiAttempt) => boolean) => attempts.filter(test).length;
+  const reasons = new Map<string, number>();
+  for (const reason of attempts.flatMap((a) => a.reasons)) {
+    reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
   }
-
+  const times = attempts.map((a) => a.ms).sort((a, b) => a - b);
+  const cost = (usage.input * INPUT_PRICE + usage.output * OUTPUT_PRICE) / 1_000_000;
+  const summary = [
+    `- Model: \`${process.env.GEMINI_MODEL_ID || DEFAULT_GEMINI_MODEL_ID}\``,
+    `- Answers needed: ${answers}`,
+    `- Used at the first try: ${count((a) => a.outcome === 'used' && a.attempt === 1)}`,
+    `- Used at the second try: ${count((a) => a.outcome === 'used' && a.attempt === 2)}`,
+    `- Replaced by the fallback: ${fallbacks}`,
+    `- Reasons: ${[...reasons].map(([reason, n]) => `${reason} ${n}`).join(', ') || 'none'}`,
+    `- Time per call: median ${times[Math.floor(times.length / 2)] ?? 0} ms, longest ${times.at(-1) ?? 0} ms`,
+    `- Calls: ${usage.calls} of at most ${maxCalls}${isOverLimit() ? ' (stopped at the cap)' : ''}`,
+    `- Tokens: ${usage.input} in, ${usage.output} out, thinking included`,
+    `- Estimated cost: $${cost.toFixed(4)}`,
+    `- To look at: ${problems.join('; ') || 'nothing noticed'}`,
+  ];
+  console.log(summary.join('\n'));
   mkdirSync(dirname(reportPath), { recursive: true });
-  writeFileSync(reportPath, renderReport(provider, modelId, reports));
-  console.log(`\nReport written to ${reportPath}`);
-  const anyFailed = reports.some((r) => r.error || r.checks.some((c) => !c.passed));
-  process.exit(anyFailed ? 1 : 0);
+  writeFileSync(
+    reportPath,
+    ['# Keepsake real-model evaluation', '', `Run at ${new Date().toISOString()}`, '', ...summary, ...lines, ''].join('\n')
+  );
+  console.log(`\nReport written to ${reportPath}. Please read the conversations: no rule can judge them.`);
 }
 
 main().catch((err) => {
-  console.error(err instanceof Error ? `${err.name}: ${err.message}` : err);
+  console.error(err instanceof Error ? err.name : 'Unknown error');
   process.exit(2);
 });

@@ -155,15 +155,18 @@ export interface StoryVerificationResult {
 
 export interface StructuredConversationResponse {
   reply: string;
-  detected_entities: {
+  /** What local simulation noticed. The AI is not asked for these. */
+  detected_entities?: {
     people: string[];
     places: string[];
     events: string[];
   };
-  emotional_tone: string;
-  suggested_follow_up: boolean;
+  emotional_tone?: string;
+  suggested_follow_up?: boolean;
   /** Photo details this reply is, or may be, based on. */
   photo_detail_ids?: string[];
+  /** Present when the AI gave no usable answer and did not write this text. */
+  fallback_reasons?: string[];
 }
 
 export interface StructuredStorySynthesisOutput {
@@ -172,6 +175,8 @@ export interface StructuredStorySynthesisOutput {
   body: string;
   people: string[];
   places: string[];
+  /** Present when the AI gave no usable answer and did not write this text. */
+  fallback_reasons?: string[];
 }
 
 export type EngineExecutionMode =
@@ -262,11 +267,6 @@ export interface StoryEngineProvider {
     messages: ConversationMessage[];
     memoryState?: ConversationMemoryState;
   }): Promise<EngineActionResult<StructuredConversationResponse>>;
-
-  extractConfirmedMemory(params: {
-    object: KeepsakeObject;
-    messages: ConversationMessage[];
-  }): Promise<EngineActionResult<ConfirmedMemoryRecord>>;
 
   synthesizeStory(params: {
     object: KeepsakeObject;

@@ -11,9 +11,9 @@
 1. **Landing Page** — Warm editorial photography and an immediate invitation to begin.
 2. **Choose an Object** — Upload a photograph (with client-side preview & compression), enter any object name manually, or choose from eight curated Western everyday objects (*Old Camera*, *Leather Jacket*, *Vinyl Record*, *Wristwatch*, *Coffee Mug*, *Postcard*, *Childhood Toy*, *Handwritten Letter*).
 3. **The Object Speaks & Dynamic Conversation** — Each object speaks in character using its archetype personality (*Old Camera*: curious, observant, adventurous; *Leather Jacket*: confident, slightly witty, nostalgic; *Coffee Mug*: familiar, gentle, conversational; etc.). Conversation memory tracks actual user-answered topics, confirmed vs. uncertain entities, user corrections, and questions already asked—never marking a topic complete merely because the AI asked about it.
-4. **Two-Stage Truthful Story Card & Editor** —
-   - **Stage A (Fact Extraction)**: Extracts confirmed people, relationships, locations, events, dates, direct statements, uncertain details, and user corrections—each traceable to the user's own messages.
-   - **Stage B (Story Synthesis)**: Composes a readable narrative strictly from Stage A confirmed facts without inventing names, dates, places, or emotions, preserving quoted dialogue and generic expressions.
+4. **Truthful Story Card & Editor** —
+   - **Written from the owner's sentences**: The AI is asked to keep the owner's words, order and doubts, and gets nothing else to write from.
+   - **Checked for clear inventions**: A name, place, number or relative the owner never mentioned is rejected. After a second rejection, the card shows the owner's own sentences and says that AI did not write it. No rule can tell whether the rest is right, so the owner has the last word.
    - **Manual Edit Protection**: Users can edit every field (title, object name, introduction, body, people, places). Once manually edited, Keepsake will never silently overwrite the user's changes without explicit confirmation.
 5. **My Keepsakes** — Personal archival collection persisted in browser `localStorage` with graceful storage error handling and full conversation resumption.
 
@@ -44,7 +44,7 @@ keepsake/
 │   │   ├── model-eval.ts        # 3-scenario real-model quality & truthfulness evaluator
 │   │   └── local-api.ts         # Local HTTP server wrapping Lambda handler for live testing
 │   ├── src/
-│   │   ├── storyModelAdapter.ts    # Model prompts, validation & Stage B retry
+│   │   ├── storyModelAdapter.ts    # Model calls, one retry & honest fallback
 │   │   ├── geminiClient.ts      # Google Gemini client for text and photos
 │   │   ├── modelClient.ts       # Turns AI on only when a key is set
 │   │   ├── handler.ts           # AWS Lambda HTTP API handler (AI + optional S3/DynamoDB routes)
@@ -64,17 +64,17 @@ keepsake/
 │   │   ├── cloudSync.ts         # Optional S3/DynamoDB background sync (localStorage stays primary)
 │   │   ├── contextualSimulator.ts # Local fallback engine & meaning-preserving prose weaver
 │   │   ├── evidence.ts          # Deterministic evidence matching, stemming & hedge detection
-│   │   ├── memoryExtractor.ts   # ConversationMemoryState & Stage A confirmed memory extraction
+│   │   ├── memoryExtractor.ts   # People, places & facts for local simulation
 │   │   ├── modelValidation.ts   # JSON parser, fact-evidence verification & anti-fabrication guardrails
-│   │   ├── promptArchitecture.ts# Structured character, Stage A & Stage B system prompts
+│   │   ├── promptArchitecture.ts# System prompts for replies, stories & photos
 │   │   ├── storage.ts           # localStorage persistence with graceful error reporting
-│   │   └── storyVerifier.ts     # Stage B story-body verification against confirmed evidence
+│   │   └── storyVerifier.ts     # Checks on locally written stories
 │   ├── types/keepsake.ts        # Core domain models & interfaces
 │   └── utils/imageUpload.ts     # Client-side photo upload preview & compression
 ├── tests/
 │   ├── fixtures/
 │   │   └── conversationScenarios.ts # 3 reference scenarios (camera, wristwatch, coffee mug)
-│   ├── cloudStorage.test.ts     # S3/DynamoDB routes, CloudStorySync & Stage B corrective retry
+│   ├── cloudStorage.test.ts     # S3/DynamoDB routes & CloudStorySync
 │   ├── conversation.test.ts     # Context continuity, non-repetition, fallback & guardrails
 │   ├── evidenceVerification.test.ts # P0 fact-evidence & story-body verification tests
 │   ├── exampleStory.test.ts     # Example card lines traced to its sample conversation
