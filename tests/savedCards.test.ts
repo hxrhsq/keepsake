@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { validateStorySaveRequest } from '../backend/src/validation';
 import { BeforeWeWritePage } from '../src/components/BeforeWeWritePage';
 import { StoryCardPage } from '../src/components/StoryCardPage';
+import { UnsavedChangesDialog } from '../src/components/UnsavedChangesDialog';
+import { EXAMPLE_STORY } from '../src/data/exampleStory';
 import { SAMPLE_OBJECTS } from '../src/data/sampleObjects';
 import { ResilientStoryEngine } from '../src/services/aiEngine';
 import {
@@ -17,12 +19,13 @@ import { checkStory } from '../src/services/modelValidation';
 import { closestStatement, listOwnerStatements, rewordStatement } from '../src/services/ownerWords';
 import {
   deleteStoryFromCollection,
-  hasUnsavedChanges,
   loadSavedStories,
+  pendingDeletes,
   upsertStoryInCollection,
 } from '../src/services/storage';
 import { createStorySyncQueue, mergeCloudList, mergeSyncFields } from '../src/services/storySyncQueue';
 import { traceStory } from '../src/services/storyTrace';
+import { findUnsavedWork } from '../src/services/unsavedWork';
 import type { ConversationMessage, KeepsakeObject, KeepsakeStory, OwnerChoice } from '../src/types/keepsake';
 
 const CAMERA = { ...SAMPLE_OBJECTS[0], name: 'Camera' };
@@ -165,11 +168,11 @@ describe('My Keepsakes', () => {
     const messages = answers('I bought it in Paris. I took it home.');
     const first = await write(messages);
     const saved = upsertStoryInCollection([], first).stories;
-    expect(hasUnsavedChanges(first, saved)).toBe(false);
+    expect(findUnsavedWork(first, messages, saved)).toBeNull();
 
     const again = await write(messages, settle(messages, { 'I bought it in Paris.': null }), saved[0]);
-    expect(hasUnsavedChanges(again, saved)).toBe(true);
-    expect(hasUnsavedChanges(again, upsertStoryInCollection(saved, again).stories)).toBe(false);
+    expect(findUnsavedWork(again, messages, saved)).toBe('changes');
+    expect(findUnsavedWork(again, messages, upsertStoryInCollection(saved, again).stories)).toBeNull();
 
     const render = (unsaved: boolean) =>
       renderToStaticMarkup(
@@ -184,13 +187,44 @@ describe('My Keepsakes', () => {
     expect(render(false)).toContain('In My Keepsakes');
   });
 
-  it('does not ask after a reload, a sync or a renewed photo link, nor for a card never saved', () => {
+  it('does not ask after a reload, a sync or a renewed photo link', () => {
     upsertStoryInCollection([], story('a', 'Text.', { hasManualEdits: undefined, imageUrl: 'https://old' }));
     const saved = loadSavedStories();
-    expect(hasUnsavedChanges(saved[0], mergeSyncFields(saved, 'a', { cloudSyncedAt: 't', cloudImageKey: 'k' })!)).toBe(false);
-    expect(hasUnsavedChanges(saved[0], [{ ...saved[0], imageUrl: 'https://new' }])).toBe(false);
-    expect(hasUnsavedChanges(story('b'), saved)).toBe(false);
-    expect(hasUnsavedChanges(null, saved)).toBe(false);
+    const synced = mergeSyncFields(saved, 'a', { cloudSyncedAt: 't', cloudImageKey: 'k' })!;
+    expect(findUnsavedWork(saved[0], [], synced)).toBeNull();
+    expect(findUnsavedWork(saved[0], [], [{ ...saved[0], imageUrl: 'https://new' }])).toBeNull();
+  });
+
+  it('asks about a card that was never saved, but not about the untouched example', async () => {
+    const messages = answers('My dad bought you.');
+    expect(findUnsavedWork(await write(messages), messages, [])).toBe('new-card');
+    expect(findUnsavedWork(EXAMPLE_STORY, EXAMPLE_STORY.conversation, [])).toBeNull();
+    expect(findUnsavedWork({ ...EXAMPLE_STORY, title: 'Mine' }, EXAMPLE_STORY.conversation, [])).toBe('new-card');
+  });
+
+  it('asks about answers that are in no card, from the first answer on', async () => {
+    const question = answers();
+    const messages = answers('My dad bought you.');
+    expect(findUnsavedWork(null, [], [])).toBeNull();
+    expect(findUnsavedWork(null, question, [])).toBeNull();
+    expect(findUnsavedWork(null, messages, [])).toBe('answers');
+
+    // The same for an answer given after the card was saved.
+    const saved = upsertStoryInCollection([], await write(messages)).stories;
+    expect(findUnsavedWork(saved[0], messages, saved)).toBeNull();
+    expect(findUnsavedWork(saved[0], answers('My dad bought you.', 'In Ohio.'), saved)).toBe('answers');
+  });
+
+  it('offers to save a card, and says what is lost', () => {
+    const render = (work: 'changes' | 'new-card' | 'answers') =>
+      renderToStaticMarkup(
+        createElement(UnsavedChangesDialog, { work, onSave: () => {}, onLeave: () => {}, onStay: () => {} })
+      );
+    expect(render('changes')).toContain('the saved version stays as it was');
+    expect(render('new-card')).toContain('isn’t in My Keepsakes yet');
+    expect(render('new-card')).toContain('unsaved-save-btn');
+    expect(render('answers')).toContain('Your answers aren’t in a card yet. If you leave now, they will be gone.');
+    expect(render('answers')).not.toContain('unsaved-save-btn');
   });
 
   it('keeps every story of this visit when the storage is full (review 15)', () => {
@@ -239,6 +273,71 @@ describe('My Keepsakes', () => {
       await queue.remove('a');
       list.resolve([story('a'), story('b'), story('c')]);
       expect(ids(mergeCloudList(left, await list.promise, queue.isRemoved)!)).toEqual(['b', 'c']);
+    });
+
+    it('a story whose cloud delete failed stays away on the next visit, until the delete works', async () => {
+      let works = false;
+      const deletes: string[] = [];
+      const visit = () =>
+        createStorySyncQueue(
+          {
+            saveStory: async () => ({ synced: true, cloudSyncedAt: 't' }),
+            deleteStory: async (id) => { deletes.push(id); return works; },
+          },
+          () => {},
+          pendingDeletes
+        );
+      const cloud = [story('private', 'A secret.'), story('b')];
+      await visit().remove('private');
+
+      const second = visit();
+      await second.retryDeletes();
+      expect(ids(mergeCloudList([], cloud, second.isRemoved)!)).toEqual(['b']);
+      expect(JSON.stringify([...store.values()])).not.toContain('secret');
+
+      works = true;
+      const third = visit();
+      await third.retryDeletes();
+      expect(deletes).toEqual(['private', 'private', 'private']);
+      expect(pendingDeletes.load()).toEqual([]);
+      // The list may have been requested before the delete worked.
+      expect(ids(mergeCloudList([], cloud, third.isRemoved)!)).toEqual(['b']);
+
+      await visit().retryDeletes();
+      expect(deletes).toHaveLength(3);
+    });
+
+    it('a delete also fails, and is remembered, when the network is down', async () => {
+      const offline = new CloudStorySync({
+        apiBaseUrl: 'https://api.example',
+        clientId: CLIENT_ID,
+        fetchImpl: (async () => { throw new TypeError('offline'); }) as unknown as typeof fetch,
+      });
+      const queue = createStorySyncQueue(offline, () => {}, pendingDeletes);
+      await queue.remove('a');
+      // The client gives up for this visit, so the next delete is not even sent.
+      expect(offline).toMatchObject({ isEnabled: false, isConfigured: true });
+      await queue.remove('b');
+      expect(pendingDeletes.load()).toEqual(['a', 'b']);
+    });
+
+    it('a story saved again is no longer waiting to be deleted', async () => {
+      const queue = createStorySyncQueue(
+        { saveStory: async () => ({ synced: true }), deleteStory: async () => false },
+        () => {},
+        pendingDeletes
+      );
+      await queue.remove('a');
+      await queue.save(story('a'));
+      expect(pendingDeletes.load()).toEqual([]);
+      expect(queue.isRemoved('a')).toBe(false);
+    });
+
+    it('survives damaged or full storage', () => {
+      store.set('keepsake.pending_deletes.v1', '{"a":1}');
+      expect(pendingDeletes.load()).toEqual([]);
+      quota = 0;
+      expect(() => pendingDeletes.add('a')).not.toThrow();
     });
 
     it('a story counts as synced only while the cloud has this version', async () => {

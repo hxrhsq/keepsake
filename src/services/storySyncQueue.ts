@@ -49,6 +49,13 @@ export function mergeSyncFields(
   return stories.map((s) => (s.id === storyId ? { ...s, ...fields } : s));
 }
 
+/** Remembers deletes across visits. See `pendingDeletes` in storage.ts. */
+interface PendingDeletes {
+  load(): string[];
+  add(storyId: string): void;
+  remove(storyId: string): void;
+}
+
 /**
  * Sends one request per story at a time, in order, and skips versions that were
  * replaced while waiting. A slow early save can therefore not overwrite a newer one in
@@ -57,15 +64,18 @@ export function mergeSyncFields(
  */
 export function createStorySyncQueue(
   sync: StorySync,
-  onSynced: (storyId: string, fields: StorySyncFields) => void
+  onSynced: (storyId: string, fields: StorySyncFields) => void,
+  pending: PendingDeletes = { load: () => [], add: () => {}, remove: () => {} }
 ): {
   save: (story: KeepsakeStory) => Promise<void>;
   remove: (storyId: string) => Promise<void>;
-  /** Deleted during this visit. A list requested earlier can still contain it. */
+  /** Tries again what an earlier visit could not delete. */
+  retryDeletes: () => Promise<void>;
+  /** Deleted, now or on an earlier visit. The cloud list can still contain it. */
   isRemoved: (storyId: string) => boolean;
 } {
   const waiting = new Map<string, KeepsakeStory>();
-  const removed = new Set<string>();
+  const removed = new Set<string>(pending.load());
   const imageKeys = new Map<string, string>();
   const tails = new Map<string, Promise<void>>();
 
@@ -75,9 +85,19 @@ export function createStorySyncQueue(
     return tail;
   };
 
+  const remove = (storyId: string): Promise<void> => {
+    waiting.delete(storyId);
+    removed.add(storyId);
+    pending.add(storyId);
+    return enqueue(storyId, async () => {
+      if (await sync.deleteStory(storyId)) pending.remove(storyId);
+    });
+  };
+
   return {
     save(story) {
       removed.delete(story.id);
+      pending.remove(story.id);
       waiting.set(story.id, story);
       return enqueue(story.id, async () => {
         const latest = waiting.get(story.id);
@@ -93,12 +113,9 @@ export function createStorySyncQueue(
         });
       });
     },
-    remove(storyId) {
-      waiting.delete(storyId);
-      removed.add(storyId);
-      return enqueue(storyId, async () => {
-        await sync.deleteStory(storyId);
-      });
+    remove,
+    async retryDeletes() {
+      await Promise.all(pending.load().map(remove));
     },
     isRemoved: (storyId) => removed.has(storyId),
   };
