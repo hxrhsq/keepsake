@@ -22,6 +22,13 @@ import {
 } from '../../src/services/modelValidation';
 import { usablePhotoObservations } from '../../src/services/photoObservations';
 import type { AiServiceInfo } from '../../src/services/aiService';
+import { ModelProviderError } from './modelProviderError';
+import {
+  CONVERSATION_SCHEMA,
+  MEMORY_RECORD_SCHEMA,
+  STORY_SCHEMA,
+  type JsonSchema,
+} from './responseSchemas';
 import {
   describeVerificationIssues,
   verifyStoryAgainstRecord,
@@ -38,12 +45,14 @@ export interface BedrockConverseInput {
     maxTokens: number;
     temperature: number;
   };
+  /** Shape of the expected JSON, for providers that can enforce it. */
+  responseSchema?: JsonSchema;
 }
 
 export type PhotoMimeType = 'image/jpeg' | 'image/png' | 'image/webp';
 
 export interface PhotoVisionInput {
-  /** The configured Bedrock model. Providers with their own vision model ignore it. */
+  /** The configured Bedrock model. Other providers use their own. */
   modelId: string;
   systemPrompt: string;
   userText: string;
@@ -57,12 +66,16 @@ export interface PhotoVisionProvider {
   describePhoto(input: PhotoVisionInput): Promise<string>;
 }
 
-export interface BedrockClientLike {
+/** Shown to users before anything is sent, so it must be who really receives it. */
+export type ModelServiceInfo = Pick<AiServiceInfo, 'name' | 'dataNotice'>;
+
+/** A client that can see photos must say who receives them. */
+export type BedrockClientLike = {
   converse(input: BedrockConverseInput): Promise<string>;
-  /** Shown to users before anything is sent, so it must be who really receives it, and where. */
-  service?: Pick<AiServiceInfo, 'name' | 'location'>;
-  vision?: PhotoVisionProvider;
-}
+} & (
+  | { service: ModelServiceInfo; vision: PhotoVisionProvider }
+  | { service?: ModelServiceInfo; vision?: undefined }
+);
 
 /** The interview waits for this call, so a slow answer is dropped instead of awaited. */
 export const PHOTO_VISION_TIMEOUT_MS = 9_000;
@@ -88,7 +101,7 @@ export async function createDefaultBedrockClient(region?: string): Promise<Bedro
   });
 
   return {
-    async converse(input: BedrockConverseInput): Promise<string> {
+    async converse({ responseSchema: _unused, ...input }: BedrockConverseInput): Promise<string> {
       const response = await client.send(new sdk.ConverseCommand(input));
       const blocks = response.output?.message?.content ?? [];
       return blocks.map((b) => b.text ?? '').join('\n').trim();
@@ -138,7 +151,7 @@ export class BedrockStoryModelAdapter {
   }
 
   get seesPhotos(): boolean {
-    return this.client.vision !== undefined;
+    return Boolean(this.client.vision && this.client.service.name);
   }
 
   get serviceInfo(): AiServiceInfo | null {
@@ -151,7 +164,7 @@ export class BedrockStoryModelAdapter {
     image: PhotoVisionInput['image'];
     timeoutMs?: number;
   }): Promise<PhotoObservation[]> {
-    const vision = this.client.vision;
+    const vision = this.seesPhotos ? this.client.vision : undefined;
     if (!vision) return [];
 
     const controller = new AbortController();
@@ -159,7 +172,7 @@ export class BedrockStoryModelAdapter {
     const timeout = new Promise<never>((_resolve, reject) => {
       timer = setTimeout(() => {
         controller.abort();
-        reject(new Error('Photo analysis timed out.'));
+        reject(new ModelProviderError('timeout'));
       }, params.timeoutMs ?? PHOTO_VISION_TIMEOUT_MS);
     });
     try {
@@ -208,6 +221,7 @@ export class BedrockStoryModelAdapter {
         },
       ],
       inferenceConfig: { maxTokens: 450, temperature: 0.7 },
+      responseSchema: CONVERSATION_SCHEMA,
     });
 
     const validated = validateInterviewReply(raw, '', object.name, details);
@@ -258,6 +272,7 @@ export class BedrockStoryModelAdapter {
       system: [{ text: systemPrompt }],
       messages: bedrockMessages,
       inferenceConfig: { maxTokens: 550, temperature: 0.65 },
+      responseSchema: CONVERSATION_SCHEMA,
     });
 
     const userTranscript = params.messages
@@ -313,6 +328,7 @@ export class BedrockStoryModelAdapter {
         },
       ],
       inferenceConfig: { maxTokens: 900, temperature: 0.1 },
+      responseSchema: MEMORY_RECORD_SCHEMA,
     });
 
     const validated = validateConfirmedMemoryRecord(raw, userMessageEvidence);
@@ -347,6 +363,7 @@ export class BedrockStoryModelAdapter {
           },
         ],
         inferenceConfig: { maxTokens: 900, temperature: attempt === 0 ? 0.3 : 0.1 },
+        responseSchema: STORY_SCHEMA,
       });
 
       const validated = validateStorySynthesisOutput(raw, params.memoryRecord);

@@ -15,6 +15,8 @@ interface ConversationPageProps {
   isLookingAtPhoto: boolean;
   /** Describes who receives the user's answers, or null when nothing leaves the browser. */
   aiRecipient: string | null;
+  /** What the recipient does with the data, or empty when it did not say. */
+  dataNotice: string;
   /** True while the user must first be told who receives the photo. */
   isPhotoNoticeOpen: boolean;
   onAnswerPhotoNotice: (usePhoto: boolean) => void;
@@ -48,6 +50,7 @@ export function ConversationPage({
   isSynthesizing,
   isLookingAtPhoto,
   aiRecipient,
+  dataNotice,
   isPhotoNoticeOpen,
   onAnswerPhotoNotice,
   onReviewPhotoDetail,
@@ -227,7 +230,7 @@ export function ConversationPage({
               <p className="photo-panel-text">
                 This photo will be sent to {aiRecipient}, so the object can ask about marks and
                 materials it sees. The AI is never asked to identify people. Your answers are sent
-                there too.
+                to it too. {dataNotice}
               </p>
               <div className="photo-panel-actions">
                 <button
@@ -329,9 +332,9 @@ export function ConversationPage({
             </div>
           )}
 
-          {aiRecipient && (
+          {aiRecipient && !isPhotoNoticeOpen && (
             <p id="ai-recipient-note" className="ai-disclosure composer-disclosure">
-              Your answers are sent to {aiRecipient}, which writes the replies.
+              Your answers are sent to {aiRecipient}, which writes the replies. {dataNotice}
             </p>
           )}
 
@@ -345,7 +348,7 @@ export function ConversationPage({
             <textarea
               ref={textareaRef}
               id="conversation-reply-input"
-              aria-describedby={aiRecipient ? 'ai-recipient-note' : undefined}
+              aria-describedby={aiRecipient && !isPhotoNoticeOpen ? 'ai-recipient-note' : undefined}
               className="textarea-input"
               rows={2}
               placeholder={

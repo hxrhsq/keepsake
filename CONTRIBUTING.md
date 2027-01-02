@@ -28,9 +28,9 @@ npm --prefix backend run build   # typecheck + bundle Lambda handler
 The app runs in Local Simulation Mode with no configuration. To exercise the
 real backend locally, see `docs/AWS_DEPLOYMENT.md` and
 `backend/scripts/local-api.ts`. The model provider is switchable:
-`MODEL_PROVIDER=bedrock` (Amazon Bedrock via IAM) or
-`MODEL_PROVIDER=bailian` (Alibaba Cloud Bailian / Qwen, needs
-`DASHSCOPE_API_KEY` in your environment).
+`MODEL_PROVIDER=qwen` (the default: Alibaba Cloud Qwen, US (Virginia) only, needs
+the `QWEN_*` variables in `backend/template.yaml`) or `MODEL_PROVIDER=bedrock`
+(Amazon Bedrock via IAM). Without a complete provider setup, AI is off.
 
 ## Pull requests
 

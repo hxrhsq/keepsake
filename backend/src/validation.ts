@@ -220,6 +220,9 @@ export function validateReplyRequest(body: Record<string, unknown>): ValidatedRe
   if (!hasPersonMessage) {
     throw new RequestValidationError('Reply request must include a user message.', 400);
   }
+  if (messages.at(-1)?.sender !== 'person') {
+    throw new RequestValidationError('The last message must be from the user.', 400);
+  }
 
   return {
     object,

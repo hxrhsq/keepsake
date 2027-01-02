@@ -23,7 +23,7 @@
 
 UI components communicate exclusively with [`ResilientStoryEngine`](src/services/aiEngine.ts):
 
-1. **Real AI Mode (`BackendStoryAdapter`)**: Enabled when `VITE_KEEPSAKE_API_BASE_URL` points to your deployed Amazon API Gateway endpoint. Calls the AWS Lambda backend (`backend/src/handler.ts`, `backend/src/bedrockAdapter.ts`), which uses either Alibaba Cloud Qwen or Amazon Bedrock as set by `MODEL_PROVIDER`, validates structured JSON outputs (`src/services/modelValidation.ts`), and enforces anti-fabrication guardrails.
+1. **Real AI Mode (`BackendStoryAdapter`)**: Enabled when `VITE_KEEPSAKE_API_BASE_URL` points to your deployed Amazon API Gateway endpoint. Calls the AWS Lambda backend (`backend/src/handler.ts`, `backend/src/bedrockAdapter.ts`), which uses either Alibaba Cloud Qwen in the US (Virginia) region or Amazon Bedrock as set by `MODEL_PROVIDER`, validates structured JSON outputs (`src/services/modelValidation.ts`), and enforces anti-fabrication guardrails.
 2. **Local Simulation Mode (`ContextualSimulatedEngine`)**: Active automatically when no backend URL is configured, and serves as a seamless fallback on network failure, timeout, or invalid model responses—displaying a calm in-character notice and an unobtrusive mode indicator (`Local simulation` / `Local simulation (fallback)` / `AI mode`).
 
 ### Security Principles
@@ -41,17 +41,19 @@ For full AWS API Gateway + Lambda deployment instructions with Qwen or Bedrock (
 keepsake/
 ├── backend/
 │   ├── scripts/
-│   │   ├── bedrock-eval.ts      # 3-scenario real-Bedrock quality & truthfulness evaluator
+│   │   ├── model-eval.ts        # 3-scenario real-model quality & truthfulness evaluator
 │   │   └── local-api.ts         # Local HTTP server wrapping Lambda handler for live testing
 │   ├── src/
-│   │   ├── bedrockAdapter.ts    # Server-side Amazon Bedrock Converse adapter + Stage B retry
+│   │   ├── bedrockAdapter.ts    # Model prompts, validation & Stage B retry; Bedrock client
+│   │   ├── qwenClient.ts        # Alibaba Cloud Qwen client, US (Virginia) hosts only
+│   │   ├── modelClient.ts       # Chooses the provider, or none when setup is incomplete
 │   │   ├── handler.ts           # AWS Lambda HTTP API handler (AI + optional S3/DynamoDB routes)
 │   │   ├── storage.ts           # Optional DynamoDB story store & S3 presigned photo store
 │   │   └── validation.ts        # Strict request validation, MIME/size bounds & rate safety
 │   ├── package.json
 │   └── template.yaml            # AWS SAM template (API Gateway, Lambda, IAM, optional S3/DDB)
 ├── docs/
-│   └── AWS_DEPLOYMENT.md        # Step-by-step AWS deployment, Bedrock eval & API contract guide
+│   └── AWS_DEPLOYMENT.md        # Step-by-step AWS deployment, model eval & API contract guide
 ├── public/
 │   └── images/objects/          # Editorial still-life photography
 ├── src/

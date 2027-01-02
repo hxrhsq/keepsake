@@ -3,6 +3,7 @@ import type {
   ConversationMemoryState,
   ConversationMessage,
   EngineActionResult,
+  EngineExecutionMode,
   KeepsakeObject,
   KeepsakeStory,
   PhotoObservation,
@@ -30,7 +31,7 @@ import {
   parsePhotoObservations,
   usablePhotoObservations,
 } from './photoObservations';
-import { parseAiServiceInfo, type AiServiceInfo } from './aiService';
+import { parseAiServiceStatus, type AiServiceStatus } from './aiService';
 import { preparePhotoForAnalysis, type AnalysisPhoto } from '../utils/imageUpload';
 
 export const CALM_FALLBACK_NOTICE =
@@ -51,6 +52,9 @@ function withDeadline<T>(work: Promise<T>, ms: number): Promise<T> {
   });
   return Promise.race([work, deadline]).finally(() => clearTimeout(timer));
 }
+
+/** The backend has no AI provider configured, which is a setting and not a failure. */
+class AiOffError extends Error {}
 
 export interface BackendAdapterOptions {
   apiBaseUrl: string;
@@ -92,6 +96,8 @@ export class BackendStoryAdapter {
       });
 
       if (!response.ok) {
+        const body = (await response.json().catch(() => null)) as { code?: unknown } | null;
+        if (body?.code === 'ai_off') throw new AiOffError();
         throw new Error(`Backend request failed (${response.status})`);
       }
 
@@ -116,8 +122,8 @@ export class BackendStoryAdapter {
     );
   }
 
-  async requestAiService(): Promise<AiServiceInfo | null> {
-    return parseAiServiceInfo(
+  async requestAiService(): Promise<AiServiceStatus> {
+    return parseAiServiceStatus(
       await this.requestJson<unknown>('/ai-service', {
         method: 'GET',
         headers: { Accept: 'application/json' },
@@ -283,9 +289,9 @@ export class BackendStoryAdapter {
  *   or malformed model output without interrupting the user or falsely claiming live AI.
  */
 export class ResilientStoryEngine implements StoryEngineProvider {
-  readonly configuredMode: 'live-llm' | 'contextual-simulation';
   readonly providerLabel: string;
-  private readonly backendAdapter: BackendStoryAdapter | null;
+  /** Cleared for the session once the backend says it has no AI. */
+  private backendAdapter: BackendStoryAdapter | null;
   private readonly fallbackSimulator: ContextualSimulatedEngine;
   private readonly preparePhoto: (imageUrl: string) => Promise<AnalysisPhoto | null>;
   private readonly photoTimeoutMs: number;
@@ -309,22 +315,38 @@ export class ResilientStoryEngine implements StoryEngineProvider {
         timeoutMs: options?.timeoutMs,
         fetchImpl: options?.fetchImpl,
       });
-      this.configuredMode = 'live-llm';
       this.providerLabel = 'AI Storytelling Backend';
     } else {
       this.backendAdapter = null;
-      this.configuredMode = 'contextual-simulation';
       this.providerLabel = 'Local Simulation Mode';
     }
   }
 
+  get configuredMode(): 'live-llm' | 'contextual-simulation' {
+    return this.backendAdapter ? 'live-llm' : 'contextual-simulation';
+  }
+
+  /** Asks who receives the user's words and photo, so the app can say so first. */
+  async getAiService(): Promise<AiServiceStatus> {
+    if (!this.backendAdapter) return 'off';
+    const status = await this.backendAdapter.requestAiService().catch(() => null);
+    if (status === 'off') this.backendAdapter = null;
+    return status;
+  }
+
   /**
-   * The AI service that receives the user's words and photo, so the app can say so
-   * first. Null in local simulation mode, or when the backend does not say.
+   * How a simulated answer is labelled after a failed request. When the backend has no
+   * AI this is ordinary simulation, and calling it a timeout would be untrue.
    */
-  async getAiService(): Promise<AiServiceInfo | null> {
-    if (!this.backendAdapter) return null;
-    return this.backendAdapter.requestAiService().catch(() => null);
+  private labelSimulated(err: unknown): {
+    activeMode: EngineExecutionMode;
+    fallbackNotice?: string;
+  } {
+    if (err instanceof AiOffError) {
+      this.backendAdapter = null;
+      return { activeMode: 'contextual-simulation' };
+    }
+    return { activeMode: 'fallback-simulation', fallbackNotice: CALM_FALLBACK_NOTICE };
   }
 
   /**
@@ -356,13 +378,9 @@ export class ResilientStoryEngine implements StoryEngineProvider {
     try {
       const data = await this.backendAdapter.requestOpening(object);
       return { data, activeMode: 'live-llm' };
-    } catch {
+    } catch (err) {
       const fallback = await this.fallbackSimulator.getOpeningGreeting(object);
-      return {
-        data: fallback.data,
-        activeMode: 'fallback-simulation',
-        fallbackNotice: CALM_FALLBACK_NOTICE,
-      };
+      return { data: fallback.data, ...this.labelSimulated(err) };
     }
   }
 
@@ -388,16 +406,12 @@ export class ResilientStoryEngine implements StoryEngineProvider {
         memoryState,
       });
       return { data, activeMode: 'live-llm' };
-    } catch {
+    } catch (err) {
       const fallback = await this.fallbackSimulator.generateNextReply({
         ...params,
         memoryState,
       });
-      return {
-        data: fallback.data,
-        activeMode: 'fallback-simulation',
-        fallbackNotice: CALM_FALLBACK_NOTICE,
-      };
+      return { data: fallback.data, ...this.labelSimulated(err) };
     }
   }
 
@@ -412,13 +426,9 @@ export class ResilientStoryEngine implements StoryEngineProvider {
     try {
       const data = await this.backendAdapter.requestFactExtraction(params);
       return { data, activeMode: 'live-llm' };
-    } catch {
+    } catch (err) {
       const fallback = await this.fallbackSimulator.extractConfirmedMemory(params);
-      return {
-        data: fallback.data,
-        activeMode: 'fallback-simulation',
-        fallbackNotice: CALM_FALLBACK_NOTICE,
-      };
+      return { data: fallback.data, ...this.labelSimulated(err) };
     }
   }
 
@@ -473,19 +483,16 @@ export class ResilientStoryEngine implements StoryEngineProvider {
         memoryRecord,
       });
       return { data: story, activeMode: 'live-llm' };
-    } catch {
+    } catch (err) {
+      const label = this.labelSimulated(err);
       const localRecord = extractConfirmedMemoryRecord(params.messages);
       const fallbackStory = synthesizeGroundedStoryFromRecord(
         params.object,
         params.messages,
         localRecord,
-        'fallback-simulation'
+        label.activeMode === 'contextual-simulation' ? label.activeMode : 'fallback-simulation'
       );
-      return {
-        data: fallbackStory,
-        activeMode: 'fallback-simulation',
-        fallbackNotice: CALM_FALLBACK_NOTICE,
-      };
+      return { data: fallbackStory, ...label };
     }
   }
 }

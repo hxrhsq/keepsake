@@ -1,9 +1,6 @@
-import {
-  BedrockStoryModelAdapter,
-  createDefaultBedrockClient,
-  type BedrockClientLike,
-} from './bedrockAdapter';
-import { createBailianClient } from './bailianClient';
+import { BedrockStoryModelAdapter, type BedrockClientLike } from './bedrockAdapter';
+import { createModelClient } from './modelClient';
+import { ModelProviderError } from './modelProviderError';
 import { createCloudStorageFromEnv, type CloudStorage } from './storage';
 import {
   MAX_PHOTO_BODY_BYTES,
@@ -82,31 +79,26 @@ function jsonResponse(statusCode: number, payload: unknown): HttpApiResult {
   };
 }
 
+/** The browser reads this code and uses local simulation instead of retrying. */
+const AI_OFF = { error: 'AI is turned off for this deployment.', code: 'ai_off' };
+
 /**
  * Factory allowing dependency injection of BedrockClientLike and CloudStorage
  * for automated testing, while defaulting to IAM-authenticated AWS services in Lambda.
  */
 export function createLambdaHandler(deps?: {
-  getClient?: () => Promise<BedrockClientLike>;
+  getClient?: () => Promise<BedrockClientLike | null>;
   getStorage?: () => Promise<CloudStorage | null>;
   enableRateLimit?: boolean;
 }) {
   let cachedAdapter: BedrockStoryModelAdapter | null = null;
   let cachedStorage: CloudStorage | null | undefined;
 
-  const getAdapter = async (): Promise<BedrockStoryModelAdapter> => {
+  /** Null when no model provider is configured, which means AI is off. */
+  const getAdapter = async (): Promise<BedrockStoryModelAdapter | null> => {
     if (cachedAdapter) return cachedAdapter;
-    // MODEL_PROVIDER=bailian|bedrock; unset defaults to Bailian when a
-    // DashScope key is configured (Bedrock allowlisting may be pending),
-    // otherwise Bedrock via the Lambda IAM role.
-    const provider = (process.env.MODEL_PROVIDER || '').toLowerCase();
-    const useBailian =
-      provider === 'bailian' || (!provider && !!process.env.DASHSCOPE_API_KEY);
-    const client = deps?.getClient
-      ? await deps.getClient()
-      : useBailian
-        ? createBailianClient()
-        : await createDefaultBedrockClient(process.env.AWS_REGION);
+    const client = await (deps?.getClient ?? (() => createModelClient(process.env)))();
+    if (!client) return null;
     cachedAdapter = new BedrockStoryModelAdapter({ client });
     return cachedAdapter;
   };
@@ -138,10 +130,11 @@ export function createLambdaHandler(deps?: {
 
     if (method === 'GET' && normalizedPath === '/ai-service') {
       // Lets the app say who receives the user's words and photo before sending them.
-      const service = await getAdapter()
-        .then((adapter) => adapter.serviceInfo)
-        .catch(() => null);
-      return jsonResponse(200, service ?? {});
+      const adapter = await getAdapter().catch(() => null);
+      return jsonResponse(
+        200,
+        adapter ? { available: true, ...adapter.serviceInfo } : { available: false }
+      );
     }
 
     if (method !== 'POST') {
@@ -165,7 +158,7 @@ export function createLambdaHandler(deps?: {
           parseAndCheckBodySize(event.body, MAX_PHOTO_BODY_BYTES)
         );
         const adapter = await getAdapter();
-        if (!adapter.seesPhotos) {
+        if (!adapter?.seesPhotos) {
           return jsonResponse(200, { available: false, observations: [] });
         }
         const observations = await adapter.observePhoto(req);
@@ -177,6 +170,7 @@ export function createLambdaHandler(deps?: {
       if (normalizedPath === '/opening') {
         const req = validateOpeningRequest(body);
         const adapter = await getAdapter();
+        if (!adapter) return jsonResponse(503, AI_OFF);
         const result = await adapter.generateOpening(req.object, req.language);
         return jsonResponse(200, result);
       }
@@ -184,6 +178,7 @@ export function createLambdaHandler(deps?: {
       if (normalizedPath === '/reply') {
         const req = validateReplyRequest(body);
         const adapter = await getAdapter();
+        if (!adapter) return jsonResponse(503, AI_OFF);
         const result = await adapter.generateReply(req);
         return jsonResponse(200, result);
       }
@@ -191,6 +186,7 @@ export function createLambdaHandler(deps?: {
       if (normalizedPath === '/story/extract') {
         const req = validateExtractRequest(body);
         const adapter = await getAdapter();
+        if (!adapter) return jsonResponse(503, AI_OFF);
         const result = await adapter.extractConfirmedMemory(req);
         return jsonResponse(200, result);
       }
@@ -198,6 +194,7 @@ export function createLambdaHandler(deps?: {
       if (normalizedPath === '/story/synthesize') {
         const req = validateSynthesizeRequest(body);
         const adapter = await getAdapter();
+        if (!adapter) return jsonResponse(503, AI_OFF);
         const result = await adapter.synthesizeStory(req);
         return jsonResponse(200, result);
       }
@@ -274,6 +271,9 @@ export function createLambdaHandler(deps?: {
           event: 'keepsake_backend_error',
           route: normalizedPath,
           errorName: err instanceof Error ? err.name : 'UnknownError',
+          ...(err instanceof ModelProviderError
+            ? { reason: err.reason, status: err.status }
+            : {}),
         })
       );
       return jsonResponse(502, {

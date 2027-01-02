@@ -25,27 +25,40 @@ Parameters:
       not accepted.
   ModelProvider:
     Type: String
-    AllowedValues: ['bailian', 'bedrock']
-    Default: 'bailian'
+    AllowedValues: ['qwen', 'bedrock']
+    Default: 'qwen'
     Description: >-
-      Model provider. 'bailian' calls Alibaba Cloud Bailian (Qwen) and needs
-      BailianApiKey; 'bedrock' calls Amazon Bedrock via the Lambda IAM role
+      Model provider. 'qwen' calls Alibaba Cloud Qwen in the US (Virginia) region
+      and needs QwenApiKey, QwenBaseUrl and QwenWorkspaceScope=us. If any is missing,
+      AI is off and the app uses local simulation. 'bedrock' calls Amazon Bedrock via the Lambda IAM role
       (requires Bedrock model access / allowlisting on the account).
-  BailianApiKey:
+  QwenApiKey:
     Type: String
     Default: ''
     NoEcho: true
-    Description: DashScope API key for the Bailian provider. Fill at deploy time; never commit.
-  BailianModelId:
+    Description: API key of the US (Virginia) workspace. Fill at deploy time; never commit.
+  QwenBaseUrl:
     Type: String
-    Default: qwen-plus
-    Description: Bailian (Qwen) model ID used when ModelProvider=bailian.
-  BailianVisionModelId:
-    Type: String
-    Default: qwen3-vl-plus
+    Default: ''
+    AllowedPattern: '^$|^https://[a-z0-9][a-z0-9-]*\.us-east-1\.maas\.aliyuncs\.com/compatible-mode/v1$'
     Description: >-
-      Bailian (Qwen) vision model that reads the object photo when
-      ModelProvider=bailian. Set to 'off' to turn photo analysis off.
+      https://{WorkspaceId}.us-east-1.maas.aliyuncs.com/compatible-mode/v1. Hosts in
+      other regions, and the shared dashscope-us host, are refused.
+  QwenWorkspaceScope:
+    Type: String
+    AllowedValues: ['unconfirmed', 'us']
+    Default: 'unconfirmed'
+    Description: >-
+      Set to 'us' only after checking that the workspace's service deployment scope is
+      "United States". With the "Global" scope, inference may run in China.
+  QwenModelId:
+    Type: String
+    Default: qwen3.8-flash
+    Description: Qwen model for text. It must be offered in US (Virginia) with the US scope.
+  QwenVisionModelId:
+    Type: String
+    Default: qwen3.8-flash
+    Description: Qwen model that reads the object photo, with the same condition.
   EnableCloudPersistence:
     Type: String
     AllowedValues: ['true', 'false']
@@ -94,9 +107,11 @@ Resources:
           ALLOWED_ORIGIN: !Ref AllowedOrigin
           BEDROCK_MODEL_ID: !Ref BedrockModelId
           MODEL_PROVIDER: !Ref ModelProvider
-          DASHSCOPE_API_KEY: !Ref BailianApiKey
-          BAILIAN_MODEL_ID: !Ref BailianModelId
-          BAILIAN_VISION_MODEL_ID: !Ref BailianVisionModelId
+          QWEN_API_KEY: !Ref QwenApiKey
+          QWEN_BASE_URL: !Ref QwenBaseUrl
+          QWEN_WORKSPACE_SCOPE: !Ref QwenWorkspaceScope
+          QWEN_MODEL_ID: !Ref QwenModelId
+          QWEN_VISION_MODEL_ID: !Ref QwenVisionModelId
           STORIES_TABLE_NAME: !If [CreateCloudStorage, !Ref KeepsakeStoriesTable, !Ref 'AWS::NoValue']
           PHOTOS_BUCKET_NAME: !If [CreateCloudStorage, !Ref KeepsakePhotosBucket, !Ref 'AWS::NoValue']
       Policies:

@@ -1,25 +1,38 @@
 /** The external service that receives what the user types, and the photo if it can see. */
 export interface AiServiceInfo {
   name: string;
-  /** Where its servers are, when the provider is sure of it. */
-  location?: string;
+  /** What the provider does with the data: where, how long, and for what. */
+  dataNotice?: string;
   seesPhotos: boolean;
 }
 
-const shortText = (value: unknown): string =>
-  typeof value === 'string' ? value.trim().slice(0, 80) : '';
+/**
+ * What the backend says about its AI: who it uses, "off" when it has none, or null when
+ * it did not say (an older backend, or no answer).
+ */
+export type AiServiceStatus = AiServiceInfo | 'off' | null;
 
-export function parseAiServiceInfo(raw: unknown): AiServiceInfo | null {
+export function parseAiServiceStatus(raw: unknown): AiServiceStatus {
   const rec = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
-  const name = shortText(rec.name);
-  if (!name) return null;
-  const location = shortText(rec.location);
-  return { name, ...(location ? { location } : {}), seesPhotos: rec.seesPhotos === true };
+  if (rec.available === false) return 'off';
+  const name = typeof rec.name === 'string' ? rec.name.trim().slice(0, 80) : '';
+  const dataNotice = typeof rec.dataNotice === 'string' ? rec.dataNotice.trim().slice(0, 300) : '';
+  return name
+    ? { name, ...(dataNotice ? { dataNotice } : {}), seesPhotos: rec.seesPhotos === true }
+    : null;
 }
 
-/** For disclosure copy. Stays truthful, if vague, when the backend did not say who it uses. */
-export function describeAiService(service: AiServiceInfo | null | undefined): string {
-  if (!service) return 'an external AI service';
-  const place = service.location ? ` on servers in ${service.location}` : '';
-  return `${service.name}, an external AI service${place}`;
+export function canSeePhotos(status: AiServiceStatus | undefined): status is AiServiceInfo {
+  return Boolean(status) && status !== 'off' && (status as AiServiceInfo).seesPhotos;
+}
+
+/** For disclosure copy. Truthful, if vague, when the backend did not say who it uses. */
+export function describeAiService(status: AiServiceStatus | undefined): string {
+  return status && status !== 'off'
+    ? `${status.name}, an external AI service`
+    : 'an external AI service';
+}
+
+export function dataNoticeOf(status: AiServiceStatus | undefined): string {
+  return status && status !== 'off' ? (status.dataNotice ?? '') : '';
 }

@@ -1,4 +1,4 @@
-/** Long edge sent for analysis: enough to show marks, and about 770 image tokens at 4:3. */
+/** Long edge sent for analysis: enough to show small marks and keep the upload small. */
 const ANALYSIS_MAX_DIM = 1024;
 /** Stays under the backend's 512 KB photo limit. */
 const ANALYSIS_MAX_BYTES = 480 * 1024;

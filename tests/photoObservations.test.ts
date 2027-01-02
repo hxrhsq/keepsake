@@ -1,12 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createBailianClient } from '../backend/src/bailianClient';
 import { BedrockStoryModelAdapter, type BedrockClientLike } from '../backend/src/bedrockAdapter';
 import { createLambdaHandler } from '../backend/src/handler';
 import { MAX_ANALYSIS_PHOTO_BYTES, MAX_PHOTO_BODY_BYTES } from '../backend/src/validation';
 import { SAMPLE_OBJECTS } from '../src/data/sampleObjects';
 import { ResilientStoryEngine } from '../src/services/aiEngine';
-import { describeAiService, parseAiServiceInfo } from '../src/services/aiService';
 import { verifyStoryAgainstRecord } from '../src/services/storyVerifier';
 import {
   buildUserMessageEvidence,
@@ -59,7 +57,7 @@ function visionClient(answer: () => Promise<string>, converse = vi.fn(async () =
   const describePhoto = vi.fn(answer);
   const client: BedrockClientLike = {
     converse,
-    service: { name: 'Stub AI', location: 'Testland' },
+    service: { name: 'Stub AI' },
     vision: { describePhoto },
   };
   return { client, describePhoto, converse };
@@ -166,7 +164,11 @@ describe('Photo analysis route', () => {
     const status = await handler({
       requestContext: { http: { method: 'GET', path: '/prod/ai-service' } },
     });
-    expect(JSON.parse(status.body)).toEqual({ name: 'Stub AI', seesPhotos: false });
+    expect(JSON.parse(status.body)).toEqual({
+      available: true,
+      name: 'Stub AI',
+      seesPhotos: false,
+    });
     expect(converse).not.toHaveBeenCalled();
   });
 
@@ -175,6 +177,7 @@ describe('Photo analysis route', () => {
     const adapter = new BedrockStoryModelAdapter({
       client: {
         converse: async () => '{}',
+        service: { name: 'Stub AI' },
         vision: {
           describePhoto: (input) => {
             signal = input.signal;
@@ -189,7 +192,7 @@ describe('Photo analysis route', () => {
         image: { mimeType: 'image/jpeg', base64: jpeg() },
         timeoutMs: 15,
       })
-    ).rejects.toThrow(/timed out/);
+    ).rejects.toMatchObject({ reason: 'timeout' });
     expect(signal?.aborted).toBe(true);
   });
 
@@ -213,97 +216,6 @@ describe('Photo analysis route', () => {
     const template = readFileSync('backend/template.yaml', 'utf8');
     expect(template).toContain('Path: /photos/observe');
     expect(template).toContain('Path: /ai-service');
-    expect(template).toContain('BAILIAN_VISION_MODEL_ID: !Ref BailianVisionModelId');
-  });
-});
-
-describe('Qwen vision request', () => {
-  const ok = () =>
-    vi.fn(async () =>
-      new Response(JSON.stringify({ choices: [{ message: { content: visionJson() } }] }))
-    );
-
-  it('sends the photo as a data URI to the separately configured vision model', async () => {
-    const fetchImpl = ok();
-    const client = createBailianClient({ apiKey: 'test-key', fetchImpl: fetchImpl as typeof fetch });
-    await client.vision?.describePhoto({
-      modelId: 'us.amazon.nova-pro-v1:0',
-      systemPrompt: 'Describe as JSON.',
-      userText: 'Look.',
-      image: { mimeType: 'image/jpeg', base64: 'AAAA' },
-      maxTokens: 300,
-      signal: new AbortController().signal,
-    });
-    const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe('https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions');
-    const body = JSON.parse(init.body as string);
-    expect(body).toMatchObject({
-      model: 'qwen3-vl-plus',
-      response_format: { type: 'json_object' },
-      enable_thinking: false,
-      max_tokens: 300,
-    });
-    expect(body.messages[1].content[0]).toEqual({
-      type: 'image_url',
-      image_url: { url: 'data:image/jpeg;base64,AAAA' },
-      max_pixels: 1_048_576,
-    });
-  });
-
-  it('has no vision capability without a key or when turned off', () => {
-    expect(createBailianClient({ apiKey: '' }).vision).toBeUndefined();
-    expect(createBailianClient({ apiKey: 'k', visionModelId: 'off' }).vision).toBeUndefined();
-  });
-});
-
-describe('Telling the user who receives their words and photo', () => {
-  const serviceOf = async (client: BedrockClientLike) => {
-    const handler = createLambdaHandler({ getClient: async () => client, enableRateLimit: false });
-    const res = await handler({
-      requestContext: { http: { method: 'GET', path: '/ai-service' } },
-    });
-    return parseAiServiceInfo(JSON.parse(res.body));
-  };
-
-  it('names Qwen and its Beijing servers', async () => {
-    const service = await serviceOf(createBailianClient({ apiKey: 'k' }));
-    expect(describeAiService(service)).toBe(
-      'Alibaba Cloud Qwen, an external AI service on servers in mainland China (Beijing)'
-    );
-    expect(service?.seesPhotos).toBe(true);
-  });
-
-  it('uses one endpoint for typed words and photos, so one notice covers both', async () => {
-    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ choices: [] })));
-    const client = createBailianClient({ apiKey: 'k', fetchImpl: fetchImpl as typeof fetch });
-    await client.converse({
-      modelId: '',
-      system: [{ text: 's' }],
-      messages: [{ role: 'user', content: [{ text: 'hi' }] }],
-      inferenceConfig: { maxTokens: 1, temperature: 0 },
-    });
-    await client.vision?.describePhoto({
-      modelId: '',
-      systemPrompt: 's',
-      userText: 'u',
-      image: { mimeType: 'image/jpeg', base64: 'AAAA' },
-      maxTokens: 1,
-      signal: new AbortController().signal,
-    });
-    const urls = (fetchImpl.mock.calls as unknown as Array<[string]>).map(([url]) => url);
-    expect(urls).toHaveLength(2);
-    expect(new Set(urls).size).toBe(1);
-  });
-
-  it('claims no location it cannot be sure of', async () => {
-    const location = (baseUrl: string) =>
-      createBailianClient({ apiKey: 'k', baseUrl }).service?.location;
-    expect(location('https://llm-1.cn-beijing.maas.aliyuncs.com/compatible-mode/v1')).toBe(
-      'mainland China (Beijing)'
-    );
-    expect(location('https://dashscope-intl.aliyuncs.com/compatible-mode/v1')).toBeUndefined();
-    expect(describeAiService(null)).toBe('an external AI service');
-    expect(await serviceOf({ converse: async () => '{}' })).toBeNull();
   });
 });
 
@@ -595,7 +507,7 @@ describe('Interview engine with photos', () => {
   it('never looks, or claims to, in local simulation mode', async () => {
     const preparePhoto = vi.fn(async () => photo);
     const engine = new ResilientStoryEngine({ simulatorDelayMs: 0, preparePhoto });
-    expect(await engine.getAiService()).toBeNull();
+    expect(await engine.getAiService()).toBe('off');
     expect(await engine.observePhoto(camera)).toBeUndefined();
     expect(preparePhoto).not.toHaveBeenCalled();
     const story = await engine.synthesizeStory({

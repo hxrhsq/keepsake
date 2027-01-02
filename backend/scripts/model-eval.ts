@@ -1,16 +1,15 @@
 /**
- * Real Amazon Bedrock evaluation for Keepsake.
+ * Real-model evaluation for Keepsake. Makes paid calls to the configured provider.
  *
  * Runs the three reference scenarios (tests/fixtures/conversationScenarios.ts)
  * through the real BedrockStoryModelAdapter — opening, replies, Stage A
  * extraction, Stage B synthesis — and checks conversation and story quality.
  *
  * Usage (from backend/):
- *   AWS_REGION=us-east-1 BEDROCK_MODEL_ID=us.amazon.nova-pro-v1:0 npm run eval:bedrock
- *   MODEL_PROVIDER=bailian DASHSCOPE_API_KEY=... npm run eval:bedrock
+ *   npm run eval:model                          (Qwen US; needs the QWEN_* variables from template.yaml)
+ *   MODEL_PROVIDER=bedrock npm run eval:model   (Bedrock; uses the standard AWS SDK credentials)
  *
- * Credentials come from the standard AWS SDK chain (env vars, profile, SSO, role).
- * Nothing is logged except to the local report file docs/bedrock-eval-report.md.
+ * Nothing is logged except to the local report file docs/model-eval-report.md.
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -21,8 +20,9 @@ import { allContentWordsPresent, textContainsPhrase } from '../../src/services/e
 import { verifyStoryAgainstRecord } from '../../src/services/storyVerifier';
 import { containsFabricatedObjectMemoryClaim } from '../../src/services/modelValidation';
 import { CONVERSATION_SCENARIOS } from '../../tests/fixtures/conversationScenarios';
-import { BedrockStoryModelAdapter, createDefaultBedrockClient } from '../src/bedrockAdapter';
-import { createBailianClient, DEFAULT_BAILIAN_MODEL_ID } from '../src/bailianClient';
+import { BedrockStoryModelAdapter } from '../src/bedrockAdapter';
+import { createModelClient } from '../src/modelClient';
+import { DEFAULT_QWEN_MODEL_ID } from '../src/qwenClient';
 
 interface CheckResult {
   name: string;
@@ -41,7 +41,7 @@ interface ScenarioReport {
 }
 
 const here = dirname(fileURLToPath(import.meta.url));
-const reportPath = resolve(here, '../../docs/bedrock-eval-report.md');
+const reportPath = resolve(here, '../../docs/model-eval-report.md');
 
 function sameEntity(a: string, b: string): boolean {
   return allContentWordsPresent(a, b) || allContentWordsPresent(b, a);
@@ -151,13 +151,13 @@ async function runScenario(
   return report;
 }
 
-function renderReport(modelId: string, region: string, reports: ScenarioReport[]): string {
+function renderReport(provider: string, modelId: string, reports: ScenarioReport[]): string {
   const lines: string[] = [
-    '# Keepsake · Real Amazon Bedrock Evaluation',
+    '# Keepsake · Real-Model Evaluation',
     '',
     `- Run at: ${new Date().toISOString()}`,
     `- Model: \`${modelId}\``,
-    `- Region: \`${region}\``,
+    `- Provider: ${provider}`,
     '',
   ];
   for (const r of reports) {
@@ -182,13 +182,16 @@ function renderReport(modelId: string, region: string, reports: ScenarioReport[]
 }
 
 async function main(): Promise<void> {
-  const region = process.env.AWS_REGION || 'us-east-1';
-  const provider = (process.env.MODEL_PROVIDER || '').toLowerCase();
-  const useBailian = provider === 'bailian' || (!provider && !!process.env.DASHSCOPE_API_KEY);
-  const modelId = useBailian
-    ? process.env.BAILIAN_MODEL_ID || DEFAULT_BAILIAN_MODEL_ID
-    : process.env.BEDROCK_MODEL_ID || 'us.amazon.nova-pro-v1:0';
-  const client = useBailian ? createBailianClient() : await createDefaultBedrockClient(region);
+  const client = await createModelClient(process.env);
+  if (!client) {
+    console.error('AI is off: set QWEN_API_KEY, QWEN_BASE_URL and QWEN_WORKSPACE_SCOPE=us, or MODEL_PROVIDER=bedrock. No report written.');
+    process.exit(2);
+  }
+  const provider = client.service?.name ?? 'Unknown provider';
+  const modelId =
+    process.env.MODEL_PROVIDER === 'bedrock'
+      ? process.env.BEDROCK_MODEL_ID || 'us.amazon.nova-pro-v1:0'
+      : process.env.QWEN_MODEL_ID || DEFAULT_QWEN_MODEL_ID;
   const adapter = new BedrockStoryModelAdapter({ client, modelId });
 
   const reports: ScenarioReport[] = [];
@@ -203,13 +206,13 @@ async function main(): Promise<void> {
   const allErrored = reports.every((r) => r.error);
   if (allErrored) {
     console.error(
-      '\nNo scenario reached the model. Check AWS credentials, region, model access and network access to bedrock-runtime. No report written.'
+      '\nNo scenario reached the model. Check the key or AWS credentials, model access and network. No report written.'
     );
     process.exit(2);
   }
 
   mkdirSync(dirname(reportPath), { recursive: true });
-  writeFileSync(reportPath, renderReport(modelId, region, reports));
+  writeFileSync(reportPath, renderReport(provider, modelId, reports));
   console.log(`\nReport written to ${reportPath}`);
   const anyFailed = reports.some((r) => r.error || r.checks.some((c) => !c.passed));
   process.exit(anyFailed ? 1 : 0);

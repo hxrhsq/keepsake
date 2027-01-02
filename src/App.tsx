@@ -8,7 +8,12 @@ import { StoryCardPage } from './components/StoryCardPage';
 import { EXAMPLE_OBJECT, EXAMPLE_STORY } from './data/exampleStory';
 import { inferArchetypeFromName, SAMPLE_OBJECTS } from './data/sampleObjects';
 import { CALM_FALLBACK_NOTICE, hasAnalyzablePhoto, storyEngine } from './services/aiEngine';
-import { describeAiService, type AiServiceInfo } from './services/aiService';
+import {
+  canSeePhotos,
+  dataNoticeOf,
+  describeAiService,
+  type AiServiceStatus,
+} from './services/aiService';
 import { cloudStorySync } from './services/cloudSync';
 import { buildConversationMemoryState } from './services/memoryExtractor';
 import { usablePhotoObservations, withdrawDismissedDetail } from './services/photoObservations';
@@ -26,8 +31,6 @@ import type {
   KeepsakeStory,
   PhotoObservation,
 } from './types/keepsake';
-
-const IS_LIVE_MODE = storyEngine.configuredMode === 'live-llm';
 
 /** How long to wait to learn whether photos are analysed before opening without. */
 const AI_SERVICE_WAIT_MS = 2500;
@@ -54,12 +57,12 @@ export function App() {
   const [storageError, setStorageError] = useState<string | null>(null);
   const [cloudSyncActive, setCloudSyncActive] = useState(false);
 
-  // Who receives the user's words and photo: undefined while asking the backend, null
-  // in local simulation or when the backend does not say.
-  const [aiService, setAiService] = useState<AiServiceInfo | null | undefined>(
-    IS_LIVE_MODE ? undefined : null
+  // Who receives the user's words and photo. Undefined while asking the backend.
+  const [aiService, setAiService] = useState<AiServiceStatus | undefined>(
+    storyEngine.configuredMode === 'live-llm' ? undefined : 'off'
   );
-  const aiServiceRef = useRef<Promise<AiServiceInfo | null>>(Promise.resolve(null));
+  const aiServiceRef = useRef<Promise<AiServiceStatus>>(Promise.resolve(null));
+  const isLiveMode = aiService !== 'off';
   const [photoNoticeObject, setPhotoNoticeObject] = useState<KeepsakeObject | null>(null);
   const [isLookingAtPhoto, setIsLookingAtPhoto] = useState(false);
   // One analysis per photo per session. Also remembers which details were dismissed.
@@ -108,7 +111,10 @@ export function App() {
 
   useEffect(() => {
     aiServiceRef.current = storyEngine.getAiService();
-    void aiServiceRef.current.then(setAiService);
+    void aiServiceRef.current.then((status) => {
+      setAiService(status);
+      if (status === 'off') setActiveEngineMode('contextual-simulation');
+    });
   }, []);
 
   useEffect(() => {
@@ -167,7 +173,7 @@ export function App() {
         aiServiceRef.current,
         new Promise<null>((resolve) => setTimeout(() => resolve(null), AI_SERVICE_WAIT_MS)),
       ]);
-      return service?.seesPhotos ? 'ask' : undefined;
+      return canSeePhotos(service) ? 'ask' : undefined;
     }
 
     setIsLookingAtPhoto(true);
@@ -475,7 +481,7 @@ export function App() {
 
         {view === 'choose-object' && (
           <ChooseObjectPage
-            isLiveMode={IS_LIVE_MODE}
+            isLiveMode={isLiveMode}
             aiService={aiService}
             onSelectObject={handleStartWithObject}
           />
@@ -487,7 +493,8 @@ export function App() {
             messages={messages}
             isObjectThinking={isObjectThinking}
             isLookingAtPhoto={isLookingAtPhoto}
-            aiRecipient={IS_LIVE_MODE ? describeAiService(aiService) : null}
+            aiRecipient={isLiveMode ? describeAiService(aiService) : null}
+            dataNotice={dataNoticeOf(aiService)}
             isPhotoNoticeOpen={photoNoticeObject !== null}
             onAnswerPhotoNotice={(usePhoto) => {
               if (photoNoticeObject) void handleStartWithObject(photoNoticeObject, usePhoto);
