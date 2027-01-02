@@ -43,6 +43,10 @@ To see a finished card without an interview, choose "See an Example Card" on the
 
 To see how that looks, choose "See how a family remembers it" on the home page. That family is fictional too, needs no account, and uses the same page as a real shared story.
 
+![The fictional family story, "Four people remember it." Nora's card sits above two "Remembered differently" comparisons where Helen and Frank keep their own words side by side.](docs/images/family-example.jpg)
+
+*The built-in fictional family demo: relatives' memories stay word for word beside the story.*
+
 ## How it uses AI
 
 The AI is **Google Gemini**. When it is switched on, it describes the photo, writes the object's questions and writes the card. The default model is `gemini-3.5-flash-lite`, and [a setting](docs/AWS_DEPLOYMENT.md#2-set-up-gemini) can choose another.
@@ -184,6 +188,13 @@ AWS Amplify hosts the site, Amazon API Gateway provides the API, and AWS Lambda 
 | The AWS resources | [backend/template.yaml](backend/template.yaml) |
 | Who can read what in the family archive | [migrations/](migrations/20270102074831_family_archive.sql) |
 | What an archived story takes with it | [src/services/archiveSnapshot.ts](src/services/archiveSnapshot.ts) |
+
+## What it costs to run
+
+- **Public demo today:** **$0/month** on AWS Amplify's Basic plan (static hosting; live AI and the cloud database are switched off).
+- **With paid Google Gemini (`gemini-3.5-flash-lite`):** based on the 2027-01-02 evaluation of four invented interviews (21 calls, 14,693 input and 902 output tokens), paid-tier token pricing ($0.30/1M input, $2.50/1M output) comes to about **$0.0067 across all four** (roughly **$0.002 per interview**). Real interviews vary with length and photos.
+- **Daily spending limit:** the backend requires `AiDailyLimitUsd` at deploy time (for example `$3`/day) and tracks spend in Amazon DynamoDB (two writes per AI call, estimated at about **$0.04/month** at 1,000 calls/day). Once the day's limit is reached, AI switches off until midnight Pacific time.
+- **Optional family archive (not deployed):** Amplify Gen 3 managed Postgres and sign-in are included on the Basic plan ($0/month; unused backends pause after 7 days, and built-in sign-up emails are capped at 100 per AWS account, Region and UTC day).
 
 ## Deploy it
 
