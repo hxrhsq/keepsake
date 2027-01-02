@@ -16,7 +16,7 @@ show the archive at all.
 
 | | Owner | Invited relative | Someone holding an unused link | Anyone else |
 |---|---|---|---|---|
-| Story card and photo | read, change, delete | read | the owner's name and the object's name | nothing |
+| Story card and photo | read, change, delete | read | the owner's name, the object's name, who the invite is for and when it ends | nothing |
 | Everyone's memories | read | read | nothing | nothing |
 | A memory | not someone else's | only their own: write, edit, delete | nothing | nothing |
 | The interview behind the story | read | nothing | nothing | nothing |
@@ -89,19 +89,28 @@ Not done yet: this has run only on the local stack. Each step needs the account 
 1. Sign in, then run `aws amplifygen3 app list` and check that `name` in `amplify.jsonc` is the name of the
    existing app. Another name would create a second app. Check with `app get` that the install
    command, build command and output folder there match `amplify.jsonc`, which takes precedence.
-2. A backend can't be added while `preview` deploys pull requests from forks. Turn that off:
+2. **Turn off fork pull request deployments on `preview` first.** A backend can't be added while any
+   environment deploys them:
    `aws amplifygen3 env edit --env preview --deploy-on-fork-pull-request disable`.
-3. Create the backend with `aws amplifygen3 app edit --app <name> --backend add`, or with one
-   `aws amplifygen3 deploy` from this branch. A push or a pull request does not create it.
-4. Deploy to `preview` and wait: the first deployment can stay `Queued` for up to an hour while the
-   database is created. Then run `aws amplifygen3 db lint --env preview` and walk through an invite
-   with two accounts.
-5. Production comes last, and only with the owner's approval.
+3. **Decide which branches `preview` should track before the backend exists.** From then on, each git
+   branch that deploys to `preview` gets a database of its own. It starts empty, counts against
+   the account's branch limit, and stays after the branch is deleted or its pull request is closed.
+   `env edit --git-branch` narrows the list (it replaces the whole set).
+   `aws amplifygen3 branch delete` removes a database and its data.
+4. Create the backend, in one of two ways. A push or a pull request does not create it.
+   - `aws amplifygen3 app edit --app <name> --backend add`, then push this branch. The push deploys it
+     and applies `migrations/`.
+   - `aws amplifygen3 deploy` from this branch. This uses a database named `source-upload`, separate
+     from the one this branch's pushes and pull request use.
+5. Wait for the deployment: the first can stay `Queued` for up to an hour while the database is created.
+   Then run `aws amplifygen3 migration list --env preview` and `aws amplifygen3 db lint --env preview`,
+   and walk through an invite with two accounts.
+6. Production comes last, and only with the owner's approval. If production deploys on a push to
+   `main`, which connecting a repository sets up, then **merging this branch after step 4 is a
+   production deployment** and creates production's own database.
 
-Once the backend exists, each git branch that deploys to `preview` gets a database of its own,
-empty, which counts against the account's branch limit and stays after the branch or its pull
-request is closed. Narrow the branches `preview` tracks, or delete unused ones with
-`aws amplifygen3 branch delete`, which deletes their data.
+If `preview` has both the push and the pull request trigger on, each commit on an open pull request
+starts two deployments. Keep one of them.
 
 On the Basic plan the service pauses a backend after 7 days without use, and when its monthly compute hours
 run out. Open the site shortly before judging, and check `aws amplifygen3 app get`.

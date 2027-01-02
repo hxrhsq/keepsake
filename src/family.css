@@ -283,22 +283,32 @@
 }
 
 .marked-line {
-  display: inline;
   background: none;
-  border: none;
-  padding: 0;
-  font: inherit;
   color: inherit;
-  text-align: inherit;
-  cursor: pointer;
   text-decoration: underline;
   text-decoration-color: var(--accent-terracotta);
   text-decoration-thickness: 1.5px;
   text-underline-offset: 5px;
 }
 
-.marked-line:hover {
+.marked-by {
+  margin-left: 0.4rem;
+  padding: 0.05rem 0.5rem;
+  border: none;
+  border-radius: 999px;
   background: var(--accent-terracotta-soft);
+  color: var(--accent-terracotta);
+  font-family: var(--font-sans);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.5;
+  vertical-align: 0.1em;
+  cursor: pointer;
+}
+
+.marked-by:hover {
+  background: var(--accent-terracotta);
+  color: var(--bg-card);
 }
 
 .memory-pair {

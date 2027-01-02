@@ -49,6 +49,11 @@ Everything here ran on a local machine. No command created or changed anything i
 | `backend-database-local.md` | `aws amplifygen3 local db query` on `pg_class`, grants and functions | RLS on for all 6 tables. `anon` has no table grants and can run one function, `peek_story_invite` |
 | `backend-migrations-seed-types.md` | `aws amplifygen3 local gen-types --output-file src/types/database.ts` | Types for the client |
 | `backend-auth-policies.md` "Testing policies", `backend-auth-data-api.md` | `npm run test:family` (our script) | 90 of 90 checks passed with four local users, then `local backend user delete` removed them |
+| `backend-auth-policies.md` "Testing policies" | `npm run test:family`, after each refusal was tied to the exact error it should give | 90 of 90 again, with four new users, also deleted |
+| `backend-page-with-login.md` step 4 | `npm run build`, with and without `AMPLIFY_BACKEND_URL` and its key | Both pass. The local database password is not in the bundle |
+| `agent-workflows.md` "Before You Hand Off" | A two-person walk through the site in headless Chrome | Stopped partway, twice over: our script typed an invalid email address, and the computer's system drive ran low on space. The owner's half worked, as far as creating an invite, and the invite page opened on a phone-sized screen. **The rest has not been checked in a browser** |
+| `backend-local-commands.md` | Ended the site's dev server by its process id, not with `local stop`, which also stops the containers | The backend kept running. Docker Desktop was stopped later, to free memory |
+| `backend-postgres-best-practices.md`, `backend-migrations-create.md` | `aws amplifygen3 local migration create --description "limit people and places length"` | A re-read of the schema found that one story's list of names had no length limit. Fixed in a new file, since an applied migration must not be edited. **Not applied or tested yet**: the local stack is down |
 
 ### Read for deployment, not run
 

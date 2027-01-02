@@ -495,9 +495,10 @@ export async function deleteArchiveStory(storyId: string): Promise<void> {
 
 // ---------------------------------------------------------------- invites and members
 
-export async function createInvite(storyId: string, label: string): Promise<string> {
+/** The token comes back this once; the database keeps only its hash. */
+export async function createInvite(storyId: string, label: string): Promise<{ id: string; token: string }> {
   const rows = await ask((b) => b.rpc('create_story_invite', { p_story_id: storyId, p_label: label }));
-  return rows[0].token;
+  return { id: rows[0].invite_id, token: rows[0].token };
 }
 
 export async function revokeInvite(inviteId: string): Promise<void> {

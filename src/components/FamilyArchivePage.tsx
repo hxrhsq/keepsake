@@ -247,6 +247,9 @@ function InviteLanding({
       <div className="family-gate" id="invite-closed">
         <h1 className="page-title">This invitation is closed</h1>
         <p className="page-subtitle">{INVITE_CLOSED_MESSAGE}</p>
+        <p className="family-quiet">
+          If you already joined with it, you don’t need it any more: the story is in your Family Archive.
+        </p>
         <button type="button" className="btn-secondary" onClick={() => onDone(null)}>
           Go to the Family Archive
         </button>
@@ -428,9 +431,9 @@ function ArchiveHome({ account, browserStories }: { account: Account; browserSto
 
       {notYetArchived.length > 0 && (
         <section className="family-section" id="family-browser-stories">
-          <h2 className="family-section-title">Only in this browser</h2>
+          <h2 className="family-section-title">Saved in this browser, not in your archive</h2>
           <p className="family-quiet">
-            These haven’t left this device’s browser. Add the ones you want in your archive; the copy here stays.
+            Add the ones you want to keep here. The copy in this browser stays.
           </p>
           <ul className="family-people">
             {notYetArchived.map((story) => (

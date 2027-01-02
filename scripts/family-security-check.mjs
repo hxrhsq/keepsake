@@ -287,8 +287,10 @@ async function main() {
   check('a picture that isn’t a JPEG data URL is refused',
     refused(await owner.client.rpc('save_archive_story', storyArgs('svg', { p_photo: 'data:image/svg+xml;base64,PHN2Zz4=' })), '23514') &&
     refused(await owner.client.rpc('save_archive_story', storyArgs('url', { p_photo: null, p_stock_image_path: 'https://evil.example/x.jpg' })), '23514'));
+  check('names too long for the archive are refused',
+    refused(await owner.client.rpc('save_archive_story', storyArgs('names', { p_people: ['x'.repeat(7000)] })), '23514'));
   check('a refused save leaves nothing behind',
-    empty(await owner.client.from('archive_stories').select('id').in('local_id', ['big', 'svg', 'url'])));
+    empty(await owner.client.from('archive_stories').select('id').in('local_id', ['big', 'svg', 'url', 'names'])));
   const rows = Array.from({ length: 49 }, (_, i) => ({
     local_id: `fill-${i}`, owner_name: 'Dad', object_name: 'x', title: 'x', body: 'x', told_at: '2027-01-01', source_updated_at: '2027-01-01',
   }));

@@ -142,8 +142,8 @@ export function FamilyStoryView({ storyId, account, onOpenInBrowser }: FamilySto
             {joinNames(rememberers)}
           </p>
           <p className="family-verbatim-note">
-            Relatives’ memories appear exactly as they typed them. Nothing is merged or rewritten, and
-            when memories differ, both stay.
+            Relatives’ memories appear exactly as they typed them, never merged or rewritten. When memories
+            differ, both stay.
           </p>
         </div>
       </header>
@@ -189,11 +189,7 @@ export function FamilyStoryView({ storyId, account, onOpenInBrowser }: FamilySto
                 <div className="memory-pair-side">
                   <VoiceHeader
                     name={story.ownerName}
-                    detail={
-                      stillThere
-                        ? 'From the story'
-                        : `From the story as it read on ${formatEditorialDate(c.updatedAt)}`
-                    }
+                    detail={stillThere ? 'From the story' : 'From an earlier version of the story'}
                   />
                   <blockquote className="memory-words">{c.quotedLine}</blockquote>
                 </div>
@@ -347,21 +343,27 @@ function MarkedText({ text, marks }: { text: string; marks: Array<{ line: string
       if (at >= 0 && (!next || at < next.at)) next = { at, line };
     }
     if (!next) break;
-    const people = byLine.get(next.line)!;
     pieces.push(rest.slice(0, next.at));
     pieces.push(
-      <button
-        key={pieces.length}
-        type="button"
-        className="marked-line"
-        title={`${joinNames(people.map((p) => p.name))} ${people.length === 1 ? 'remembers' : 'remember'} this differently`}
-        onClick={() =>
-          document.getElementById(`memory-${people[0].id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-        }
-      >
+      <mark key={pieces.length} className="marked-line">
         {next.line}
-      </button>
+      </mark>
     );
+    for (const { name, id } of byLine.get(next.line)!) {
+      pieces.push(
+        <button
+          key={pieces.length}
+          type="button"
+          className="marked-by"
+          aria-label={`${name} remembers this differently. Go to their memory.`}
+          onClick={() =>
+            document.getElementById(`memory-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+          }
+        >
+          {name}
+        </button>
+      );
+    }
     rest = rest.slice(next.at + next.line.length);
   }
   pieces.push(rest);
@@ -539,15 +541,15 @@ function InviteManager({
   act: (change: () => Promise<unknown>) => Promise<boolean>;
 }) {
   const [label, setLabel] = useState('');
-  const [newLink, setNewLink] = useState<{ url: string; label: string } | null>(null);
+  const [newLink, setNewLink] = useState<{ id: string; url: string; label: string } | null>(null);
   const [isCopied, setIsCopied] = useState(false);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     const forWhom = label.trim();
     const created = await act(async () => {
-      const token = await createInvite(story.id, forWhom);
-      setNewLink({ url: buildInviteUrl(token, window.location), label: forWhom });
+      const { id, token } = await createInvite(story.id, forWhom);
+      setNewLink({ id, url: buildInviteUrl(token, window.location), label: forWhom });
     });
     if (created) {
       setLabel('');
@@ -627,7 +629,7 @@ function InviteManager({
                 disabled={isBusy}
                 onClick={() =>
                   void act(() => revokeInvite(invite.id)).then((done) => {
-                    if (done) setNewLink(null);
+                    if (done) setNewLink((link) => (link?.id === invite.id ? null : link));
                   })
                 }
               >
