@@ -1,4 +1,4 @@
-/* Copied from backend/src on main at 5fc60d7, the version behind the live site. Do not improve it. */
+/* Copied from backend/src on main at 5fc60d7. Do not improve it. */
 import type {
   ConfirmedMemoryRecord,
   ConversationMemoryState,

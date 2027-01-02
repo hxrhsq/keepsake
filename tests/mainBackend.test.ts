@@ -4,22 +4,27 @@ import { EXAMPLE_STORY } from '../src/data/exampleStory';
 import { SAMPLE_OBJECTS } from '../src/data/sampleObjects';
 import { ResilientStoryEngine } from '../src/services/aiEngine';
 import { isNamedService } from '../src/services/aiService';
-import { listReviewSentences, takeStoryChoices } from '../src/services/beforeWeWrite';
+import { listReviewSentences, settledCopyOf, takeStoryChoices } from '../src/services/beforeWeWrite';
 import { CloudStorySync } from '../src/services/cloudSync';
-import { listOwnerStatements } from '../src/services/ownerWords';
+import { listOwnerStatements, rewordStatement } from '../src/services/ownerWords';
 import { mergeCloudList } from '../src/services/storySyncQueue';
 import type { ConversationMessage, KeepsakeStory } from '../src/types/keepsake';
-import { createLiveHandler } from './fixtures/liveBackend/handler';
+import { createMainHandler } from './fixtures/mainBackend/handler';
 
-const API = 'https://live.example.test';
+const API = 'https://main.example.test';
 const CLIENT_ID = 'client-1234567890-abcdef';
 
-/** The new site's requests, answered by the code of the backend that is live today. */
-function liveBackend() {
+/**
+ * The new site's requests, answered by the backend code on main at 5fc60d7. It is deployed by
+ * hand, so the one that runs may be older.
+ */
+function mainBackend() {
   const items = new Map<string, StoredStoryItem>();
   const onAiCall = vi.fn();
   const requests: string[] = [];
-  const handle = createLiveHandler({
+  /** Everything that left the browser, photos included. */
+  const sent: string[] = [];
+  const handle = createMainHandler({
     onAiCall,
     enableRateLimit: false,
     getStorage: async () => ({
@@ -40,6 +45,8 @@ function liveBackend() {
   });
   const fetchImpl = (async (input: string, init?: RequestInit) => {
     const url = new URL(input);
+    const bytes = init?.body instanceof Uint8Array ? new TextDecoder().decode(init.body) : init?.body;
+    sent.push(`${input} ${JSON.stringify(init?.headers ?? {})} ${String(bytes ?? '')}`);
     if (url.origin !== API) return new Response(null, { status: 200 });
     const method = init?.method ?? 'GET';
     requests.push(`${method} ${url.pathname}`);
@@ -51,12 +58,14 @@ function liveBackend() {
     return new Response(result.body, { status: result.statusCode });
   }) as typeof fetch;
   const sync = new CloudStorySync({ apiBaseUrl: API, fetchImpl, clientId: CLIENT_ID });
-  return { items, onAiCall, requests, fetchImpl, sync };
+  return { items, onAiCall, requests, sent, fetchImpl, sync };
 }
 
 const conversation: ConversationMessage[] = [
+  // The object repeats, later on, what the owner leaves out.
   { id: 'o1', sender: 'object', text: 'Where did you find me?', timestamp: '2027-01-02T10:00:00Z', photoObservationIds: ['p1'] },
   { id: 'u1', sender: 'person', text: 'My sister gave it to me in Dublin. We had quarrelled.', timestamp: '2027-01-02T10:01:00Z' },
+  { id: 'o2', sender: 'object', text: 'You had quarrelled in Dublin. What about?', timestamp: '2027-01-02T10:01:30Z' },
 ];
 const [gift, quarrel] = listOwnerStatements(conversation);
 
@@ -78,8 +87,8 @@ const NEW_STORY: KeepsakeStory = {
   hasManualEdits: false,
   photoObservations: [{ id: 'p1', detail: 'Scuffed leather strap', status: 'seen' }],
   textBeforeEdits: { objectName: 'Camera', introduction: '', body: 'My sister gave it to me.' },
-  ownerStatements: [{ ...gift, text: 'My sister gave it to me in Galway.' }],
-  ownerNote: 'From a drawer.',
+  ownerStatements: [rewordStatement(gift, 'My sister gave it to me in Galway.')],
+  ownerNote: 'From a mouldy drawer.',
   ownerChoices: [
     { statementId: gift.id, messageId: 'u1', original: gift.text, action: 'edit', edited: 'My sister gave it to me in Galway.' },
     { statementId: quarrel.id, messageId: 'u1', original: quarrel.text, action: 'leave-out' },
@@ -88,9 +97,19 @@ const NEW_STORY: KeepsakeStory = {
   demoDisclosure: 'A made-up example.',
 };
 
-describe('The new site with the backend that is live today', () => {
+/** The same card, when the owner kept every sentence as it was. */
+const KEPT_STORY: KeepsakeStory = {
+  ...NEW_STORY,
+  ownerStatements: listOwnerStatements(conversation, NEW_STORY.ownerNote),
+  ownerChoices: [{ statementId: gift.id, messageId: 'u1', original: gift.text, action: 'keep' }],
+};
+
+/** Left out, reworded, or repeated by the object. */
+const NOT_FOR_THE_CLOUD = /quarrel|Dublin|mouldy/;
+
+describe('The new site with the backend on main at 5fc60d7', () => {
   it('never reaches its AI, whatever the visitor does', async () => {
-    const { fetchImpl, requests, onAiCall } = liveBackend();
+    const { fetchImpl, requests, onAiCall } = mainBackend();
     const engine = new ResilientStoryEngine({
       apiBaseUrl: API, fetchImpl, simulatorDelayMs: 0,
       preparePhoto: async () => ({ mimeType: 'image/jpeg', data: 'AAAA' }),
@@ -114,7 +133,7 @@ describe('The new site with the backend that is live today', () => {
   });
 
   it('saves, lists and deletes cards and photos', async () => {
-    const { sync, items } = liveBackend();
+    const { sync, items } = mainBackend();
     const withPhoto = { ...NEW_STORY, id: 'story-new-2', imageUrl: 'data:image/jpeg;base64,AAAA' };
     expect(await sync.saveStory(NEW_STORY)).toMatchObject({ synced: true });
     const saved = await sync.saveStory(withPhoto);
@@ -127,39 +146,80 @@ describe('The new site with the backend that is live today', () => {
   });
 
   it('keeps the card itself and drops exactly these fields', async () => {
-    const { sync } = liveBackend();
-    await sync.saveStory(NEW_STORY);
+    const { sync } = mainBackend();
+    await sync.saveStory(KEPT_STORY);
     const copy = (await sync.listStories())?.[0] as KeepsakeStory;
-    const dropped = Object.keys(NEW_STORY).filter((key) => !(key in copy));
+    const dropped = Object.keys(KEPT_STORY).filter((key) => !(key in copy));
     expect(dropped.sort()).toEqual([
       'demoDisclosure', 'isDemo', 'ownerChoices', 'ownerNote', 'ownerStatements',
       'photoObservations', 'textBeforeEdits',
     ]);
     for (const key of ['title', 'introduction', 'body', 'objectName', 'imageUrl', 'people', 'places', 'createdAt', 'updatedAt'] as const) {
-      expect(copy[key], key).toEqual(NEW_STORY[key]);
+      expect(copy[key], key).toEqual(KEPT_STORY[key]);
     }
     // Within a message, only the link to photo details goes.
     expect(copy.conversation).toEqual(conversation.map(({ photoObservationIds: _ids, ...m }) => m));
   });
 
-  it('gives the built-in example its label back, which the live backend drops', async () => {
-    const { sync } = liveBackend();
+  it('gives the built-in example its label back, which that backend drops', async () => {
+    const { sync } = mainBackend();
     await sync.saveStory(EXAMPLE_STORY);
     expect((await sync.listStories())?.[0]).toMatchObject({ isDemo: true });
   });
 
+  it('receives nothing the owner left out, and no old wording', async () => {
+    const { sync, sent } = mainBackend();
+    const withPhoto = { ...NEW_STORY, id: 'story-new-2', imageUrl: 'data:image/jpeg;base64,AAAA' };
+    for (const story of [NEW_STORY, withPhoto]) {
+      expect(await sync.saveStory(story)).toMatchObject({ synced: true });
+    }
+    expect(sent.length).toBeGreaterThan(3);
+    for (const request of sent) expect(request).not.toMatch(NOT_FOR_THE_CLOUD);
+    expect(sent.join()).toContain('Galway');
+    // The card in the browser is still complete.
+    expect(NEW_STORY.conversation).toHaveLength(3);
+  });
+
+  it('sends the complete card once the backend keeps the choices', async () => {
+    const { fetchImpl, sent } = mainBackend();
+    const ask = vi.fn(async () => true);
+    const sync = new CloudStorySync({ apiBaseUrl: API, fetchImpl, clientId: CLIENT_ID, keepsChoices: ask });
+    await sync.saveStory(KEPT_STORY);
+    expect(ask).not.toHaveBeenCalled();
+    await sync.saveStory(NEW_STORY);
+    expect(sent.at(-1)).toContain('leave-out');
+  });
+
+  it('gets only settled sentences when it cannot be asked', async () => {
+    const { fetchImpl, sent } = mainBackend();
+    const sync = new CloudStorySync({
+      apiBaseUrl: API, fetchImpl, clientId: CLIENT_ID,
+      keepsChoices: async () => { throw new TypeError('Failed to fetch'); },
+    });
+    await sync.saveStory(NEW_STORY);
+    expect(sent.join()).not.toMatch(NOT_FOR_THE_CLOUD);
+  });
+
+  it('leaves a card alone that was written without the review', () => {
+    const { ownerStatements: _s, ownerChoices: _c, ...older } = NEW_STORY;
+    expect(settledCopyOf(older)).toBe(older);
+    expect(settledCopyOf(KEPT_STORY)).toBe(KEPT_STORY);
+  });
+
   it('asks about every sentence again when only the cloud copy is left', async () => {
-    const { sync } = liveBackend();
+    const { sync } = mainBackend();
     await sync.saveStory(NEW_STORY);
     const copy = (await sync.listStories())?.[0] as KeepsakeStory;
     const choices = Object.values(takeStoryChoices({}, copy)).flat();
     const sentences = listReviewSentences({ messages: copy.conversation }, choices, copy);
-    expect(sentences.map((s) => s.statement.text)).toContain(quarrel.text);
+    // Nothing that was left out can come back, neither as a quote nor in a new story.
+    expect(sentences.map((s) => s.statement.text)).toEqual(['My sister gave it to me in Galway.']);
+    expect(JSON.stringify(copy)).not.toMatch(NOT_FOR_THE_CLOUD);
     for (const { action } of sentences) expect(action).toBeUndefined();
   });
 
   it('never replaces a complete card in the browser with the reduced copy', async () => {
-    const { sync } = liveBackend();
+    const { sync } = mainBackend();
     await sync.saveStory(NEW_STORY);
     const remote = (await sync.listStories()) as KeepsakeStory[];
     expect(mergeCloudList([NEW_STORY], remote, () => false)).toBeNull();
@@ -176,15 +236,16 @@ describe('The new site with the backend that is live today', () => {
     ['more than 40 messages', { conversation: Array.from({ length: 41 }, (_, i) => ({ ...conversation[1], id: `m${i}` })) }],
     ['more than 64 KB', { conversation: Array.from({ length: 35 }, (_, i) => ({ ...conversation[1], id: `m${i}`, text: 'a'.repeat(1950) })) }],
   ])('does not call a card synced that it refuses: %s', async (_name, change) => {
-    const { sync, items } = liveBackend();
-    expect(await sync.saveStory({ ...NEW_STORY, ...change })).toEqual({ synced: false });
+    const { sync, items } = mainBackend();
+    const withoutReview = { ...NEW_STORY, ownerStatements: undefined, ownerChoices: undefined };
+    expect(await sync.saveStory({ ...withoutReview, ...change })).toEqual({ synced: false });
     expect(items.size).toBe(0);
     // One refused card must not stop the others.
     expect(await sync.saveStory(NEW_STORY)).toMatchObject({ synced: true });
   });
 
-  it('opens a card that the live site saved', async () => {
-    const { sync, items } = liveBackend();
+  it('opens a card that the site on main saved', async () => {
+    const { sync, items } = mainBackend();
     const { ownerChoices: _c, ownerStatements: _s, ownerNote: _n, photoObservations: _p, textBeforeEdits: _t, isDemo: _d, demoDisclosure: _x, ...live } = NEW_STORY;
     items.set(live.id, {
       clientId: CLIENT_ID, storyId: live.id, updatedAt: live.updatedAt,

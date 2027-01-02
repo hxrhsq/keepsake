@@ -1,4 +1,4 @@
-/* Copied from backend/src on main at 5fc60d7, the version behind the live site. Only the AI provider is
+/* Copied from backend/src on main at 5fc60d7. Only the AI provider is
  * replaced. Do not improve it. */
 import type { CloudStorage } from '../../../backend/src/storage';
 import {
@@ -74,7 +74,7 @@ function jsonResponse(statusCode: number, payload: unknown): HttpApiResult {
  * Factory allowing dependency injection of BedrockClientLike and CloudStorage
  * for automated testing, while defaulting to IAM-authenticated AWS services in Lambda.
  */
-export function createLiveHandler(deps: {
+export function createMainHandler(deps: {
   /** Replaces the AI provider, the only change to this copy. */
   onAiCall: () => void;
   getStorage: () => Promise<CloudStorage | null>;

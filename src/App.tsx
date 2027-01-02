@@ -19,6 +19,7 @@ import {
 } from './services/aiService';
 import {
   interviewKey,
+  settledCopyOf,
   takeStoryChoices,
   wordsForReply,
   writeReviewedStory,
@@ -782,6 +783,16 @@ export function App() {
           !activeStory?.cloudSyncedAt && (
             <p className="not-ai-card-note" id="not-synced-note" role="status">
               This version is saved on this device only, not in your cloud archive.
+            </p>
+          )}
+        {view === 'story-card' &&
+          activeStory?.cloudSyncedAt &&
+          aiService === null &&
+          !hasUnsavedCard &&
+          settledCopyOf(activeStory) !== activeStory && (
+            <p className="not-ai-card-note" id="settled-copy-note" role="status">
+              Your cloud archive has only the sentences you settled on. What you left out or
+              reworded stays in this browser, as you first said it.
             </p>
           )}
         {view === 'before-we-write' && activeObject && (
