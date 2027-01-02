@@ -88,7 +88,7 @@ Without AI, the app runs in local simulation, as the public demo does now.
 
 ## Known limits
 
-- **Limited testing with the real Gemini model.** On 2027-01-02, an earlier version ran four invented interviews against `gemini-3.5-flash-lite` (21 calls, no fallback). The current prompts and `gemini-3.6-flash` have not been tried against a real model yet, and the automated tests use made-up model answers.
+- **Limited testing with the real Gemini model.** Two invented evaluations have run against `gemini-3.5-flash-lite` on 2027-01-02: an earlier version (4 interviews, 21 calls, no fallback) and the revised prompts (3 interviews, 14 calls, 13 of 13 answers used at the first try, ~$0.0050 / ~$0.0017 per interview, no `"50MM"` lens hallucination). A follow-up fix for unmentioned-death condolences and repetitive photo-detail questions has been verified in unit tests only, not re-run against real Gemini; `gemini-3.6-flash` has not been tried yet, and the automated tests use made-up model answers.
 - **The checks compare words, not meaning.** A story can use only your words and still be wrong, for example by swapping who did what.
 - **The AI check misses things.** It doesn't notice when a doubt is dropped, for example when "maybe around 2015" becomes "in 2015". It can miss an invented event, feeling or reason when enough words of the sentence are yours, and an unfamiliar name at the start of a sentence.
 - **Contradictions are not noticed.** If you say "Mom bought it" and later "Dad bought it", nothing points that out.
@@ -192,7 +192,7 @@ AWS Amplify hosts the site, Amazon API Gateway provides the API, and AWS Lambda 
 ## What it costs to run
 
 - **Public demo today:** **$0/month** on AWS Amplify's Basic plan (static hosting; live AI and the cloud database are switched off).
-- **With paid Google Gemini (`gemini-3.5-flash-lite`):** based on the 2027-01-02 evaluation of four invented interviews (21 calls, 14,693 input and 902 output tokens), paid-tier token pricing ($0.30/1M input, $2.50/1M output) comes to about **$0.0067 across all four** (roughly **$0.002 per interview**). Real interviews vary with length and photos.
+- **With paid Google Gemini (`gemini-3.5-flash-lite`):** at paid-tier token pricing ($0.30/1M input, $2.50/1M output), two 2027-01-02 invented evaluations came to about **$0.0067 across four interviews** (Eval 1: 21 calls, 14,693 input / 902 output tokens, ~$0.0017 per interview) and **$0.0050 across three interviews** (Eval 2: 14 calls, 11,525 input / 616 output tokens, ~$0.0017 per interview; 13/13 first-try pass, no `"50MM"` hallucination). Real interviews vary with length and photos.
 - **Daily spending limit:** the backend requires `AiDailyLimitUsd` at deploy time (for example `$3`/day) and tracks spend in Amazon DynamoDB (two writes per AI call, estimated at about **$0.04/month** at 1,000 calls/day). Once the day's limit is reached, AI switches off until midnight Pacific time.
 - **Optional family archive (not deployed):** Amplify Gen 3 managed Postgres and sign-in are included on the Basic plan ($0/month; unused backends pause after 7 days, and built-in sign-up emails are capped at 100 per AWS account, Region and UTC day).
 

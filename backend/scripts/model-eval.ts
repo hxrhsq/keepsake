@@ -39,6 +39,7 @@ const MINUTE_MS = 61_000;
 /** Reasons that come from our own checks. Any other one means that Gemini did not answer. */
 const REJECTIONS = new Set([
   'memory_claim',
+  'unmentioned_loss',
   'invented_name',
   'invented_number',
   'invented_relative',

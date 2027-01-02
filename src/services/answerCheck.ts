@@ -23,6 +23,7 @@ import type { ConversationMessage } from '../types/keepsake';
 
 export type InventionKind =
   | 'memory_claim'
+  | 'unmentioned_loss'
   | 'invented_name'
   | 'invented_number'
   | 'invented_relative';
@@ -81,6 +82,26 @@ const MEMORY_CLAIMS = [
 /** Says that the object was there. Fine only when it repeats the owner. */
 const SHARED_PAST =
   /\bI was (?:there|with|beside|by your|in (?:his|her|your|their))\b|\bI(?:'ve| have) been (?:there|with|by|beside|through)\b|\bI(?:'ve| have)? spent\b|\bwe (?:went|drove|flew|spent|visited|stayed|travell?ed|walked|danced|sat|shared|lived|saw|met)\b/i;
+
+/** Explicit cues in the owner's words that someone has died. */
+const OWNER_LOSS_CUE =
+  /\b(?:passed away|passed on|died|dead|death|dying|deceased|funeral|buried|burial|grave|graveside|cemetery|cremat(?:ed|ion)|widow(?:ed|er)?|hospice|grief|grieving|mourn(?:ing|ed)?|in loving memory|my late|our late|his late|her late|their late|lost (?:him|her|them|my (?:mom|mum|mother|dad|father|grandmother|grandfather|grandma|grandpa|nana|sister|brother|husband|wife|partner|son|daughter|friend|aunt|uncle|cousin)))\b/i;
+
+/**
+ * Condolences or wording that assumes someone has died. Rejected when the owner has not
+ * mentioned death or loss; kept narrow so phrases like "the paint is gone" pass.
+ */
+const ASSUMED_LOSS = [
+  /\bsorry (?:that )?(?:he's|he is|she's|she is|they're|they are) gone\b/i,
+  /\bsorry (?:for|about) your loss\b/i,
+  /\bcondolences\b/i,
+  /\brest in peace\b|\bmay (?:he|she|they) rest\b/i,
+  /\bpassed away\b|\bpassed on\b/i,
+  /\b(?:since|after|when|before) (?:he|she|they) (?:passed|died)\b/i,
+  /\b(?:he|she|they) (?:died|is dead|are dead|was deceased|is gone now|are gone now|is no longer (?:here|with us|alive)|are no longer (?:here|with us|alive))\b/i,
+  /\bno longer with (?:us|you)\b/i,
+  /\b(?:your|my|the) late (?:grandfather|grandmother|grandpa|grandma|father|mother|dad|mom|mum|husband|wife|partner|brother|sister|aunt|uncle|friend|son|daughter|cousin|relative)\b/i,
+];
 
 function readWords(sentence: string): Word[] {
   const text = sentence
@@ -200,12 +221,17 @@ function findUnknownWords(text: string, known: Known, ignoredRelatives: Set<stri
  */
 export function findInventionsInReply(reply: string, ownerText: string, known: string): Invention[] {
   const found: Invention[] = [];
+  const ownerMentionedLoss = OWNER_LOSS_CUE.test(`${ownerText}\n${known}`);
   for (const sentence of splitSentences(reply.replace(/[\u2018\u2019\u02bc]/g, "'"))) {
     const claim = MEMORY_CLAIMS.map((pattern) => pattern.exec(sentence)?.[0]).find(Boolean);
     // "We went to the harbor" may repeat the owner. With anything new in it, it is a memory.
     const shared = allContentWordsPresent(sentence, ownerText) ? null : SHARED_PAST.exec(sentence);
     const value = claim ?? shared?.[0];
     if (value) found.push({ kind: 'memory_claim', value });
+    if (!ownerMentionedLoss) {
+      const loss = ASSUMED_LOSS.map((pattern) => pattern.exec(sentence)?.[0]).find(Boolean);
+      if (loss) found.push({ kind: 'unmentioned_loss', value: loss });
+    }
   }
   return [
     ...found,

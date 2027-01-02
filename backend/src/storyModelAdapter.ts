@@ -110,6 +110,8 @@ function describeProblem({ kind, value }: AnswerProblem): string {
   switch (kind) {
     case 'memory_claim':
       return `It claimed a memory (${quote(value)}). You have none.`;
+    case 'unmentioned_loss':
+      return `It assumed someone died (${quote(value)}), which the owner never said. Do not offer condolences or assume anyone is deceased.`;
     case 'photo_claim':
       return 'It said more about the photo than what is visible. Do not mention the photo.';
     case 'unsupported_sentence':
