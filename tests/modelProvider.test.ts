@@ -14,14 +14,13 @@ const GEMINI_URL =
 const PRIVATE_TEXT = 'My sister gave it to me in Dublin.';
 
 const textInput: BedrockConverseInput = {
-  modelId: 'us.amazon.nova-pro-v1:0',
   system: [{ text: 'You are an old camera. Return JSON.' }],
   messages: [
     { role: 'user', content: [{ text: 'Hi' }] },
     { role: 'assistant', content: [{ text: 'Hello' }] },
     { role: 'user', content: [{ text: PRIVATE_TEXT }] },
   ],
-  inferenceConfig: { maxTokens: 450, temperature: 0.7 },
+  maxTokens: 450,
   responseSchema: { type: 'object', properties: { reply: { type: 'string' } } },
 };
 
@@ -43,7 +42,6 @@ function clientWith(respond: () => Response | Promise<Response>) {
 
 const lookAtPhoto = (client: ReturnType<typeof createGeminiClient>) =>
   client.vision?.describePhoto({
-    modelId: 'us.amazon.nova-pro-v1:0',
     systemPrompt: 'Describe as JSON.',
     userText: 'Look.',
     image: { mimeType: 'image/jpeg', base64: 'AAAA' },
@@ -55,22 +53,21 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('Which provider runs', () => {
-  it('is Gemini by default, and off without a key or with an unknown provider', async () => {
+describe('When AI runs', () => {
+  it('runs Gemini with a key and is off without one, whatever an older setup left behind', () => {
     const fetchImpl = vi.fn();
     const make = (env: Record<string, string | undefined>) =>
       createModelClient(env, fetchImpl as unknown as typeof fetch);
-    expect((await make({ GEMINI_API_KEY: 'test-key' }))?.service?.name).toBe('Google Gemini');
+    expect(make({ GEMINI_API_KEY: 'test-key' })?.service?.name).toBe('Google Gemini');
     for (const env of [
       {},
       { GEMINI_API_KEY: '  ' },
-      { MODEL_PROVIDER: 'gemini' },
-      { MODEL_PROVIDER: 'qwen', GEMINI_API_KEY: 'test-key' },
       { MODEL_PROVIDER: 'bailian', DASHSCOPE_API_KEY: 'old-key' },
+      { MODEL_PROVIDER: 'bedrock', BEDROCK_MODEL_ID: 'old-model' },
       { DASHSCOPE_API_KEY: 'old-key' },
       { QWEN_API_KEY: 'old-key' },
     ]) {
-      expect(await make(env), JSON.stringify(env)).toBeNull();
+      expect(make(env), JSON.stringify(env)).toBeNull();
     }
     expect(fetchImpl).not.toHaveBeenCalled();
   });
@@ -94,7 +91,6 @@ describe('Which provider runs', () => {
   it('takes the key from a hidden parameter that is empty by default', () => {
     const template = readFileSync('backend/template.yaml', 'utf8');
     expect(template).toMatch(/GeminiApiKey:\s+Type: String\s+Default: ''\s+NoEcho: true/);
-    expect(template).toMatch(/ModelProvider:\s+Type: String\s+AllowedValues: \['gemini', 'bedrock'\]\s+Default: 'gemini'/);
     expect(template).toContain('GEMINI_API_KEY: !Ref GeminiApiKey');
   });
 });
@@ -125,6 +121,14 @@ describe('Gemini request format', () => {
     });
   });
 
+  it('never lets Google store a request, text or photo', async () => {
+    const { client, fetchImpl } = clientWith(() => answer('{}'));
+    await client.converse(textInput);
+    await lookAtPhoto(client);
+    const stores = fetchImpl.mock.calls.map(([, init]) => JSON.parse(init.body as string).store);
+    expect(stores).toEqual([false, false]);
+  });
+
   it('sends the key only in its header', async () => {
     const { client, fetchImpl } = clientWith(() => answer('{}'));
     await client.converse(textInput);
@@ -152,7 +156,7 @@ describe('Gemini request format', () => {
 
   it('uses a configured model ID', async () => {
     const fetchImpl = vi.fn(async (_url: string) => answer('{}'));
-    const client = await createModelClient(
+    const client = createModelClient(
       { GEMINI_API_KEY: 'test-key', GEMINI_MODEL_ID: 'gemini-9-flash' },
       fetchImpl as unknown as typeof fetch
     );
@@ -275,7 +279,7 @@ describe('Model failures', () => {
 });
 
 describe('Telling the user who receives their words and photo', () => {
-  const status = async (client: Awaited<ReturnType<typeof createModelClient>>) => {
+  const status = async (client: ReturnType<typeof createModelClient>) => {
     const handler = createLambdaHandler({ getClient: async () => client, enableRateLimit: false });
     const res = await handler({
       requestContext: { http: { method: 'GET', path: '/ai-service' } },
@@ -284,7 +288,7 @@ describe('Telling the user who receives their words and photo', () => {
   };
 
   it('names Gemini, quotes Google on data use, and says it is for adults', async () => {
-    const service = await status(await createModelClient({ GEMINI_API_KEY: 'test-key' }));
+    const service = await status(createModelClient({ GEMINI_API_KEY: 'test-key' }));
     expect(describeAiService(service)).toBe('Google Gemini, an external AI service');
     expect(dataNoticeOf(service)).toBe(
       'Google says it keeps this for 55 days to check for misuse, and does not use what is sent on its paid tier to improve its products. For adults (18+) only.'
@@ -292,7 +296,7 @@ describe('Telling the user who receives their words and photo', () => {
   });
 
   it('gives no processing location', async () => {
-    const service = await status(await createModelClient({ GEMINI_API_KEY: 'test-key' }));
+    const service = await status(createModelClient({ GEMINI_API_KEY: 'test-key' }));
     expect(`${describeAiService(service)} ${dataNoticeOf(service)}`).not.toMatch(
       /\b(?:united states|us|eu|europe|region|country|servers?|located|processed in)\b/i
     );

@@ -6,8 +6,7 @@
  * extraction, Stage B synthesis — and checks conversation and story quality.
  *
  * Usage (from backend/):
- *   npm run eval:model                          (Gemini; needs GEMINI_API_KEY in the environment)
- *   MODEL_PROVIDER=bedrock npm run eval:model   (Bedrock; uses the standard AWS SDK credentials)
+ *   npm run eval:model   with GEMINI_API_KEY in the environment
  *
  * Nothing is logged except to the local report file docs/model-eval-report.md.
  */
@@ -182,17 +181,14 @@ function renderReport(provider: string, modelId: string, reports: ScenarioReport
 }
 
 async function main(): Promise<void> {
-  const client = await createModelClient(process.env);
+  const client = createModelClient(process.env);
   if (!client) {
-    console.error('AI is off: set GEMINI_API_KEY, or MODEL_PROVIDER=bedrock. No report written.');
+    console.error('AI is off: set GEMINI_API_KEY. No report written.');
     process.exit(2);
   }
   const provider = client.service?.name ?? 'Unknown provider';
-  const modelId =
-    process.env.MODEL_PROVIDER === 'bedrock'
-      ? process.env.BEDROCK_MODEL_ID || 'us.amazon.nova-pro-v1:0'
-      : process.env.GEMINI_MODEL_ID || DEFAULT_GEMINI_MODEL_ID;
-  const adapter = new BedrockStoryModelAdapter({ client, modelId });
+  const modelId = process.env.GEMINI_MODEL_ID || DEFAULT_GEMINI_MODEL_ID;
+  const adapter = new BedrockStoryModelAdapter({ client });
 
   const reports: ScenarioReport[] = [];
   for (const scenario of CONVERSATION_SCENARIOS) {
@@ -206,7 +202,7 @@ async function main(): Promise<void> {
   const allErrored = reports.every((r) => r.error);
   if (allErrored) {
     console.error(
-      '\nNo scenario reached the model. Check the key or AWS credentials, model access and network. No report written.'
+      '\nNo scenario reached the model. Check the key, billing and network. No report written.'
     );
     process.exit(2);
   }

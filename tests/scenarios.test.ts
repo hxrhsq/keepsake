@@ -6,7 +6,7 @@ import { CONVERSATION_SCENARIOS } from './fixtures/conversationScenarios';
 
 /**
  * P1 · Three reference scenarios, run end-to-end through the local engine.
- * (The same fixtures are used against real Bedrock by backend/scripts/bedrock-eval.ts.)
+ * (The same fixtures are used against the real model by backend/scripts/model-eval.ts.)
  */
 describe('P1 · Reference conversation scenarios (Local Simulation Mode)', () => {
   for (const scenario of CONVERSATION_SCENARIOS) {

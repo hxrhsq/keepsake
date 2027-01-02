@@ -5,8 +5,8 @@
  *   (backend/)  npm run dev:api   with GEMINI_API_KEY in the environment; paid calls
  *   (root)      VITE_KEEPSAKE_API_BASE_URL=http://localhost:8787 npm run dev
  *
- * Uses the same validation, rate limiting and model adapter as production. The key, or
- * AWS credentials with MODEL_PROVIDER=bedrock, stays on this machine, never in the browser.
+ * Uses the same validation, rate limiting and model adapter as production. The key
+ * stays on this machine, never in the browser.
  */
 import { createServer } from 'node:http';
 import { createLambdaHandler } from '../src/handler';

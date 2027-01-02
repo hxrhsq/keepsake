@@ -27,10 +27,8 @@ npm --prefix backend run build   # typecheck + bundle Lambda handler
 
 The app runs in Local Simulation Mode with no configuration. To exercise the
 real backend locally, see `docs/AWS_DEPLOYMENT.md` and
-`backend/scripts/local-api.ts`. The model provider is switchable:
-`MODEL_PROVIDER=gemini` (the default: Google Gemini, needs `GEMINI_API_KEY` from a
-project with billing enabled) or `MODEL_PROVIDER=bedrock` (Amazon Bedrock via IAM).
-Without a key, AI is off.
+`backend/scripts/local-api.ts`. The AI is Google Gemini and needs `GEMINI_API_KEY`
+from a project with billing enabled. Without a key, AI is off.
 
 ## Pull requests
 

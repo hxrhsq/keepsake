@@ -35,25 +35,20 @@ import {
 } from '../../src/services/storyVerifier';
 
 export interface BedrockConverseInput {
-  modelId: string;
   system: Array<{ text: string }>;
   messages: Array<{
     role: 'user' | 'assistant';
     content: Array<{ text: string }>;
   }>;
-  inferenceConfig: {
-    maxTokens: number;
-    temperature: number;
-  };
-  /** Shape of the expected JSON, for providers that can enforce it. */
+  /** Room for the answer itself. The client adds what the model needs for thinking. */
+  maxTokens: number;
+  /** Shape of the expected JSON, which the provider enforces. */
   responseSchema?: JsonSchema;
 }
 
 export type PhotoMimeType = 'image/jpeg' | 'image/png' | 'image/webp';
 
 export interface PhotoVisionInput {
-  /** The configured Bedrock model. Other providers use their own. */
-  modelId: string;
   systemPrompt: string;
   userText: string;
   image: { mimeType: PhotoMimeType; base64: string };
@@ -80,79 +75,11 @@ export type BedrockClientLike = {
 /** The interview waits for this call, so a slow answer is dropped instead of awaited. */
 export const PHOTO_VISION_TIMEOUT_MS = 9_000;
 
-/**
- * Default Amazon Bedrock Runtime invoker using AWS SDK v3 and the Lambda
- * execution IAM role (zero static credentials or API keys).
- */
-export async function createDefaultBedrockClient(region?: string): Promise<BedrockClientLike> {
-  // Dynamic import keeps frontend unit tests decoupled from @aws-sdk/client-bedrock-runtime
-  const sdkName = '@aws-sdk/client-bedrock-runtime';
-  const sdk = (await import(/* @vite-ignore */ sdkName)) as {
-    BedrockRuntimeClient: new (cfg: { region: string; maxAttempts?: number }) => {
-      send: (cmd: unknown, options?: { abortSignal?: AbortSignal }) => Promise<{
-        output?: { message?: { content?: Array<{ text?: string }> } };
-      }>;
-    };
-    ConverseCommand: new (input: unknown) => unknown;
-  };
-
-  const client = new sdk.BedrockRuntimeClient({
-    region: region || process.env.AWS_REGION || 'us-east-1',
-  });
-  // The SDK retries up to three times by default; a photo is sent once.
-  const photoClient = new sdk.BedrockRuntimeClient({
-    region: region || process.env.AWS_REGION || 'us-east-1',
-    maxAttempts: 1,
-  });
-
-  return {
-    async converse({ responseSchema: _unused, ...input }: BedrockConverseInput): Promise<string> {
-      const response = await client.send(new sdk.ConverseCommand(input));
-      const blocks = response.output?.message?.content ?? [];
-      return blocks.map((b) => b.text ?? '').join('\n').trim();
-    },
-    service: { name: 'Amazon Bedrock' },
-    vision: {
-      async describePhoto(input: PhotoVisionInput): Promise<string> {
-        const response = await photoClient.send(
-          new sdk.ConverseCommand({
-            modelId: input.modelId,
-            system: [{ text: input.systemPrompt }],
-            messages: [
-              {
-                role: 'user',
-                content: [
-                  {
-                    image: {
-                      format: input.image.mimeType.slice('image/'.length),
-                      source: { bytes: Buffer.from(input.image.base64, 'base64') },
-                    },
-                  },
-                  { text: input.userText },
-                ],
-              },
-            ],
-            inferenceConfig: { maxTokens: input.maxTokens, temperature: 0 },
-          }),
-          { abortSignal: input.signal }
-        );
-        const blocks = response.output?.message?.content ?? [];
-        return blocks.map((b) => b.text ?? '').join('\n').trim();
-      },
-    },
-  };
-}
-
 export class BedrockStoryModelAdapter {
   private readonly client: BedrockClientLike;
-  private readonly modelId: string;
 
-  constructor(params: { client: BedrockClientLike; modelId?: string }) {
+  constructor(params: { client: BedrockClientLike }) {
     this.client = params.client;
-    this.modelId =
-      params.modelId ||
-      process.env.BEDROCK_MODEL_ID ||
-      'us.amazon.nova-pro-v1:0';
   }
 
   get seesPhotos(): boolean {
@@ -183,7 +110,6 @@ export class BedrockStoryModelAdapter {
     try {
       const raw = await Promise.race([
         vision.describePhoto({
-          modelId: this.modelId,
           systemPrompt: buildPhotoObservationSystemPrompt(),
           userText: `The owner calls this object ${JSON.stringify(params.objectName)}. List its visible details as JSON.`,
           image: params.image,
@@ -213,7 +139,6 @@ export class BedrockStoryModelAdapter {
         : '';
     const systemPrompt = buildObjectCharacterSystemPrompt({ object, language });
     const raw = await this.client.converse({
-      modelId: this.modelId,
       system: [{ text: systemPrompt }],
       messages: [
         {
@@ -225,7 +150,7 @@ export class BedrockStoryModelAdapter {
           ],
         },
       ],
-      inferenceConfig: { maxTokens: 450, temperature: 0.7 },
+      maxTokens: 450,
       responseSchema: conversationSchema(details.map((o) => o.id)),
     });
 
@@ -252,7 +177,7 @@ export class BedrockStoryModelAdapter {
       language: params.language,
     });
 
-    // Convert Keepsake messages to Bedrock alternating conversation turns
+    // The model expects alternating turns
     const bedrockMessages: BedrockConverseInput['messages'] = [];
     for (const msg of params.messages) {
       const role: 'user' | 'assistant' = msg.sender === 'person' ? 'user' : 'assistant';
@@ -264,7 +189,7 @@ export class BedrockStoryModelAdapter {
       }
     }
 
-    // Bedrock Converse requires conversations to start with a user role
+    // …starting with the user
     if (bedrockMessages.length > 0 && bedrockMessages[0].role === 'assistant') {
       bedrockMessages.unshift({
         role: 'user',
@@ -274,10 +199,9 @@ export class BedrockStoryModelAdapter {
 
     const details = usablePhotoObservations(params.object.photoObservations);
     const raw = await this.client.converse({
-      modelId: this.modelId,
       system: [{ text: systemPrompt }],
       messages: bedrockMessages,
-      inferenceConfig: { maxTokens: 550, temperature: 0.65 },
+      maxTokens: 550,
       responseSchema: conversationSchema(details.map((o) => o.id)),
     });
 
@@ -318,7 +242,6 @@ export class BedrockStoryModelAdapter {
     }));
 
     const raw = await this.client.converse({
-      modelId: this.modelId,
       system: [{ text: systemPrompt }],
       messages: [
         {
@@ -332,7 +255,7 @@ export class BedrockStoryModelAdapter {
           ],
         },
       ],
-      inferenceConfig: { maxTokens: 900, temperature: 0.1 },
+      maxTokens: 900,
       responseSchema: MEMORY_RECORD_SCHEMA,
     });
 
@@ -359,7 +282,6 @@ export class BedrockStoryModelAdapter {
     // One generation plus at most one corrective retry; never return an unverified story.
     for (let attempt = 0; attempt < 2; attempt++) {
       const raw = await this.client.converse({
-        modelId: this.modelId,
         system: [{ text: systemPrompt }],
         messages: [
           {
@@ -367,7 +289,7 @@ export class BedrockStoryModelAdapter {
             content: [{ text: feedback ? `${baseInstruction}\n\n${feedback}` : baseInstruction }],
           },
         ],
-        inferenceConfig: { maxTokens: 900, temperature: attempt === 0 ? 0.3 : 0.1 },
+        maxTokens: 900,
         responseSchema: STORY_SCHEMA,
       });
 

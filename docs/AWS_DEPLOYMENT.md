@@ -16,16 +16,16 @@ Amazon API Gateway (HTTP API, CORS + Rate Throttling)
 AWS Lambda (Node.js 22, IAM Execution Role, Request Validation, Zero PII Logging)
   │  Stage A/B Evidence Verification
   ▼
-One model provider, chosen by the operator with ModelProvider:
-  ├── gemini (default): Google Gemini, paid tier only (HTTPS, API key)
-  └── bedrock: Amazon Bedrock, Nova Pro or another configured model (Converse API, IAM SigV4)
+Google Gemini, paid tier only (HTTPS, API key)
 
 Optional Cloud Persistence (EnableCloudPersistence=true):
   ├── Amazon S3 (Private encrypted bucket + presigned PUT/GET URLs for custom object photos)
   └── Amazon DynamoDB (On-demand table, PK: clientId, SK: storyId)
 ```
 
-The backend never switches providers by itself. Without a key for Gemini, AI is off: the app runs in Local Simulation Mode and sends nothing to a model. If the chosen provider fails, the request fails, and the frontend continues in Local Simulation Mode. To change provider, deploy again with a different `ModelProvider`.
+The AI is Google Gemini. AWS provides everything around it: hosting, API Gateway, Lambda and, optionally, S3 and DynamoDB. Sign-in and a shared database are being built with the family feature and are **not part of this version yet**.
+
+Without a Gemini key, AI is off: the app runs in Local Simulation Mode and sends nothing to a model. If Gemini fails, the request fails, and the frontend continues in Local Simulation Mode.
 
 ---
 
@@ -53,12 +53,12 @@ All routes live under your API Gateway stage URL (e.g. `https://<api-id>.execute
 
 ## Security & Privacy Controls
 
-1. **Zero Frontend Secrets**: The React app only reads the public `VITE_KEEPSAKE_API_BASE_URL`. No AWS keys, Bedrock tokens, or bearer secrets exist anywhere in frontend code or bundles.
-2. **Least-Privilege IAM**: The Lambda role grants `bedrock:InvokeModel` only on the model in `BedrockModelId`, and adds `dynamodb:PutItem/Query/DeleteItem` + `s3:PutObject/GetObject` under `photos/*` only when `EnableCloudPersistence=true`.
+1. **Zero Frontend Secrets**: The React app only reads the public `VITE_KEEPSAKE_API_BASE_URL`. No AWS keys, Gemini keys, or bearer secrets exist anywhere in frontend code or bundles.
+2. **Least-Privilege IAM**: The Lambda role has no permissions beyond basic logging, and adds `dynamodb:PutItem/Query/DeleteItem` + `s3:PutObject/GetObject` under `photos/*` only when `EnableCloudPersistence=true`.
 3. **Request Limits & Validation**:
    - API Gateway throttling for all visitors together: 10 requests per second with bursts of 20, and 1 per second with bursts of 3 on `/photos/observe`.
    - The per-address limits (30 requests and 6 photos a minute) are counted **separately in each Lambda instance**, so they slow down abuse but do not cap it.
-   - None of these limits spending. **Set a hard spending cap or budget with the model provider** before making the app public.
+   - None of these limits spending. **Set a hard spending cap or budget in Google Cloud** before making the app public.
    - Lambda enforces a 64 KB body limit (about 700 KB on `/photos/observe` only), max 40 messages per conversation, max 2,000 characters per message, strict photo MIME/size bounds (2 MB), and soft per-IP rate limiting.
 4. **Privacy-Safe Logging**: Error logs emit only the route, the error class, a fixed reason code and the provider's HTTP status—never user memories, photos, conversation transcripts or provider messages.
 
@@ -66,10 +66,7 @@ All routes live under your API Gateway stage URL (e.g. `https://<api-id>.execute
 
 ## Local Evaluation & Live UI Testing (Before Deploying)
 
-Both commands below make **paid calls** to the configured provider. Set the provider's variables in your shell first, and never type a key into a command that your shell history keeps:
-
-- **Gemini (default):** `GEMINI_API_KEY`. Read [Option A](#option-a-google-gemini-default) before you set it.
-- **Bedrock:** `MODEL_PROVIDER=bedrock`, `AWS_REGION`, `BEDROCK_MODEL_ID`, and AWS credentials with `bedrock:InvokeModel`. In US regions, Nova Pro normally needs the inference profile ID `us.amazon.nova-pro-v1:0`.
+Both commands below make **paid calls** to Gemini. Set `GEMINI_API_KEY` in your shell first, read [Set up Gemini](#2-set-up-gemini) before you do, and never type a key into a command that your shell history keeps.
 
 ```bash
 # Three reference scenarios through the real adapter; writes docs/model-eval-report.md
@@ -89,8 +86,7 @@ VITE_KEEPSAKE_API_BASE_URL=http://localhost:8787 npm run dev   # Terminal 2, in 
 ### Prerequisites
 - AWS CLI configured (`aws configure`) with permission to deploy CloudFormation, Lambda, API Gateway, IAM (and S3/DynamoDB if enabling cloud persistence).
 - AWS SAM CLI installed (`sam --version`).
-- For Gemini (the default): an API key from a Google Cloud project with billing enabled. See Option A.
-- For Bedrock only: model access enabled in **Amazon Bedrock** in your target region (e.g., `us-east-1`).
+- A Gemini API key from a Google Cloud project with billing enabled. See [Set up Gemini](#2-set-up-gemini).
 
 ### 1. Build the Backend
 
@@ -102,11 +98,7 @@ npm run build
 
 This runs strict TypeScript type-checking (`tsc -p tsconfig.json --noEmit`) and bundles `src/handler.ts` into `dist/handler.mjs`, matching `CodeUri: ./dist` and `Handler: handler.handler` in `template.yaml`.
 
-### 2. Deploy with AWS SAM
-
-`ModelProvider` decides which model service the backend calls. Use one of the two options below.
-
-#### Option A: Google Gemini (default)
+### 2. Set Up Gemini
 
 **Use a paid key only.** The key must belong to a Google Cloud project with an active billing account. On the unpaid tier, Google ["uses the content you submit to the Services and any generated responses to provide, improve, and develop Google products", and "human reviewers may read, annotate, and process your API input and output"](https://ai.google.dev/gemini-api/terms#data-use-unpaid). Keepsake visitors share family memories and photos, and the app tells them that Google does not use these to improve its products. That is true only on the [paid tier](https://ai.google.dev/gemini-api/terms#data-use-paid). The backend cannot tell which tier a key belongs to, so check it before you deploy.
 
@@ -115,31 +107,6 @@ This runs strict TypeScript type-checking (`tsc -p tsconfig.json --noEmit`) and 
 - You may use the API, and offer the app to users, only in an [available region](https://ai.google.dev/gemini-api/docs/available-regions).
 - The app must not be "directed towards" or "likely to be accessed by individuals under the age of 18". The app's notice says it is for adults only.
 - The API is for "professional or business purposes, not for consumer use".
-
-In Bash, read the key into a variable without showing it, then deploy:
-
-```bash
-read -rsp 'Gemini API key: ' GEMINI_API_KEY; echo
-
-sam deploy \
-  --template-file template.yaml \
-  --stack-name keepsake-backend \
-  --capabilities CAPABILITY_IAM \
-  --resolve-s3 \
-  --parameter-overrides \
-    AllowedOrigin=https://your-keepsake-domain.com \
-    ModelProvider=gemini \
-    GeminiApiKey="$GEMINI_API_KEY" \
-    EnableCloudPersistence=true
-
-unset GEMINI_API_KEY
-```
-
-> **Protect the key.** Never commit it, and do not type it directly into the `sam deploy` command, because your shell history would keep it. If you use `sam deploy --guided`, do not save the key to `samconfig.toml`: that file is not in `.gitignore`.
-
-`GeminiApiKey` is empty by default. Without it the stack still deploys, AI is off, and the app runs in Local Simulation Mode.
-
-**Upgrading an older stack:** the parameters of the previous provider no longer exist, and `ModelProvider` accepts only `gemini` or `bedrock`. Pass both parameters above.
 
 **What Google does with the data.**
 
@@ -157,11 +124,13 @@ unset GEMINI_API_KEY
 
 A full interview here means one photo, the opening, five replies, and the two story steps. The image figure is Google's [maximum at the default resolution](https://ai.google.dev/gemini-api/docs/media-resolution#token-counts). Text tokens are the measured prompt lengths divided by four characters per token. Answer lengths are assumed, with 100 thinking tokens per call. Retries add to this.
 
-#### Option B: Amazon Bedrock
+### 3. Deploy with AWS SAM
 
-This option needs Bedrock model access on your AWS account. It uses the Lambda function's IAM role, so there is no API key.
+In Bash, read the key into a variable without showing it, then deploy:
 
 ```bash
+read -rsp 'Gemini API key: ' GEMINI_API_KEY; echo
+
 sam deploy \
   --template-file template.yaml \
   --stack-name keepsake-backend \
@@ -169,21 +138,21 @@ sam deploy \
   --resolve-s3 \
   --parameter-overrides \
     AllowedOrigin=https://your-keepsake-domain.com \
-    ModelProvider=bedrock \
-    BedrockModelId=us.amazon.nova-pro-v1:0 \
+    GeminiApiKey="$GEMINI_API_KEY" \
     EnableCloudPersistence=true
+
+unset GEMINI_API_KEY
 ```
 
-`BedrockModelId` accepts two kinds of ID, and the IAM policy follows the one you choose:
+> **Protect the key.** Never commit it, and do not type it directly into the `sam deploy` command, because your shell history would keep it. If you use `sam deploy --guided`, do not save the key to `samconfig.toml`: that file is not in `.gitignore`.
 
-- **US cross-region inference profile** (`us.*`, the default): the role may invoke that profile, and its foundation model in `us-east-1`, `us-east-2` and `us-west-2` (plus `us-west-1` when the stack runs there), only through that profile. These are the [destination Regions AWS lists for Nova Pro](https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-nova-pro.html); check the list again if you change the model.
-- **Foundation model** (for example `amazon.nova-pro-v1:0`): the role may invoke that model in the stack's own Region.
+`GeminiApiKey` is empty by default. Without it the stack still deploys, AI is off, and the app runs in Local Simulation Mode.
 
-`eu.*`, `apac.*` and `global.*` profiles are rejected; supporting one means adding its destination Regions to the policy in `template.yaml`. An existing stack gets a changed policy only when you deploy it again.
+**Upgrading an older stack:** the parameters for earlier AI providers and `ModelProvider` no longer exist. Remove them from your command.
 
-With either option, set `EnableCloudPersistence=false` if you only want the AI endpoints and browser `localStorage`.
+Set `EnableCloudPersistence=false` if you only want the AI endpoints and browser `localStorage`.
 
-### 3. Connect the Frontend
+### 4. Connect the Frontend
 
 Copy the `KeepsakeApiBaseUrl` output from CloudFormation into `.env.local` in the project root:
 

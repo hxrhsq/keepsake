@@ -23,15 +23,15 @@
 
 UI components communicate exclusively with [`ResilientStoryEngine`](src/services/aiEngine.ts):
 
-1. **Real AI Mode (`BackendStoryAdapter`)**: Enabled when `VITE_KEEPSAKE_API_BASE_URL` points to your deployed Amazon API Gateway endpoint. Calls the AWS Lambda backend (`backend/src/handler.ts`, `backend/src/bedrockAdapter.ts`), which uses either Google Gemini or Amazon Bedrock as set by `MODEL_PROVIDER`, validates structured JSON outputs (`src/services/modelValidation.ts`), and enforces anti-fabrication guardrails.
+1. **Real AI Mode (`BackendStoryAdapter`)**: Enabled when `VITE_KEEPSAKE_API_BASE_URL` points to your deployed Amazon API Gateway endpoint. Calls the AWS Lambda backend (`backend/src/handler.ts`, `backend/src/bedrockAdapter.ts`), which calls Google Gemini, validates structured JSON outputs (`src/services/modelValidation.ts`), and enforces anti-fabrication guardrails.
 2. **Local Simulation Mode (`ContextualSimulatedEngine`)**: Active automatically when no backend URL is configured, and serves as a seamless fallback on network failure, timeout, or invalid model responses—displaying a calm in-character notice and an unobtrusive mode indicator (`Local simulation` / `Local simulation (fallback)` / `AI mode`).
 
 ### Security Principles
 - **Zero frontend secrets**: No API keys, bearer tokens, or AWS credentials are read from `VITE_*` variables or bundled into client code.
-- **Server-side model access**: AWS Lambda calls Google Gemini with an API key supplied at deploy time, or Amazon Bedrock through its least-privilege IAM execution role (`backend/template.yaml`).
+- **Server-side model access**: The AI is Google Gemini. AWS Lambda calls it with an API key supplied at deploy time (`backend/template.yaml`).
 - **Request validation & privacy**: Backend enforces payload size limits (64 KB), message count/length bounds, and never logs user conversation bodies.
 
-For full AWS API Gateway + Lambda deployment instructions with Gemini or Bedrock (and optional S3/DynamoDB persistence), see [`docs/AWS_DEPLOYMENT.md`](docs/AWS_DEPLOYMENT.md).
+For full AWS API Gateway + Lambda deployment instructions with Gemini (and optional S3/DynamoDB persistence), see [`docs/AWS_DEPLOYMENT.md`](docs/AWS_DEPLOYMENT.md).
 
 ---
 
@@ -44,9 +44,9 @@ keepsake/
 │   │   ├── model-eval.ts        # 3-scenario real-model quality & truthfulness evaluator
 │   │   └── local-api.ts         # Local HTTP server wrapping Lambda handler for live testing
 │   ├── src/
-│   │   ├── bedrockAdapter.ts    # Model prompts, validation & Stage B retry; Bedrock client
+│   │   ├── bedrockAdapter.ts    # Model prompts, validation & Stage B retry
 │   │   ├── geminiClient.ts      # Google Gemini client for text and photos
-│   │   ├── modelClient.ts       # Chooses the provider, or none when setup is incomplete
+│   │   ├── modelClient.ts       # Turns AI on only when a key is set
 │   │   ├── handler.ts           # AWS Lambda HTTP API handler (AI + optional S3/DynamoDB routes)
 │   │   ├── storage.ts           # Optional DynamoDB story store & S3 presigned photo store
 │   │   └── validation.ts        # Strict request validation, MIME/size bounds & rate safety
@@ -74,7 +74,6 @@ keepsake/
 ├── tests/
 │   ├── fixtures/
 │   │   └── conversationScenarios.ts # 3 reference scenarios (camera, wristwatch, coffee mug)
-│   ├── bedrockIamPolicy.test.ts # Bedrock permissions resolved from backend/template.yaml
 │   ├── cloudStorage.test.ts     # S3/DynamoDB routes, CloudStorySync & Stage B corrective retry
 │   ├── conversation.test.ts     # Context continuity, non-repetition, fallback & guardrails
 │   ├── evidenceVerification.test.ts # P0 fact-evidence & story-body verification tests

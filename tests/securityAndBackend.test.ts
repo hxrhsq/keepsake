@@ -52,7 +52,7 @@ describe('Security & Backend Request Safety', () => {
     expect(res.statusCode).toBe(200);
     const body = JSON.parse(res.body);
     expect(body).toEqual({ status: 'ok', service: 'keepsake-story-api' });
-    expect(res.body).not.toContain('BEDROCK');
+    expect(res.body).not.toContain('GEMINI');
     expect(res.body).not.toContain('AWS');
     expect(res.body).not.toContain('anthropic');
   });
@@ -124,7 +124,7 @@ describe('Security & Backend Request Safety', () => {
     const parsed = JSON.parse(okRes.body);
     expect(parsed.reply).toContain('Oregon');
 
-    // Failing Bedrock client must not leak internal errors or stack traces
+    // A failing model client must not leak internal errors or stack traces
     const failingClient: BedrockClientLike = {
       async converse() {
         throw new Error('AccessDeniedException: arn:aws:iam::123456789012:role/secret');

@@ -1,6 +1,6 @@
 /**
  * Three reference conversations used by both the local test-suite and the
- * real-Bedrock evaluation script (backend/scripts/bedrock-eval.ts).
+ * real-model evaluation script (backend/scripts/model-eval.ts).
  */
 import type { KeepsakeObject } from '../../src/types/keepsake';
 

@@ -63,7 +63,7 @@ export interface BackendAdapterOptions {
 }
 
 /**
- * Frontend client for the Keepsake backend API (AWS API Gateway + Lambda + Bedrock).
+ * Frontend client for the Keepsake backend API (AWS API Gateway + Lambda).
  *
  * Security guarantee:
  * - Never reads or transmits model API keys or AWS credentials from the browser.

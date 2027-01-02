@@ -7,7 +7,7 @@ import { ModelProviderError, type ModelFailureReason } from './modelProviderErro
 import { PHOTO_DETAILS_SCHEMA, type JsonSchema } from './responseSchemas';
 
 /**
- * Google Gemini client behind the same interface as Bedrock.
+ * Google Gemini client.
  *
  * Uses generateContent, which keeps no conversation state, and sends store: false.
  * Without that, projects created since 26 October 2026 log every request by default:
@@ -167,7 +167,7 @@ export function createGeminiClient(options: GeminiClientOptions): BedrockClientL
           role: m.role === 'assistant' ? 'model' : 'user',
           parts: m.content.map((c) => ({ text: c.text })),
         })),
-        maxAnswerTokens: input.inferenceConfig.maxTokens,
+        maxAnswerTokens: input.maxTokens,
         schema: input.responseSchema,
         signal: AbortSignal.timeout(textTimeoutMs),
       }),

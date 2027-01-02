@@ -84,7 +84,7 @@ const AI_OFF = { error: 'AI is turned off for this deployment.', code: 'ai_off' 
 
 /**
  * Factory allowing dependency injection of BedrockClientLike and CloudStorage
- * for automated testing, while defaulting to IAM-authenticated AWS services in Lambda.
+ * for automated testing, while defaulting to Gemini and IAM-authenticated AWS storage.
  */
 export function createLambdaHandler(deps?: {
   getClient?: () => Promise<BedrockClientLike | null>;
@@ -97,7 +97,7 @@ export function createLambdaHandler(deps?: {
   /** Null when no model provider is configured, which means AI is off. */
   const getAdapter = async (): Promise<BedrockStoryModelAdapter | null> => {
     if (cachedAdapter) return cachedAdapter;
-    const client = await (deps?.getClient ?? (() => createModelClient(process.env)))();
+    const client = deps?.getClient ? await deps.getClient() : createModelClient(process.env);
     if (!client) return null;
     cachedAdapter = new BedrockStoryModelAdapter({ client });
     return cachedAdapter;
